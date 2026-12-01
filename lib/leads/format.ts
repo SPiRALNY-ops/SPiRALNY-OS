@@ -1,0 +1,75 @@
+/**
+ * Dates for Leads, worded the same on the server and in the browser. Days are New York calendar
+ * days ("YYYY-MM-DD"), so a task due today never reads as due yesterday in the evening.
+ */
+import { todayIn } from "@/lib/analytics/range";
+import { PLAN_LABELS, sourceLabel, type LeadCard } from "./types";
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const utc = (day: string) => Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10)));
+
+/** Whole calendar days from `from` to `to` (both YYYY-MM-DD). */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((utc(to) - utc(from)) / 86_400_000);
+}
+
+/** "Today", "Tomorrow", "Yesterday", "Thu, Dec 3", or "Dec 3, 2025" outside this year. */
+export function dayLabel(day: string, today: string): string {
+  const diff = daysBetween(today, day);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Tomorrow";
+  if (diff === -1) return "Yesterday";
+  const d = new Date(utc(day));
+  const md = `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  if (day.slice(0, 4) !== today.slice(0, 4)) return `${md}, ${day.slice(0, 4)}`;
+  return Math.abs(diff) <= 6 ? `${WEEKDAYS[d.getUTCDay()]}, ${md}` : md;
+}
+
+/** "Due today", "Overdue since Mon, Nov 30", "Due Thu, Dec 3", "No due date". */
+export function dueLabel(dueOn: string | null, today: string): string {
+  if (!dueOn) return "No due date";
+  if (dueOn < today) return `Overdue since ${dayLabel(dueOn, today)}`;
+  const label = dayLabel(dueOn, today);
+  return label === "Today" || label === "Tomorrow" ? `Due ${label.toLowerCase()}` : `Due ${label}`;
+}
+
+/** "Dec 2, 3:05 PM" (or "Today, 3:05 PM") in the app's time zone. Server only: uses Intl. */
+export function momentLabel(isoTime: string, timeZone: string, today: string): string {
+  const at = new Date(isoTime);
+  const time = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(at);
+  return `${dayLabel(todayIn(timeZone, at), today)}, ${time.replace(/ /g, " ")}`;
+}
+
+/** "Today", "1 day", "12 days". */
+export function daysInLabel(days: number): string {
+  return days <= 0 ? "Today" : days === 1 ? "1 day" : `${days} days`;
+}
+
+/** "(718) 555-0142" for a 10-digit US number; anything else as stored. */
+export function formatPhone(digits: string): string {
+  return digits.length === 10 ? `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}` : digits;
+}
+
+/** A name to show for a lead with none on file. */
+export function displayName(r: { full_name: string | null; email: string | null; phone: string | null }): string {
+  if (r.full_name) return r.full_name;
+  if (r.email) return r.email;
+  if (r.phone) return formatPhone(r.phone);
+  return "No name yet";
+}
+
+/** "100% plan, from Google, NY" — whatever is known, in one plain line. */
+export function describeLead(card: Pick<LeadCard, "plan" | "source" | "state">): string {
+  const parts = [
+    card.plan ? PLAN_LABELS[card.plan] : null,
+    card.source !== "unknown" ? `from ${sourceLabel(card.source).replace("Cold email", "cold email")}` : null,
+    card.state,
+  ].filter(Boolean);
+  return parts.length ? parts.join(", ") : "Plan and source not known yet";
+}
+
+export function initials(name: string): string {
+  const words = name.replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+/).filter(Boolean);
+  return ((words[0]?.[0] ?? "") + (words.length > 1 ? words.at(-1)![0] : "")).toUpperCase() || "?";
+}

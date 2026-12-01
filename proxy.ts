@@ -35,7 +35,12 @@ export async function proxy(request: NextRequest) {
   const signedIn = Boolean(data?.claims?.sub);
   const isSignIn = request.nextUrl.pathname.startsWith("/sign-in");
 
-  if (!signedIn && !isSignIn) {
+  // A Server Action (a button on a page that was open when the session ran out) passes through: the
+  // action checks the session itself and answers with a redirect the page can follow. Redirecting
+  // the POST here would hand the page the sign-in page's HTML instead of an action result.
+  const isAction = request.method === "POST" && request.headers.has("next-action");
+
+  if (!signedIn && !isSignIn && !isAction) {
     // Data the page fetches in the background (the detail panel) answers plainly instead of redirecting,
     // so the page can say "sign in again" rather than trying to read the sign-in page as data.
     if (request.nextUrl.pathname.startsWith("/api/analytics/")) {

@@ -1,0 +1,366 @@
+import "server-only";
+import { connection } from "next/server";
+import { todayIn } from "@/lib/analytics/range";
+import { getDb } from "@/lib/db";
+import type { Db } from "@/lib/db/types";
+import { env } from "@/lib/env";
+import { readMarker } from "@/lib/sync/lease";
+import { daysBetween, dayLabel, displayName, dueLabel, momentLabel } from "./format";
+import { buildHistory, type EventRow, type FormRow, type InstantlyRow } from "./history";
+import {
+  leadSource,
+  STAGES,
+  type BoardData,
+  type Filters,
+  type Headline,
+  type LeadCard,
+  type LeadRecord,
+  type ListData,
+  type ListSort,
+  type NextTask,
+  type NoteItem,
+  type Person,
+  type Stage,
+  type TaskItem,
+} from "./types";
+
+/**
+ * Leads is read fresh on every request (several people edit it at once), never from a cache.
+ * Each entry point awaits connection() first, so nothing here is prerendered at build time.
+ */
+
+/** People who are on the board: came in through a form, added by hand or imported; not removed. */
+const ON_BOARD = "p.removed_at is null and p.origin <> 'lead_sheet'";
+
+const iso = (v: Date | string | null | undefined) => (v ? new Date(v).toISOString() : null);
+
+function dueOf(dueOn: string | null, today: string): NextTask["due"] {
+  if (!dueOn) return "none";
+  return dueOn < today ? "overdue" : dueOn === today ? "today" : "later";
+}
+
+type CardRow = {
+  id: string;
+  full_name: string | null;
+  email: string | null;
+  phone: string | null;
+  stage: Stage;
+  plan: LeadCard["plan"];
+  source: string;
+  state: LeadCard["state"];
+  assigned_to: string | null;
+  assigned_name: string | null;
+  stage_changed_at: Date | string;
+  first_seen_at: Date | string;
+  last_contacted_at: Date | string | null;
+  task_title: string | null;
+  task_due: string | null;
+};
+
+
+
+/** Today in New York and the time zone: what every date on a card is worded against. */
+export type Clock = { today: string; tz: string };
+const clock = (): Clock => ({ today: todayIn(env().TIMEZONE), tz: env().TIMEZONE });
+
+function toCard(r: CardRow, { today, tz }: Clock): LeadCard {
+  const day = (v: Date | string) => todayIn(tz, new Date(v));
+  return {
+    id: r.id,
+    name: displayName(r),
+    email: r.email,
+    phone: r.phone,
+    stage: r.stage,
+    plan: r.plan,
+    source: leadSource(r.source),
+    state: r.state,
+    assigned: r.assigned_to ? { id: r.assigned_to, name: r.assigned_name ?? "A former teammate" } : null,
+    stageChangedAt: iso(r.stage_changed_at)!,
+    daysInStage: Math.max(0, daysBetween(day(r.stage_changed_at), today)),
+    stageChangedLabel: dayLabel(day(r.stage_changed_at), today),
+    firstSeenAt: iso(r.first_seen_at)!,
+    firstSeenLabel: dayLabel(day(r.first_seen_at), today),
+    lastContactedAt: iso(r.last_contacted_at),
+    lastContactedLabel: r.last_contacted_at ? dayLabel(day(r.last_contacted_at), today) : null,
+    nextTask: r.task_title
+      ? { title: r.task_title, dueOn: r.task_due, due: dueOf(r.task_due, today), label: dueLabel(r.task_due, today) }
+      : null,
+  };
+}
+
+const CARD_SELECT = `
+  p.id, p.full_name, p.email, p.phone, p.stage, p.plan, p.source, p.state, p.assigned_to,
+  coalesce(pr.full_name, pr.email) as assigned_name,
+  p.stage_changed_at, p.first_seen_at, p.last_contacted_at,
+  t.title as task_title, t.due_on::text as task_due`;
+
+const CARD_JOINS = `
+  left join spiral.profiles pr on pr.user_id = p.assigned_to
+  left join lateral (
+    select title, due_on from spiral.lead_tasks
+     where person_id = p.id and done_at is null
+     order by due_on nulls last, created_at limit 1
+  ) t on true`;
+
+/** The WHERE clause for the filters, with its parameters (numbered from `start`). */
+function filterSql(f: Filters, viewerId: string, start = 1): { where: string; params: unknown[] } {
+  const parts = [ON_BOARD];
+  const params: unknown[] = [];
+  const add = (sql: (n: string) => string, value: unknown) => {
+    params.push(value);
+    parts.push(sql(`$${start + params.length - 1}`));
+  };
+  const q = f.q.trim();
+  if (q) {
+    const digits = q.replace(/\D/g, "");
+    params.push(`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+    const like = `$${start + params.length - 1}`;
+    if (digits.length >= 3) {
+      params.push(`%${digits}%`);
+      parts.push(`(p.full_name ilike ${like} or p.email ilike ${like} or p.phone like $${start + params.length - 1})`);
+    } else {
+      parts.push(`(p.full_name ilike ${like} or p.email ilike ${like})`);
+    }
+  }
+  if (f.stage) add((n) => `p.stage = ${n}`, f.stage);
+  if (f.plan) add((n) => `p.plan = ${n}`, f.plan);
+  if (f.source) {
+    if (f.source === "unknown") parts.push("p.source not in ('google', 'cold_email', 'referral')");
+    else add((n) => `p.source = ${n}`, f.source);
+  }
+  if (f.state) add((n) => `p.state = ${n}`, f.state);
+  if (f.assigned === "none") parts.push("p.assigned_to is null");
+  else if (f.assigned === "me") add((n) => `p.assigned_to = ${n}::uuid`, viewerId);
+  else if (f.assigned) add((n) => `p.assigned_to = ${n}::uuid`, f.assigned);
+  return { where: parts.join(" and "), params };
+}
+
+/** Cards shown in a closed stage's column (Signed, Not interested) before "Show all". */
+export const CLOSED_COLUMN_CARDS = 6;
+
+/** Leads per stage for the filters (a stage filter itself doesn't apply: every stage is counted). */
+export async function stageCounts(filters: Filters, viewerId: string): Promise<Record<Stage, number>> {
+  await connection();
+  return countByStage(await getDb(), filters, viewerId);
+}
+
+async function countByStage(db: Db, filters: Filters, viewerId: string): Promise<Record<Stage, number>> {
+  const { where, params } = filterSql({ ...filters, stage: null }, viewerId, 1);
+  const rows = await db.query<{ stage: Stage; n: number }>(
+    `select p.stage, count(*)::int as n from spiral.people p where ${where} group by p.stage`,
+    params,
+  );
+  const counts = Object.fromEntries(STAGES.map((s) => [s.key, 0])) as Record<Stage, number>;
+  for (const r of rows) counts[r.stage] = r.n;
+  return counts;
+}
+
+export async function boardData(filters: Filters, viewerId: string, limit: number): Promise<BoardData> {
+  await connection();
+  const db = await getDb();
+  const c = clock();
+  // The board always shows every stage, so a stage filter doesn't apply here.
+  const unstaged = { ...filters, stage: null };
+  const { where, params } = filterSql(unstaged, viewerId, 3);
+  const [counts, rows] = await Promise.all([
+    countByStage(db, unstaged, viewerId),
+    db.query<CardRow & { rn: number }>(
+      `select * from (
+         select ${CARD_SELECT},
+                row_number() over (partition by p.stage order by p.stage_changed_at desc, p.id) as rn
+           from spiral.people p ${CARD_JOINS}
+          where ${where}
+       ) x
+       where rn <= case when stage in ('signed', 'not_interested') then $1::int else $2::int end
+       order by stage_changed_at desc, id`,
+      [CLOSED_COLUMN_CARDS, limit, ...params],
+    ),
+  ]);
+  const result: BoardData = {
+    counts,
+    cards: Object.fromEntries(STAGES.map((s) => [s.key, []])) as unknown as Record<Stage, LeadCard[]>,
+    total: Object.values(counts).reduce((a, b) => a + b, 0),
+  };
+  for (const r of rows) result.cards[r.stage].push(toCard(r, c));
+  return result;
+}
+
+const LIST_ORDER: Record<ListSort, string> = {
+  newest: "p.first_seen_at desc, p.id",
+  moved: "p.stage_changed_at desc, p.id",
+  contact: "p.last_contacted_at asc nulls first, p.first_seen_at, p.id",
+  name: "lower(coalesce(p.full_name, p.email, p.phone)) asc, p.id",
+};
+
+export async function listData(filters: Filters, viewerId: string, sort: ListSort, limit: number): Promise<ListData> {
+  await connection();
+  const db = await getDb();
+  const c = clock();
+  const { where, params } = filterSql(filters, viewerId, 2);
+  const [[count], rows] = await Promise.all([
+    db.query<{ n: number }>(`select count(*)::int as n from spiral.people p where ${filterSql(filters, viewerId, 1).where}`, params),
+    db.query<CardRow>(
+      `select ${CARD_SELECT} from spiral.people p ${CARD_JOINS} where ${where} order by ${LIST_ORDER[sort]} limit $1`,
+      [limit, ...params],
+    ),
+  ]);
+  return { rows: rows.map((r) => toCard(r, c)), total: count?.n ?? 0 };
+}
+
+/** The numbers in the band at the top of the page (never filtered). */
+export async function headline(): Promise<Headline> {
+  await connection();
+  const db = await getDb();
+  const tz = env().TIMEZONE;
+  const today = todayIn(tz);
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const liveAt = (await readMarker(db, "leads_live_at")) ?? new Date().toISOString();
+  const [[n], stages] = await Promise.all([
+    db.query<{ waiting: number; due_today: number; overdue: number; signed_month: number }>(
+      `select
+         (select count(*)::int from spiral.people p
+           where ${ON_BOARD} and p.stage = 'new' and p.first_contacted_at is null and p.first_seen_at >= $1::timestamptz) as waiting,
+         (select count(*)::int from spiral.lead_tasks t join spiral.people p on p.id = t.person_id
+           where ${ON_BOARD} and t.done_at is null and t.due_on = $2::date) as due_today,
+         (select count(*)::int from spiral.lead_tasks t join spiral.people p on p.id = t.person_id
+           where ${ON_BOARD} and t.done_at is null and t.due_on < $2::date) as overdue,
+         (select count(*)::int from spiral.people p
+           where ${ON_BOARD} and p.stage = 'signed' and (p.stage_changed_at at time zone $4)::date >= $3::date) as signed_month`,
+      [liveAt, today, monthStart, tz],
+    ),
+    db.query<{ stage: Stage; n: number }>(`select p.stage, count(*)::int as n from spiral.people p where ${ON_BOARD} group by p.stage`),
+  ]);
+  const open = Object.fromEntries(STAGES.map((s) => [s.key, 0])) as Record<Stage, number>;
+  for (const s of stages) open[s.stage] = s.n;
+  return {
+    waiting: n.waiting,
+    since: todayIn(tz, new Date(liveAt)),
+    open,
+    dueToday: n.due_today,
+    overdue: n.overdue,
+    signedThisMonth: n.signed_month,
+    monthStart,
+    today,
+  };
+}
+
+/** People leads can be assigned to: Spiral NY's logins (Marcel and the team). */
+export async function teamMembers(): Promise<Person[]> {
+  await connection();
+  const rows = await (await getDb()).query<{ user_id: string; name: string }>(
+    `select user_id, coalesce(full_name, email) as name from spiral.profiles
+      where role in ('owner', 'team') order by lower(coalesce(full_name, email))`,
+  );
+  return rows.map((r) => ({ id: r.user_id, name: r.name }));
+}
+
+/** One lead's whole record, or null when it isn't (or never was) on the board. */
+export async function leadRecord(id: string, viewerId: string): Promise<LeadRecord | null> {
+  await connection();
+  return readRecord(await getDb(), id, viewerId, clock());
+}
+
+/** The record from a given database (tests use this directly). */
+export async function readRecord(db: Db, id: string, viewerId: string, c: Clock): Promise<LeadRecord | null> {
+  const { today, tz } = c;
+  const moment = (v: Date | string) => momentLabel(new Date(v).toISOString(), tz, today);
+  const [person] = await db.query<
+    CardRow & {
+      license_number: string | null;
+      source_detail: string | null;
+      origin: string;
+      first_contacted_at: Date | string | null;
+      removed_at: Date | string | null;
+    }
+  >(
+    `select ${CARD_SELECT}, p.license_number, p.source_detail, p.origin, p.first_contacted_at, p.removed_at
+       from spiral.people p ${CARD_JOINS}
+      where p.id = $1 and p.origin <> 'lead_sheet'`,
+    [id],
+  );
+  if (!person) return null;
+
+  const [tasks, notes, events, forms, instantly] = await Promise.all([
+    db.query<{
+      id: string;
+      title: string;
+      due_on: string | null;
+      assigned_to: string | null;
+      assigned_name: string | null;
+      done_at: Date | string | null;
+      done_name: string | null;
+    }>(
+      `select t.id, t.title, t.due_on::text as due_on, t.assigned_to, coalesce(a.full_name, a.email) as assigned_name,
+              t.done_at, coalesce(d.full_name, d.email) as done_name
+         from spiral.lead_tasks t
+         left join spiral.profiles a on a.user_id = t.assigned_to
+         left join spiral.profiles d on d.user_id = t.done_by
+        where t.person_id = $1
+        order by t.done_at is not null, t.due_on nulls last, t.created_at`,
+      [id],
+    ),
+    db.query<{ id: string; body: string; author_id: string | null; author: string | null; created_at: Date | string; updated_at: Date | string }>(
+      `select n.id, n.body, n.author_id, coalesce(a.full_name, a.email) as author, n.created_at, n.updated_at
+         from spiral.lead_notes n left join spiral.profiles a on a.user_id = n.author_id
+        where n.person_id = $1 and n.deleted_at is null
+        order by n.created_at desc`,
+      [id],
+    ),
+    db.query<EventRow>(
+      `select e.id::text as id, e.at, e.actor_id, coalesce(a.full_name, a.email) as actor_name, e.kind, e.data
+         from spiral.lead_events e left join spiral.profiles a on a.user_id = e.actor_id
+        where e.person_id = $1 order by e.at desc, e.id desc limit 300`,
+      [id],
+    ),
+    db.query<FormRow>(
+      `select id::text as id, received_at, form_name, entry_type, plan, amount_cents, page_url
+         from spiral.form_entries where person_id = $1 order by received_at desc`,
+      [id],
+    ),
+    person.email
+      ? db.query<InstantlyRow>(
+          `select il.campaign_id, c.name as campaign_name, il.created_at, il.last_contact_at, il.last_reply_at, il.interest_status
+             from spiral.instantly_leads il left join spiral.instantly_campaigns c on c.id = il.campaign_id
+            where lower(il.email) = lower($1)`,
+          [person.email],
+        )
+      : Promise.resolve([] as InstantlyRow[]),
+  ]);
+
+  const actorName = (actorId: string | null, name: string | null) =>
+    actorId === null ? "Spiral OS" : actorId === viewerId ? "You" : (name ?? "A former teammate");
+
+  const taskItems: TaskItem[] = tasks.map((t) => ({
+    id: t.id,
+    title: t.title,
+    dueOn: t.due_on,
+    due: t.done_at ? "none" : dueOf(t.due_on, today),
+    dueLabel: dueLabel(t.due_on, today),
+    assigned: t.assigned_to ? { id: t.assigned_to, name: t.assigned_name ?? "A former teammate" } : null,
+    done: t.done_at ? { at: iso(t.done_at)!, by: t.done_name ?? "Someone", label: moment(t.done_at) } : null,
+  }));
+  const noteItems: NoteItem[] = notes.map((n) => ({
+    id: n.id,
+    body: n.body,
+    author: actorName(n.author_id, n.author),
+    mine: n.author_id === viewerId,
+    at: iso(n.created_at)!,
+    when: moment(n.created_at),
+    edited: new Date(n.updated_at).getTime() - new Date(n.created_at).getTime() > 1000,
+  }));
+
+  return {
+    status: person.removed_at ? "removed" : "ok",
+    card: toCard(person, c),
+    licenseNumber: person.license_number,
+    // "Lead sheet: …" is how the old sheet marked its rows; Leads doesn't use the sheet.
+    sourceDetail: person.source_detail && !person.source_detail.startsWith("Lead sheet:") ? person.source_detail : null,
+    origin: person.origin,
+    firstContactedAt: iso(person.first_contacted_at),
+    firstContactedLabel: person.first_contacted_at ? moment(person.first_contacted_at) : null,
+    removedAt: iso(person.removed_at),
+    tasks: taskItems,
+    notes: noteItems,
+    history: buildHistory({ events, forms, instantly, actorName, moment }),
+  };
+}

@@ -5,7 +5,7 @@
  */
 import type { Db } from "@/lib/db/types";
 import { pagePath } from "@/lib/format";
-import { normalizePlan } from "@/lib/sources/lead-sheet";
+import { normalizePlan } from "@/lib/plans";
 import { PAGE_GROUPS, SEARCH_GROUPS, pageGroup, searchGroup, type PageGroupKey, type SearchGroupKey } from "./groups";
 import { EVENTS } from "./queries";
 import type { Coverage, EmailStepRow, FunnelStep, GroupRow, LandingRow, Ranked, SearchStats } from "./types";

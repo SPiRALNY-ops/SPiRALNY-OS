@@ -14,7 +14,11 @@ import { getGoogleConnection, saveGoogleConnection } from "@/lib/sources/google-
 import { ALL_GOOGLE_SCOPES } from "@/lib/sources/google-oauth";
 import type { Fetch } from "@/lib/sources/http";
 import { ABANDONED_HTML, COMPLETE_TEXT, LEAD_SHEET_TABS_FIXTURE } from "@/test/fixtures";
-import { runSync } from "./index";
+import { DATA_VERSION_SQL } from "@/lib/analytics/index";
+import { updateField } from "@/lib/leads/mutations";
+import { UpdateField } from "@/lib/leads/schemas";
+import { checkForms, runSync } from "./index";
+import { acquireLease, readMarker, releaseLease } from "./lease";
 import type { SyncConfig } from "./types";
 
 const TODAY = "2026-11-20";
@@ -62,6 +66,16 @@ const MESSAGES: Record<string, object> = {
       mimeType: "text/plain",
       headers: [{ name: "Subject", value: "Spiral OS entry: abandoned" }],
       body: { data: b64(COMPLETE_TEXT.replace("Type: complete", "Type: abandoned").replace("jane@example.com", "admin@outreachify.io")) },
+    },
+  },
+  // A new lead who arrives between daily syncs (the every-minute forms check).
+  m6: {
+    id: "m6",
+    internalDate: at("2026-11-19T16:00:00Z"),
+    payload: {
+      mimeType: "text/plain",
+      headers: [{ name: "Subject", value: "Spiral OS entry: abandoned" }],
+      body: { data: b64(COMPLETE_TEXT.replace("Type: complete", "Type: abandoned").replace("jane@example.com", "nia@example.com")) },
     },
   },
   m3: {
@@ -264,7 +278,8 @@ describe("daily sync", () => {
       { email: "lee@example.com", stage: "new", source: "cold_email", source_detail: "Lead sheet: Instantly" },
       { email: "pat@example.com", stage: "new", source: "google", source_detail: "Lead sheet: FWD/FRESH" },
       // Sam came in through the lead sheet with no source; Instantly emailed Sam first, so cold email.
-      { email: "sam@example.com", stage: "signed", source: "cold_email", source_detail: "NYC agents — 100% split" },
+      // Sam's on SIGNED!, but the sheet no longer moves cards in Leads (Analytics still counts the sign-up).
+      { email: "sam@example.com", stage: "new", source: "cold_email", source_detail: "NYC agents — 100% split" },
     ]);
     // The undated row is kept but counts nowhere; the empty row is dropped.
     expect(await db.query("select * from spiral.lead_sheet_rows")).toHaveLength(5);
@@ -340,6 +355,43 @@ describe("daily sync", () => {
     expect(world.calls.filter((c) => c.includes("/leads/list"))).toHaveLength(0);
     // The second Search Console run only re-reads the last few days.
     expect(world.calls.filter((c) => c.includes("searchconsole"))).toHaveLength(3);
+  });
+
+  it("checks for new form entries every minute, logging a run only when one arrives", async () => {
+    await connectGoogle();
+    await sync();
+    const runs = async () => (await db.query("select id from spiral.sync_runs")).length;
+    const version = async () => (await db.query<{ v: string }>(DATA_VERSION_SQL))[0].v;
+    const before = { runs: await runs(), version: await version() };
+    const check = () => checkForms({ db, fetch: fakeApis(world), today: TODAY, config: CONFIG });
+
+    expect(await check()).toEqual({ status: "nothing-new" });
+    expect({ runs: await runs(), version: await version() }).toEqual(before); // Analytics' cache stays
+    expect(await readMarker(db, "forms_checked_at")).not.toBeNull();
+
+    world.gmailIds = [...world.gmailIds, "m6"];
+    expect(await check()).toEqual({ status: "stored", rows: 1 });
+    expect(await runs()).toBe(before.runs + 1);
+    expect(await db.query("select stage, origin from spiral.people where email = 'nia@example.com'")).toEqual([
+      { stage: "new", origin: "website" },
+    ]);
+
+    const lease = await acquireLease(db); // a daily sync is running
+    expect(await check()).toEqual({ status: "busy" });
+    await releaseLease(db, lease!);
+  });
+
+  it("never overwrites a source the team set by hand in Leads", async () => {
+    await connectGoogle();
+    await sync();
+    const [jane] = await db.query<{ id: string }>("select id from spiral.people where email = 'jane@example.com'");
+    // The team knows Jane's source isn't really known (Instantly and the sheet would both say otherwise).
+    await updateField(db, "11111111-1111-4111-8111-111111111111", UpdateField.parse({ id: jane.id, field: "source", value: "unknown" }));
+    await db.query("delete from spiral.instantly_lookups"); // look her up in Instantly again
+    await sync();
+    expect(await db.query("select source, source_detail from spiral.people where id = $1", [jane.id])).toEqual([
+      { source: "unknown", source_detail: null },
+    ]);
   });
 
   it("keeps sample data while a connected source has nothing to show", async () => {

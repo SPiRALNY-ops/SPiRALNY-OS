@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { BrandBar, BrandLogo } from "@/components/shell/brand";
 import { MobileNav } from "@/components/shell/mobile-nav";
-import { NavLinks } from "@/components/shell/nav-links";
+import { NavLinks, NavList } from "@/components/shell/nav-links";
 import { UserMenu, UserMenuSkeleton } from "@/components/shell/user-menu";
 
 /**
@@ -23,7 +23,10 @@ export default function OsLayout({ children }: { children: React.ReactNode }) {
           <BrandLogo />
         </div>
         <div className="flex-1 overflow-y-auto px-3">
-          <NavLinks />
+          {/* The current tool is marked once the address is known (a lead's page has no prerendered address). */}
+          <Suspense fallback={<NavList pathname={null} />}>
+            <NavLinks />
+          </Suspense>
         </div>
         <div className="border-t border-sidebar-border px-4 py-3.5">{userMenu}</div>
       </aside>

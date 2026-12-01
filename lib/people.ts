@@ -1,11 +1,57 @@
 /**
- * One record per person (the plan's foundation). Form entries create or update
- * the person: matched by email, else by phone. Existing details are never
- * overwritten by blanks, and the first-seen date only moves earlier.
+ * One record per person (the plan's foundation). Form entries, the lead sheet and Leads itself
+ * create or update the person through here:
+ *  - matched by email; else, when the email is new, by a phone number on a person with no email
+ *    yet (so someone who first left only a phone isn't counted twice);
+ *  - existing details are never blanked out, and fields the team changed by hand in Leads
+ *    (`edited_fields`) are never overwritten;
+ *  - the first-seen date only moves earlier.
  */
 import type { Db } from "@/lib/db/types";
+import type { Plan } from "@/lib/plans";
 
 type Tx = Pick<Db, "query">;
+
+export type Stage = "new" | "contacted" | "thinking" | "getting_license" | "signed" | "not_interested";
+export type Origin = "website" | "lead_sheet" | "manual" | "highlevel";
+
+export type PersonMatch = {
+  id: string;
+  full_name: string | null;
+  email: string | null;
+  phone: string | null;
+  license_number: string | null;
+  stage: Stage;
+  plan: Plan | null;
+  origin: Origin;
+  edited_fields: string[];
+  removed_at: Date | string | null;
+};
+
+const MATCH_COLUMNS = "id, full_name, email, phone, license_number, stage, plan, origin, edited_fields, removed_at";
+
+/** The person these contact details belong to, if Spiral OS already knows them. */
+export async function findPerson(tx: Tx, c: { email: string | null; phone: string | null }): Promise<PersonMatch | null> {
+  if (c.email) {
+    const [byEmail] = await tx.query<PersonMatch>(
+      `select ${MATCH_COLUMNS} from spiral.people where lower(email) = lower($1) limit 1`,
+      [c.email],
+    );
+    if (byEmail) return byEmail;
+  }
+  if (c.phone) {
+    // With an email in hand, only a phone-only person can be the same one (a different email
+    // on the same phone is more likely a shared office line than the same agent).
+    const [byPhone] = await tx.query<PersonMatch>(
+      `select ${MATCH_COLUMNS} from spiral.people
+        where phone = $1 ${c.email ? "and email is null" : ""}
+        order by first_seen_at limit 1`,
+      [c.phone],
+    );
+    if (byPhone) return byPhone;
+  }
+  return null;
+}
 
 export type PersonInput = {
   fullName: string | null;
@@ -15,58 +61,85 @@ export type PersonInput = {
   seenAt: Date;
   /** A completed sign-up form means they joined. */
   signed: boolean;
-  /** How a new person entered Spiral OS (existing people keep theirs). */
-  origin?: "website" | "lead_sheet";
+  /** The plan they chose or asked about, if known. */
+  plan?: Plan | null;
+  /** How a new person entered Spiral OS. */
+  origin: "website" | "lead_sheet";
+  /**
+   * Whether this input may move the board: set Signed after a sign-up and fill the plan. The
+   * lead sheet passes false (Spiral NY no longer runs leads from the sheet).
+   */
+  setStage?: boolean;
 };
 
-const UPDATE_SET = `
-  full_name      = coalesce(people.full_name, excluded.full_name),
-  phone          = coalesce(people.phone, excluded.phone),
-  license_number = coalesce(people.license_number, excluded.license_number),
-  stage          = case when excluded.stage = 'signed' then 'signed' else people.stage end,
-  first_seen_at  = least(people.first_seen_at, excluded.first_seen_at),
-  updated_at     = now()`;
-
+/** Creates or updates the person; returns their id, or null when there's no way to recognise them again. */
 export async function upsertPerson(tx: Tx, p: PersonInput): Promise<string | null> {
-  const stage = p.signed ? "signed" : "new";
-  const values = [p.fullName, p.email, p.phone, p.licenseNumber, stage, p.seenAt.toISOString(), p.origin ?? "website"];
+  const email = p.email?.trim().toLowerCase() || null;
+  const phone = p.phone || null;
+  if (!email && !phone) return null; // e.g. an abandoned form with no contact details
+  const setStage = p.setStage ?? true;
 
-  if (p.email) {
+  let existing = await findPerson(tx, { email, phone });
+  if (!existing) {
+    const stage: Stage = setStage && p.signed ? "signed" : "new";
     const [row] = await tx.query<{ id: string }>(
-      `insert into spiral.people as people (full_name, email, phone, license_number, stage, first_seen_at, source)
-       values ($1, lower($2), $3, $4, $5, $6::timestamptz, $7)
-       on conflict (lower(email)) where email is not null do update set ${UPDATE_SET}
+      `insert into spiral.people as people
+         (full_name, email, phone, license_number, stage, stage_changed_at, first_seen_at, source, origin, plan)
+       values ($1, $2, $3, $4, $5, $6::timestamptz, $6::timestamptz, $7, $8, $9)
+       on conflict (lower(email)) where email is not null do nothing
        returning id`,
-      values,
+      [p.fullName, email, phone, p.licenseNumber, stage, p.seenAt.toISOString(), p.origin, p.origin, setStage ? (p.plan ?? null) : null],
     );
-    return row.id;
+    if (row) return row.id;
+    // Someone else (Add lead, or a second sync) created them a moment ago: update that one instead.
+    existing = await findPerson(tx, { email, phone });
+    if (!existing) throw new Error("A person with this email exists but couldn't be read back.");
   }
 
-  if (p.phone) {
-    const [existing] = await tx.query<{ id: string }>(
-      "select id from spiral.people where phone = $1 order by first_seen_at limit 1",
-      [p.phone],
-    );
-    if (existing) {
-      await tx.query(
-        `update spiral.people set
-           full_name      = coalesce(full_name, $2),
-           license_number = coalesce(license_number, $3),
-           stage          = case when $4 = 'signed' then 'signed' else stage end,
-           first_seen_at  = least(first_seen_at, $5::timestamptz),
-           updated_at     = now()
-         where id = $1`,
-        [existing.id, p.fullName, p.licenseNumber, stage, p.seenAt.toISOString()],
-      );
-      return existing.id;
+  const edited = new Set(existing.edited_fields ?? []);
+  const set: string[] = ["first_seen_at = least(first_seen_at, $2::timestamptz)", "updated_at = now()"];
+  const params: unknown[] = [existing.id, p.seenAt.toISOString()];
+  const assign = (column: string, value: unknown) => {
+    params.push(value);
+    set.push(`${column} = $${params.length}`);
+  };
+  // Fill blanks only (and never a field the team changed by hand).
+  const fill = (column: keyof PersonMatch, value: string | null) => {
+    if (value && !existing![column] && !edited.has(column)) assign(column, value);
+  };
+  fill("full_name", p.fullName);
+  fill("email", email);
+  fill("phone", phone);
+  fill("license_number", p.licenseNumber);
+
+  const events: { kind: "stage" | "created"; data: Record<string, unknown> }[] = [];
+  let stageClock = false;
+  // Known only from the old lead sheet until now: they've come in through the website, so they
+  // join the board from today.
+  if (p.origin === "website" && existing.origin === "lead_sheet") {
+    assign("origin", "website");
+    stageClock = true;
+    events.push({ kind: "created", data: { via: "website" } });
+  }
+  if (setStage) {
+    // A sign-up's plan replaces the plan they asked about; an inquiry only fills a blank.
+    if (p.plan && !edited.has("plan") && (p.signed ? p.plan !== existing.plan : !existing.plan)) assign("plan", p.plan);
+    // Paying is a fact: it moves the card to Signed even after a hand move.
+    if (p.signed && existing.stage !== "signed") {
+      assign("stage", "signed");
+      stageClock = true;
+      events.push({ kind: "stage", data: { from: existing.stage, to: "signed", reason: "signed_up" } });
     }
-    const [row] = await tx.query<{ id: string }>(
-      `insert into spiral.people (full_name, email, phone, license_number, stage, first_seen_at, source)
-       values ($1, $2, $3, $4, $5, $6::timestamptz, $7) returning id`,
-      values,
-    );
-    return row.id;
   }
+  if (stageClock) set.push("stage_changed_at = now()");
 
-  return null; // no way to recognise this person again (e.g. an abandoned form with no contact details)
+  await tx.query(`update spiral.people set ${set.join(", ")} where id = $1`, params);
+  for (const e of events) {
+    await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, $2, $3::jsonb)", [
+      existing.id,
+      e.kind,
+      JSON.stringify(e.data),
+    ]);
+  }
+  return existing.id;
 }

@@ -14,9 +14,12 @@ import type { AnalyticsView, ItemView, LongView, RangeKey } from "./types";
  * sync step, and each step records when it finished, so the newest finish time (plus the count of
  * finished runs) is a version. Steps still running don't count: a step that has started but not
  * finished must not clear the cache, or visitors would get views built from half-synced data.
+ * The one write outside a sync that changes a number is a lead's source set by hand in Leads; it
+ * bumps `people_version` (lib/leads/mutations.ts).
  */
-export const DATA_VERSION_SQL =
-  "select coalesce(max(finished_at)::text, 'none') || '/' || count(*) as v from spiral.sync_runs where status <> 'running'";
+export const DATA_VERSION_SQL = `
+  select (select coalesce(max(finished_at)::text, 'none') || '/' || count(*) from spiral.sync_runs where status <> 'running')
+         || '/' || coalesce((select value from spiral.sync_state where key = 'people_version'), '0') as v`;
 
 async function dataVersion(): Promise<string> {
   const [row] = await query<{ v: string }>(DATA_VERSION_SQL);

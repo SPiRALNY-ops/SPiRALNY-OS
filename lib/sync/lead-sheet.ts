@@ -1,8 +1,9 @@
 /**
  * Lead sheet -> spiral.lead_sheet_rows (replaced each run) and one person per
- * lead. A row's own source (the Instantly tab = cold email, the SEO tab =
+ * lead, for Analytics. A row's own source (the Instantly tab = cold email, the SEO tab =
  * Google, or a "How did you find us?" answer) fills in a person's source when
- * nothing better is known yet.
+ * nothing better is known yet. Spiral NY no longer runs leads from the sheet, so it never
+ * moves a card on the Leads board, and people known only from the sheet stay off the board.
  */
 import { plural } from "@/lib/format";
 import { upsertPerson } from "@/lib/people";
@@ -38,12 +39,15 @@ export async function syncLeadSheet(ctx: SyncContext): Promise<SourceResult> {
             seenAt: new Date(`${r.day}T12:00:00Z`),
             signed: r.kind === "signup",
             origin: "lead_sheet",
+            // Spiral NY no longer runs leads from the sheet: it links rows for Analytics but
+            // never moves a card on the Leads board or sets a plan there.
+            setStage: false,
           })
         : null;
       if (personId && r.source !== "unknown") {
         await tx.query(
           `update spiral.people set source = $2, source_detail = coalesce(source_detail, $3), updated_at = now()
-            where id = $1 and source in ('unknown', 'website', 'lead_sheet')`,
+            where id = $1 and source in ('unknown', 'website', 'lead_sheet') and not ('source' = any(edited_fields))`,
           [personId, r.source, `Lead sheet: ${r.tab.trim()}`],
         );
       }

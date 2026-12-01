@@ -211,11 +211,13 @@
 
 @layer components {
   /* The charcoal hero band: series colours use their dark-surface steps in both
-     themes (validated on #252526: orange→aqua→blue→grey passes CVD and normal-vision). */
+     themes (validated on #252526: orange→aqua→blue→grey passes CVD and normal-vision;
+     Leads' stages orange→blue→aqua→violet pass too, violet never beside blue). */
   .hero-band {
     --chart-1: #d95926;
     --chart-2: #3987e5;
     --chart-3: #199e70;
+    --chart-4: #9085e9;
     --chart-5: #898781;
   }
 

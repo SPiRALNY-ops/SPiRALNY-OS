@@ -11,6 +11,7 @@
  * Columns are found by their header text, so moving a column doesn't break it.
  */
 import type { LeadSource } from "@/lib/analytics/types";
+import { normalizePlan, type Plan } from "@/lib/plans";
 import { normalizePhone } from "./wpforms-email";
 
 type TabRule = { name: string; kind: "lead" | "signup"; source?: LeadSource };
@@ -39,7 +40,7 @@ export type LeadSheetRow = {
   phone: string | null;
   licenseNumber: string | null;
   status: string | null;
-  plan: "100%" | "90%" | "Referral" | "Park Your License" | null;
+  plan: Plan | null;
   howFound: string | null;
   source: LeadSource;
   /** SIGNED! only: the "Check if Associated" and "Added to WhatsApp Group" checkboxes. */
@@ -73,18 +74,8 @@ export function parseSheetDate(value: unknown): string | null {
   return null;
 }
 
-export function normalizePlan(value: unknown): LeadSheetRow["plan"] {
-  // A cell formatted as a percentage arrives unformatted as a fraction: 90% -> 0.9, 100% -> 1.
-  const n = typeof value === "number" ? value : /^\d*\.?\d+$/.test(String(value ?? "").trim()) ? Number(value) : NaN;
-  if (n === 1) return "100%";
-  if (n === 0.9) return "90%";
-  const s = norm(value);
-  if (s.includes("100")) return "100%";
-  if (s.includes("90")) return "90%";
-  if (s.includes("referral")) return "Referral";
-  if (s.includes("park")) return "Park Your License";
-  return null;
-}
+/** Kept here for the sheet parser's callers; the rule lives in lib/plans.ts. */
+export { normalizePlan };
 
 /** Only for a column that asks "How/Where did you find us?" on its own (not mixed with notes). */
 export function sourceFromHowFound(value: unknown): LeadSource | null {

@@ -279,6 +279,7 @@ export async function syncInstantly(ctx: SyncContext): Promise<SourceResult> {
        ) m
       where lower(p.email) = m.email
         and p.source in ('unknown', 'website', 'lead_sheet')
+        and not ('source' = any(p.edited_fields)) -- the team set the source by hand in Leads
         and (m.created_at is null or m.created_at <= p.first_seen_at)`,
   );
 

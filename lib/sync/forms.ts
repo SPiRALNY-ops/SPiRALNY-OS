@@ -4,6 +4,7 @@
  */
 import { todayIn } from "@/lib/analytics/range";
 import { upsertPerson } from "@/lib/people";
+import { normalizePlan } from "@/lib/plans";
 import { getMessage, listMessageIds, readMessage } from "@/lib/sources/gmail";
 import { parseSpiralEntry } from "@/lib/sources/wpforms-email";
 import { hasRows } from "./store";
@@ -63,6 +64,8 @@ export async function syncForms(ctx: SyncContext): Promise<SourceResult> {
         licenseNumber: entry.licenseNumber,
         seenAt: message.receivedAt,
         signed: entry.entryType === "complete",
+        plan: normalizePlan(entry.plan),
+        origin: "website",
       });
       await tx.query(
         `insert into spiral.form_entries

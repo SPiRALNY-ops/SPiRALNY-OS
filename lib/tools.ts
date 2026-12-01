@@ -45,7 +45,7 @@ export const TOOLS: Tool[] = [
     name: "Leads",
     icon: "leads",
     step: 1,
-    live: false,
+    live: true,
     summary: "Every lead, and exactly where they stand.",
     points: [
       "A board with stages: New, Contacted, Thinking it over, Getting their license, Signed, Not interested",

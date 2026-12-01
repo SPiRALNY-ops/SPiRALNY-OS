@@ -1,0 +1,96 @@
+/**
+ * What every Leads action accepts. The browser can send anything to a Server Action, so each
+ * action parses its input with these before touching the database.
+ */
+import { z } from "zod";
+import { normalizePhone } from "@/lib/sources/wpforms-email";
+import { CONTACT_CHANNELS, CONTACT_OUTCOMES, EDITABLE_FIELDS, LEAD_SOURCES, PLANS, STAGE_KEYS, STATES } from "./types";
+
+const id = z.uuid();
+/** Free text; empty or left out = null. */
+const text = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max, `Keep it under ${max} characters.`)
+    .optional()
+    .nullable()
+    .transform((v) => v || null);
+/** A value that may be left blank: "", null or left out = null. */
+const optional = <T extends z.ZodType>(schema: T) =>
+  z
+    .union([z.literal(""), z.null(), schema])
+    .optional()
+    .transform((v) => (v === "" || v === undefined ? null : v));
+
+export const emailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .pipe(z.email({ message: "That email doesn't look right." }));
+export const phoneSchema = z
+  .string()
+  .trim()
+  .transform((v, ctx) => {
+    const digits = normalizePhone(v);
+    if (!digits) {
+      ctx.addIssue({ code: "custom", message: "That phone number doesn't look right." });
+      return z.NEVER;
+    }
+    return digits;
+  });
+
+export const CreateLead = z
+  .object({
+    fullName: text(120),
+    email: optional(emailSchema),
+    phone: optional(phoneSchema),
+    plan: optional(z.enum(PLANS)),
+    state: optional(z.enum(STATES)),
+    source: optional(z.enum(LEAD_SOURCES.map((s) => s.key) as [string, ...string[]])),
+    note: text(5000),
+    assignedTo: optional(id),
+  })
+  .refine((v) => v.email || v.phone, { message: "Add an email or a phone number, so we can reach them.", path: ["email"] });
+export type CreateLeadInput = z.infer<typeof CreateLead>;
+
+export const MoveStage = z.object({ id, from: z.enum(STAGE_KEYS), to: z.enum(STAGE_KEYS) });
+
+/** One field at a time; the value is checked by the rule for that field. */
+export const UpdateField = z.discriminatedUnion("field", [
+  z.object({ id, field: z.literal("full_name"), value: text(120) }),
+  z.object({ id, field: z.literal("email"), value: optional(emailSchema) }),
+  z.object({ id, field: z.literal("phone"), value: optional(phoneSchema) }),
+  z.object({ id, field: z.literal("license_number"), value: text(40) }),
+  z.object({ id, field: z.literal("plan"), value: optional(z.enum(PLANS)) }),
+  z.object({ id, field: z.literal("state"), value: optional(z.enum(STATES)) }),
+  z.object({ id, field: z.literal("source"), value: z.enum(LEAD_SOURCES.map((s) => s.key) as [string, ...string[]]) }),
+]);
+export type UpdateFieldInput = z.infer<typeof UpdateField>;
+export const FIELDS = EDITABLE_FIELDS;
+
+export const LogContact = z
+  .object({
+    id,
+    channel: z.enum(CONTACT_CHANNELS.map((c) => c.key) as [string, ...string[]]),
+    outcome: z.enum(CONTACT_OUTCOMES),
+  })
+  .refine((v) => (CONTACT_CHANNELS.find((c) => c.key === v.channel)!.outcomes as readonly string[]).includes(v.outcome), {
+    message: "That outcome doesn't fit this kind of contact.",
+  });
+
+export const AddNote = z.object({ id, body: z.string().trim().min(1, "Write something first.").max(5000) });
+export const EditNote = z.object({ noteId: id, body: z.string().trim().min(1, "Write something first.").max(5000) });
+export const NoteRef = z.object({ noteId: id });
+
+const day = z.iso.date();
+export const AddTask = z.object({
+  id,
+  title: z.string().trim().min(1, "Say what needs doing.").max(200),
+  dueOn: optional(day),
+  assignedTo: optional(id),
+});
+export const TaskRef = z.object({ taskId: id });
+
+export const Assign = z.object({ id, userId: optional(id) });
+export const LeadRef = z.object({ id });

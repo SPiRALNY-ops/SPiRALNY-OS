@@ -6,7 +6,7 @@
  */
 import type { Db } from "@/lib/db/types";
 import { pagePath } from "@/lib/format";
-import { normalizePlan } from "@/lib/sources/lead-sheet";
+import { normalizePlan } from "@/lib/plans";
 import { rankStatuses } from "./details";
 import { pageGroup, searchGroup, type SearchGroupKey } from "./groups";
 import { EVENTS, lastSuccessfulSyncs } from "./queries";

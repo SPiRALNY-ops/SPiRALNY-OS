@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { query } from "@/lib/db";
 import { supabaseAuthConfigured } from "@/lib/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -13,9 +14,13 @@ const credentials = z.object({
   next: z.string().optional(),
 });
 
-/** Only same-site paths are allowed after sign-in. */
-function safeNext(next: string | undefined): string {
-  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/analytics";
+/**
+ * Only same-site paths are allowed after sign-in. With none asked for: Marcel and OpsLabs land on
+ * Analytics, the team on Leads (Analytics is Marcel's).
+ */
+function safeNext(next: string | undefined, role?: string): string {
+  if (next && next.startsWith("/") && !next.startsWith("//") && next !== "/") return next;
+  return role === "team" ? "/leads" : "/analytics";
 }
 
 export async function signIn(_prev: SignInState, formData: FormData): Promise<SignInState> {
@@ -29,12 +34,13 @@ export async function signIn(_prev: SignInState, formData: FormData): Promise<Si
   if (!supabaseAuthConfigured()) redirect(safeNext(parsed.data.next));
 
   const supabase = await createSupabaseServerClient();
-  const { error } = await supabase.auth.signInWithPassword({
+  const { data, error } = await supabase.auth.signInWithPassword({
     email: parsed.data.email,
     password: parsed.data.password,
   });
   if (error) return { error: "That email and password don't match. Try again." };
-  redirect(safeNext(parsed.data.next));
+  const [profile] = data.user ? await query<{ role: string }>("select role from spiral.profiles where user_id = $1", [data.user.id]) : [];
+  redirect(safeNext(parsed.data.next, profile?.role));
 }
 
 export async function signOut(): Promise<void> {

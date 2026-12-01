@@ -1,0 +1,222 @@
+"use client";
+
+import { startTransition, useOptimistic, useState } from "react";
+import { ChevronDown, Mail, MessageSquareText, MoreHorizontal, Phone, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { logContact, moveStage, removeLead, restoreLead } from "@/app/(os)/leads/actions";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  CONTACT_CHANNELS,
+  OUTCOME_LABELS,
+  STAGES,
+  type ContactChannel,
+  type ContactOutcome,
+  type LeadRecord,
+  type Stage,
+} from "@/lib/leads/types";
+import { cn } from "@/lib/utils";
+import { describeLead } from "@/lib/leads/format";
+import { STAGE_COLORS } from "../stage-series";
+import { actionFailed, useLeadAction } from "../use-lead-action";
+
+const ORIGIN: Record<string, string> = {
+  website: "through a form on the website",
+  manual: "added by hand",
+  highlevel: "imported from HighLevel",
+};
+
+const pill =
+  "inline-flex h-9 items-center gap-1.5 rounded-full border bg-card px-3.5 text-sm font-semibold shadow-xs transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring";
+
+/** Who they are, where they stand (change it here), and one tap to call, text or email them. */
+export function RecordHeader({ rec, variant }: { rec: LeadRecord; variant: "sheet" | "page" }) {
+  const card = rec.card;
+  // The page's h1 is "Leads" (the layout), so the lead's name is an h2 in both places.
+  return (
+    <header className="flex flex-col gap-4">
+      <div className={cn("flex items-start gap-3", variant === "sheet" && "pr-8")}>
+        <div className="min-w-0 flex-1">
+          <h2 className={cn("font-bold tracking-tight break-words", variant === "page" ? "text-2xl" : "text-xl")}>{card.name}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {describeLead(card)}. Came in {card.firstSeenLabel === "Today" || card.firstSeenLabel === "Yesterday" ? card.firstSeenLabel.toLowerCase() : `on ${card.firstSeenLabel}`}, {ORIGIN[rec.origin] ?? "into Spiral OS"}.
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <StageSelect id={card.id} stage={card.stage} />
+        <MoreMenu id={card.id} name={card.name} />
+      </div>
+      <ContactActions id={card.id} phone={card.phone} email={card.email} />
+    </header>
+  );
+}
+
+function StageSelect({ id, stage }: { id: string; stage: Stage }) {
+  const [shown, setShown] = useOptimistic(stage);
+  const change = (to: Stage) =>
+    startTransition(async () => {
+      setShown(to);
+      try {
+        const r = await moveStage({ id, from: stage, to });
+        if (r && !r.ok) toast.error(r.error);
+      } catch (error) {
+        actionFailed(error);
+      }
+    });
+  const color = STAGE_COLORS[shown];
+  return (
+    <label className="relative inline-flex items-center">
+      <span className="sr-only">Stage</span>
+      {color && <span aria-hidden className="pointer-events-none absolute left-3.5 size-2.5 rounded-[3px]" style={{ background: color }} />}
+      <select
+        value={shown}
+        onChange={(e) => change(e.target.value as Stage)}
+        className={cn(
+          "h-9 appearance-none rounded-full border bg-primary pr-9 text-sm font-semibold text-primary-foreground shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+          color ? "pl-8" : "pl-4",
+        )}
+      >
+        {STAGES.map((s) => (
+          <option key={s.key} value={s.key}>
+            {s.label}
+          </option>
+        ))}
+      </select>
+      <ChevronDown aria-hidden className="pointer-events-none absolute right-3 size-4 text-primary-foreground" />
+    </label>
+  );
+}
+
+/** Undo outlives this menu (it's gone once the lead shows as removed), so it calls the action itself. */
+function undoRemove(id: string) {
+  startTransition(async () => {
+    try {
+      const r = await restoreLead({ id });
+      if (r && !r.ok) toast.error(r.error);
+    } catch (error) {
+      actionFailed(error);
+    }
+  });
+}
+
+function MoreMenu({ id, name }: { id: string; name: string }) {
+  const { run } = useLeadAction();
+  const remove = () =>
+    run(() => removeLead({ id }), {
+      onOk: () =>
+        toast(`${name} was removed from Leads`, {
+          action: { label: "Undo", onClick: () => undoRemove(id) },
+        }),
+    });
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label="More actions" className={cn(pill, "w-9 justify-center px-0")}>
+          <MoreHorizontal aria-hidden className="size-4" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-64">
+        <DropdownMenuItem onSelect={remove}>
+          <Trash2 aria-hidden />
+          Remove from Leads (spam or a test)
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+const ICONS: Record<ContactChannel, typeof Phone> = { call: Phone, text: MessageSquareText, email: Mail };
+const QUESTION: Record<ContactChannel, string> = {
+  call: "How did the call go?",
+  text: "Did the text go out?",
+  email: "Did the email go out?",
+};
+
+/**
+ * Call, Text and Email open the phone's own app (tel:, sms:, mailto:), then ask how it went, so the
+ * history and "how fast leads hear back" stay right. "Log" records a contact made some other way.
+ */
+function ContactActions({ id, phone, email }: { id: string; phone: string | null; email: string | null }) {
+  const [asking, setAsking] = useState<ContactChannel | null>(null);
+  const { pending, run } = useLeadAction();
+  const tel = phone ? (phone.length === 10 ? `+1${phone}` : phone) : null;
+  const href: Record<ContactChannel, string | null> = {
+    call: tel ? `tel:${tel}` : null,
+    text: tel ? `sms:${tel}` : null,
+    email: email ? `mailto:${email}` : null,
+  };
+  const save = (channel: ContactChannel, outcome: ContactOutcome) =>
+    run(() => logContact({ id, channel, outcome }), {
+      onOk: () => {
+        setAsking(null);
+        toast.success("Saved to their history");
+      },
+    });
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {CONTACT_CHANNELS.map((c) => {
+          const link = href[c.key];
+          const Icon = ICONS[c.key];
+          if (!link) return null;
+          return (
+            <a key={c.key} href={link} onClick={() => setAsking(c.key)} className={pill}>
+              <Icon aria-hidden className="size-4" />
+              {c.label}
+            </a>
+          );
+        })}
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className={cn(pill, "font-medium text-muted-foreground")}>
+              Log a contact
+              <ChevronDown aria-hidden className="size-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuLabel>Made some other way</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {CONTACT_CHANNELS.map((c) => (
+              <DropdownMenuItem key={c.key} onSelect={() => setAsking(c.key)}>
+                {c.key === "call" ? "A call" : c.key === "text" ? "A text" : "An email"}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      {asking && (
+        <div role="group" aria-label={QUESTION[asking]} className="flex flex-wrap items-center gap-2 rounded-xl border bg-muted/50 p-3">
+          <p className="w-full text-sm font-semibold sm:w-auto">{QUESTION[asking]}</p>
+          {CONTACT_CHANNELS.find((c) => c.key === asking)!.outcomes.map((o) => (
+            <button
+              key={o}
+              type="button"
+              disabled={pending}
+              onClick={() => save(asking, o)}
+              className="rounded-full bg-primary px-3.5 py-1.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60"
+            >
+              {OUTCOME_LABELS[o]}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => setAsking(null)}
+            className="rounded-full px-3 py-1.5 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            Not now
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+

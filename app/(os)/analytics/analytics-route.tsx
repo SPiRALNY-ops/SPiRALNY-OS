@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { cacheLife } from "next/cache";
+import Link from "next/link";
 import { Lock } from "lucide-react";
 import { ConnectionsPanel } from "@/components/analytics/connections-panel";
 import { ColdEmailPage, LeadsPage, OverviewPage, SearchPage, WebsitePage } from "@/components/analytics/dashboard";
@@ -41,7 +42,13 @@ async function Content({ page, searchParams }: { page: AnalyticsPageKey; searchP
         <Lock aria-hidden className="mt-0.5 size-5 text-muted-foreground" />
         <div>
           <p className="font-semibold">Analytics is for Marcel.</p>
-          <p className="mt-1 text-sm text-muted-foreground">Ask Marcel or OpsLabs if you need access.</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Your leads are in{" "}
+            <Link href="/leads" className="font-semibold text-foreground underline underline-offset-4">
+              Leads
+            </Link>
+            . Ask Marcel or OpsLabs if you need Analytics too.
+          </p>
         </div>
       </div>
     );

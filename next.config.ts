@@ -3,6 +3,10 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Railway runs the standalone server (see Dockerfile).
   output: "standalone",
+  // One id per build (fixed when `next build` runs; `railway up` has no git SHA to use). A page left
+  // open across a deploy then reloads on its next navigation instead of calling the old build's
+  // Server Actions (Leads' buttons), which the new server no longer knows.
+  deploymentId: process.env.NEXT_DEPLOYMENT_ID || `build-${Date.now().toString(36)}`,
   // Dev-only badge: keep it off the sidebar's user menu (bottom left).
   devIndicators: { position: "bottom-right" },
   experimental: {

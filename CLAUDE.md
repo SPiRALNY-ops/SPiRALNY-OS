@@ -2,8 +2,10 @@
 
 Spiral OS is the operating system OpsLabs is building for **Spiral NY** (owner: Marcel Bellucci), following the
 "Spiral OS Plan of Action" (19 Nov 2026): 10 tools, 20 integrations, one record per person. Build order: Step 1
-See everything → Step 2 Onboarding → Step 3 AI calls → Step 4 Georgia and documents. The first live tool is
-**Analytics**.
+See everything → Step 2 Onboarding → Step 3 AI calls → Step 4 Georgia and documents. Live tools: **Analytics**
+(Marcel) and **Leads** (the team's board). Leads v2 replaces GoHighLevel so Spiral NY can cancel it: R1 sending,
+conversations and Inbox (email via Google Workspace as info@, texts via Twilio) · R2 HighLevel import (read-only) ·
+R3 automation engine · R4 calendar, forms, onboarding · R5 calls · R6 visual workflow builder · R7 cutover.
 
 @AGENTS.md
 
@@ -67,7 +69,27 @@ With Cache Components: anything that reads cookies, search params or the databas
   `RangeFrame` is the one sticky row: page tabs (period kept in `?range`) and the period picker; old `#search`-style
   hashes redirect to their tab. Detail panels open with `openItem()` (history.pushState `?item=page:/x/` or
   `search:…`; Back closes) and load from `/api/analytics/item` (zod-checked, 401 not redirect, `cachedItem`).
-- `app/sign-in/` — Supabase email + password sign-in. `proxy.ts` refreshes the session (`getClaims`).
+- Leads: `app/(os)/leads/` — `page.tsx` (board or list, state in the address via `lib/leads/params.ts`; always
+  built from `/leads`, never read with client URL hooks: while a lead is open over the board the address is
+  the lead's), `[id]/page.tsx` (a lead's own page), `@record/(.)[id]` (the same record in a sheet over the board:
+  Next's intercepting-route modal; `@record/page.tsx` + `default.tsx` render nothing, and `RecordSheet` shows only
+  while the address is `/leads/<id>`, because after Back Next can bring the last lead back on a refresh). Read
+  ids with `leadIdFrom()` (Next 16.4 can pass `(.)(.)<uuid>`). Every Leads read awaits `connection()` first and
+  is never cached (several people edit at once); `actions.ts` checks the user and zod-parses input in every
+  action, runs `lib/leads/mutations.ts` (one transaction + one `lead_events` history line each), and ends with
+  `refresh()`. Client wrappers (`components/leads/use-lead-action.ts`) show `{ ok: false, error }` as a toast,
+  and "Spiral OS was just updated" when an action ID is from an older deploy (`deploymentId` in next.config.ts).
+  `components/leads/` — band (hero = new leads waiting for a first call, counted since `leads_live_at`), board
+  (`@dnd-kit/core` from `xl`; one stage at a time below; "Move to…" is the keyboard and phone way; optimistic
+  moves with Undo; `moveStage` refuses if someone moved the card first), list, add-lead dialog, record (header with
+  stage, Call/Text/Email links that then ask "how did it go?", tasks with New York `due_on` days, notes editable
+  only by their author, details edited in place, history). Auto-refresh every 30 s unless someone is dragging,
+  typing, or has a dialog open (`holdRefresh`). Stage colours: `stage-series.ts` (validated; violet never beside
+  blue). Data: `0010_leads.sql` (people.origin/plan/assigned_to/edited_fields/removed_at, lead_events,
+  lead_notes, lead_tasks; actor columns have no foreign key on purpose).
+- `app/sign-in/` — Supabase email + password sign-in (team logins land on Leads, Marcel and OpsLabs on
+  Analytics). `proxy.ts` refreshes the session (`getClaims`) and lets Server Action POSTs through when signed
+  out (the action's own `requireUser()` redirects; a proxy redirect would hand the page HTML).
 - `lib/auth/session.ts` — `getSession` / `requireUser` / `canSee` (roles: owner, team, opslabs).
 - `lib/db/` — Postgres (`DATABASE_URL`) or embedded PGlite locally; `runMigrations`.
 - `supabase/migrations/` — numbered, re-runnable SQL. All tables in schema `spiral`, RLS on, no grants to
@@ -92,8 +114,10 @@ With Cache Components: anything that reads cookies, search params or the databas
   returns "skipped" (sample data stays) when connected but empty. `server.ts` = env config, one-at-a-time
   lock, `after()`, `syncDue()`. Triggered by `/api/cron/sync` (Bearer `CRON_SECRET`), "Sync now", and Google
   connect. `scheduler.ts` (started by `instrumentation.ts` in production) asks `/api/cron/sync?when=due`
-  every 10 minutes (once a day after 6 am New York) and warms the cache on start; `self.ts` calls the
-  server's own `/api/cron/*` routes, because cached work must run inside a request.
+  every 10 minutes (once a day after 6 am New York), asks `?only=forms` every minute (`checkForms`: new form
+  emails only, shares the lease, logs a run only when it stored something, so empty checks never clear the
+  Analytics cache), and warms the cache on start; `self.ts` calls the server's own `/api/cron/*` routes,
+  because cached work must run inside a request.
 - Speed: `lib/analytics/index.ts` caches views with `"use cache"`, keyed by range + New York day + data
   version (newest *finished* `sync_runs` time; running steps never clear the cache): `cachedView` per range,
   `cachedLong` once a day, `cachedItem` per panel. Each page caches its rendered output with the same key, and
@@ -101,11 +125,19 @@ With Cache Components: anything that reads cookies, search params or the databas
   heap/RSS; `cacheMaxMemorySize` is 256 MB in next.config.ts). Keep queries parallel (`Promise.all`) and Recharts
   behind `components/analytics/lazy-plots.tsx`. Production: one Railway replica in `iad` (Virginia) beside
   Supabase `us-east-1` (settings live on Railway; `railway.json` is no longer read); `DATABASE_URL` is the session pooler, TLS verified with `lib/db/supabase-ca.ts`.
-- `lib/people.ts` — one record per person: form entries upsert by email, else phone; never blank out data.
+- `lib/people.ts` — one record per person: `findPerson` matches by email, else a phone on a person with no
+  email yet; `upsertPerson` never blanks out data, never overwrites `edited_fields` (changed by hand in Leads),
+  and a completed sign-up always moves the card to Signed. The lead sheet no longer feeds Leads (user's call,
+  2026-12-01): its sync links rows for Analytics only (`setStage: false`); people known only from the sheet
+  (`origin = 'lead_sheet'`) stay off the board until they fill a form or are added by hand. A source set by hand
+  bumps `people_version`, which is part of the Analytics data version. Plans: `lib/plans.ts` (`normalizePlan`
+  and the same rule in SQL, `planCaseSql`, tested against each other).
 
 ## Commands
 - `npm run dev` — local app (no env needed; embedded database + dev-only session)
 - `npm test` — vitest (migrations, analytics and the full sync run on in-memory PGlite with API fixtures)
 - `npm run typecheck`, `npm run build`
+- `npm run ui:check` (Analytics) and `npm run ui:leads` (Leads: every width and theme; the team's day end to end,
+  which writes "UI check …" leads, so only against localhost) — real headless Chrome, no packages
 - `DATABASE_URL=… npm run db:migrate` — apply migrations to Supabase
 - `DATABASE_URL=… npm run grant -- <email> <owner|team|opslabs> ["Name"]` — give a Supabase Auth user access

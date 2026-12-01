@@ -13,7 +13,7 @@ import { syncGa4 } from "./ga4";
 import { syncGsc } from "./gsc";
 import { syncInstantly } from "./instantly";
 import { syncLeadSheet } from "./lead-sheet";
-import { acquireLease, releaseLease, renewLease } from "./lease";
+import { acquireLease, releaseLease, renewLease, writeMarker } from "./lease";
 import { closeStaleRuns, recordRun } from "./store";
 import { SYNC_ORDER, type RunSummary, type SourceResult, type SyncConfig, type SyncContext, type SyncSource } from "./types";
 
@@ -93,6 +93,46 @@ async function runSteps(
     await ctx.heartbeat!();
   }
   return results;
+}
+
+export type FormsCheck =
+  | { status: "stored"; rows: number }
+  | { status: "nothing-new" }
+  | { status: "busy" }
+  | { status: "not-ready"; reason: string };
+
+/**
+ * The quick check behind "every new lead appears within a minute": reads new form emails only.
+ * It shares the sync lease (never runs beside a sync), and logs a run in spiral.sync_runs only
+ * when it stored something, so an empty check doesn't change the Analytics data version (and
+ * doesn't throw away the Analytics cache). The time of the last check is kept as a marker.
+ */
+export async function checkForms(deps: { db: Db; fetch: Fetch; today: string; config: SyncConfig }): Promise<FormsCheck> {
+  const { db, config } = deps;
+  const readiness = sourceReadiness(config, await getGoogleConnection(db)).forms;
+  if (!readiness.ready) return { status: "not-ready", reason: readiness.reason };
+  const lease = await acquireLease(db);
+  if (!lease) return { status: "busy" };
+  try {
+    const key = parseKey(config.encryptionKey!);
+    const ctx: SyncContext = {
+      ...deps,
+      googleToken: () => googleAccessToken(db, deps.fetch, config.google!, key),
+      heartbeat: () => renewLease(db, lease),
+    };
+    const startedAt = new Date().toISOString();
+    const result = await syncForms(ctx);
+    await writeMarker(db, "forms_checked_at", new Date().toISOString());
+    if (result.status !== "success" || result.rows === 0) return { status: "nothing-new" };
+    await db.query(
+      `insert into spiral.sync_runs (source, status, started_at, finished_at, rows_written, range_start, range_end, message)
+       values ('forms', 'success', $1::timestamptz, now(), $2, $3::date, $4::date, $5)`,
+      [startedAt, result.rows, result.rangeStart ?? null, result.rangeEnd ?? null, result.message ?? null],
+    );
+    return { status: "stored", rows: result.rows };
+  } finally {
+    await releaseLease(db, lease);
+  }
 }
 
 export type { RunSummary, SyncConfig, SyncSource } from "./types";

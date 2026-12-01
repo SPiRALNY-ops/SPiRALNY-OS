@@ -31,16 +31,23 @@ const ICONS: Record<ToolIcon, LucideIcon> = {
   brain: Brain,
 };
 
-/** The ten tools on the charcoal sidebar. Live tools first, then the plan's later steps. */
+/** The ten tools, with the current one marked (reads the address, so it sits inside Suspense). */
 export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
-  const pathname = usePathname();
+  return <NavList pathname={usePathname()} onNavigate={onNavigate} />;
+}
+
+/**
+ * The ten tools on the charcoal sidebar. Live tools first, then the plan's later steps. With no
+ * pathname (the prerendered shell, before the address is known) nothing is marked yet.
+ */
+export function NavList({ pathname, onNavigate }: { pathname: string | null; onNavigate?: () => void }) {
   const live = TOOLS.filter((t) => t.live);
   const later = TOOLS.filter((t) => !t.live);
 
   const item = (tool: (typeof TOOLS)[number]) => {
     const Icon = ICONS[tool.icon];
     const href = `/${tool.slug}`;
-    const active = pathname === href || pathname.startsWith(`${href}/`);
+    const active = pathname !== null && (pathname === href || pathname.startsWith(`${href}/`));
     return (
       <Link
         key={tool.slug}

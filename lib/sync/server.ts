@@ -5,7 +5,7 @@ import { getDb } from "@/lib/db";
 import type { Db } from "@/lib/db/types";
 import { env } from "@/lib/env";
 import { getGoogleConnection, type GoogleConnection } from "@/lib/sources/google-account";
-import { runSync, sourceReadiness, type Readiness } from "./index";
+import { checkForms, runSync, sourceReadiness, type FormsCheck, type Readiness } from "./index";
 import { callSelf } from "./self";
 import { SYNC_ORDER, type RunSummary, type SyncConfig, type SyncSource } from "./types";
 
@@ -24,7 +24,7 @@ export function syncConfigFromEnv(): SyncConfig {
 }
 
 // One sync at a time per server (Railway runs a single web instance).
-const holder = globalThis as unknown as { __spiralSync?: Promise<RunSummary[]> };
+const holder = globalThis as unknown as { __spiralSync?: Promise<RunSummary[]>; __spiralFormsCheck?: Promise<FormsCheck> };
 
 export function isSyncRunning(): boolean {
   return Boolean(holder.__spiralSync);
@@ -38,6 +38,8 @@ export function startSync(only?: SyncSource[]): "started" | "already-running" {
   if (holder.__spiralSync) return "already-running";
   const config = syncConfigFromEnv();
   const run = (async () => {
+    // A quick forms check may hold the sync lease for a few seconds; wait for it rather than skip.
+    await holder.__spiralFormsCheck?.catch(() => undefined);
     const db = await getDb();
     const results = await runSync({ db, fetch, today: todayIn(config.timezone), config }, only);
     for (const r of results) {
@@ -52,6 +54,36 @@ export function startSync(only?: SyncSource[]): "started" | "already-running" {
   holder.__spiralSync = run;
   after(() => run.catch((error) => console.error("[sync] failed", error)));
   return "started";
+}
+
+let lastCheckError = 0;
+
+/**
+ * The every-minute check for new form entries (new leads), between daily syncs. Skips while a sync
+ * or another check is running. After it stores something, rebuilds the Analytics cache in the
+ * background, like a sync does. Must be called from a Route Handler (`after` keeps the warm-up alive).
+ */
+export async function checkFormsNow(): Promise<FormsCheck> {
+  if (holder.__spiralSync || holder.__spiralFormsCheck) return { status: "busy" };
+  const config = syncConfigFromEnv();
+  const check = (async () => checkForms({ db: await getDb(), fetch, today: todayIn(config.timezone), config }))().finally(() => {
+    holder.__spiralFormsCheck = undefined;
+  });
+  holder.__spiralFormsCheck = check;
+  try {
+    const result = await check;
+    if (result.status === "stored") {
+      after(() => callSelf("/api/cron/warm").catch((error) => console.error("[forms] warm-up failed", error)));
+    }
+    return result;
+  } catch (error) {
+    // Logged at most every 15 minutes: a Gmail outage shouldn't flood the logs once a minute.
+    if (Date.now() - lastCheckError > 15 * 60_000) {
+      lastCheckError = Date.now();
+      console.error("[forms] check failed", error instanceof Error ? error.message : error);
+    }
+    return { status: "busy" };
+  }
 }
 
 /** The morning sync runs once a day, from this hour in the app's time zone (New York). */

@@ -2,12 +2,15 @@ import { callSelf } from "./self";
 
 /** How often the server asks itself whether the morning sync is due (it runs once a day, after 6 AM New York). */
 const CHECK_EVERY_MS = 10 * 60 * 1000;
+/** How often it looks for new form entries, so a new lead reaches Leads within about a minute. */
+const FORMS_EVERY_MS = 60 * 1000;
 
 /**
  * The daily schedule, run inside the web server (started from instrumentation.ts):
  *  - once the server answers, build every Analytics range into the cache;
  *  - then every 10 minutes ask /api/cron/sync?when=due, which starts the day's
- *    sync once it's past 6 AM in New York and today's hasn't run.
+ *    sync once it's past 6 AM in New York and today's hasn't run;
+ *  - and every minute ask /api/cron/sync?only=forms, which stores new form entries (new leads).
  * Asking repeatedly (instead of firing at one fixed minute) means a restart or
  * deploy at the wrong moment never skips a day.
  */
@@ -27,6 +30,21 @@ export function startScheduler(): void {
     }
   };
 
+  let formsBusy = false;
+  const checkForms = async () => {
+    if (formsBusy) return; // the last check is still running
+    formsBusy = true;
+    try {
+      const res = await callSelf("/api/cron/sync?only=forms", 50_000);
+      const body = res ? ((await res.json()) as { status?: string; rows?: number }) : null;
+      if (body?.status === "stored") log(`new form entries: ${body.rows}`);
+    } catch {
+      // A slow or failed check is retried in a minute; the route logs real failures itself.
+    } finally {
+      formsBusy = false;
+    }
+  };
+
   const boot = async (attempt = 1): Promise<void> => {
     try {
       const res = await callSelf("/api/cron/warm");
@@ -39,6 +57,7 @@ export function startScheduler(): void {
     }
     await checkDue();
     setInterval(() => void checkDue(), CHECK_EVERY_MS).unref();
+    setInterval(() => void checkForms(), FORMS_EVERY_MS).unref();
   };
   setTimeout(() => void boot(), 1500).unref();
 }

@@ -1,0 +1,461 @@
+"use client";
+
+import { useEffect, useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { CircleAlert, Laptop, Lightbulb, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { archiveAction, discardDraftAction, publishAction, saveDraftAction } from "@/app/(os)/settings/automation-actions";
+import { useEdgeFade } from "@/components/analytics/scroll-row";
+import { ModeSwitch, runCounts } from "@/components/settings/automations-section";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import type { Draft } from "@/lib/automations/builder";
+import { EXITS, type Definition, type Exit, type Step } from "@/lib/automations/definition";
+import { describeStep, describeTrigger } from "@/lib/automations/describe";
+import type { AutomationSummary } from "@/lib/automations/queries";
+import { allIds, findStep, insertStep, moveStep, newStep, positionOf, removeStep, replaceStep, type ListRef } from "@/lib/automations/tree";
+import { definitionProblems } from "@/lib/automations/validate";
+import { cn } from "@/lib/utils";
+import { TriggerEditor } from "./conditions";
+import { isMeetingEvent } from "./config";
+import { Flow, type Selection } from "./flow";
+import { RunList, StepLog, type LabeledRun } from "./history";
+import { StepPanel } from "./step-panel";
+import { TryIt } from "./try-it";
+
+type Doc = { name: string; description: string; folder: string | null; definition: Definition };
+const same = (a: Doc | null, b: Doc | null) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * One automation, to read, change and try. Changes are a draft until someone publishes them (runs
+ * keep following what's published); anyone on the team can draft, Marcel and OpsLabs publish.
+ * The steps are edited on a larger screen; on a phone they're an outline, and everything else works.
+ */
+export function AutomationWorkspace({
+  summary,
+  published,
+  draft,
+  runs,
+  canPublish,
+  canSwitch,
+  tags,
+  folders,
+  timeZone,
+  companyAddress,
+  savedLabel,
+}: {
+  summary: AutomationSummary;
+  published: Definition | null;
+  draft: Draft | null;
+  runs: LabeledRun[];
+  canPublish: boolean;
+  canSwitch: boolean;
+  tags: string[];
+  folders: string[];
+  timeZone: string;
+  companyAddress: string;
+  savedLabel: string | null;
+}) {
+  const router = useRouter();
+  // What's published, kept here so a publish on this page becomes the new "nothing to save" at once.
+  const [live, setLive] = useState<Doc | null>(published ? { name: summary.name, description: summary.description, folder: summary.folder, definition: published } : null);
+  const [saved, setSaved] = useState<Doc | null>(draft ? (draft as Doc) : null);
+  const [doc, setDoc] = useState<Doc>((draft as Doc) ?? live!);
+  const [selected, setSelected] = useState<Selection>(null);
+  const [tab, setTab] = useState("builder");
+  const [savedAt, setSavedAt] = useState(savedLabel);
+  const [busy, start] = useTransition();
+  const [tabsRef, tabsFade] = useEdgeFade<HTMLDivElement>();
+  const baseline = saved ?? live;
+  const dirty = !same(doc, baseline);
+  const hasDraft = Boolean(saved) || dirty;
+  const d = doc.definition;
+
+  const problems = useMemo(() => [...(doc.name.trim() ? [] : ["Give it a name (Settings)."]), ...definitionProblems(d)], [d, doc.name]);
+  const byStep = useMemo(() => {
+    const ids = allIds(d.steps ?? []);
+    const m = new Map<string, string>();
+    for (const p of problems) {
+      const n = /^Step (\d+) \([^)]*\): (.*)$/.exec(p);
+      if (n && ids[Number(n[1]) - 1] && !m.has(ids[Number(n[1]) - 1])) m.set(ids[Number(n[1]) - 1], n[2].charAt(0).toUpperCase() + n[2].slice(1));
+    }
+    return m;
+  }, [problems, d.steps]);
+
+  // Leaving with unsaved changes asks first.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const setDef = (next: Definition) => setDoc((x) => ({ ...x, definition: next }));
+  const setSteps = (steps: Step[]) => setDef({ ...d, steps });
+  const step = selected && selected !== "trigger" ? findStep(d.steps, selected) : null;
+  const pos = step ? positionOf(d.steps, step.id) : null;
+
+  const save = (then?: () => Promise<void>) =>
+    start(async () => {
+      const r = await saveDraftAction({ key: summary.key, draft: doc });
+      if (!r.ok) return void toast.error(r.error);
+      setSaved(doc);
+      setSavedAt("just now");
+      if (then) await then();
+      else toast.success("Draft saved", { description: "It isn't live until it's published." });
+      router.refresh();
+    });
+  const publish = () =>
+    save(async () => {
+      const r = await publishAction({ key: summary.key });
+      if (!r.ok) return void toast.error(r.error);
+      setLive(doc);
+      setSaved(null);
+      toast.success(`Published: version ${r.version}`, { description: "Leads already in it finish on the version they started on." });
+    });
+  const discard = () =>
+    start(async () => {
+      const r = await discardDraftAction({ key: summary.key });
+      if (!r.ok) return void toast.error(r.error);
+      setSaved(null);
+      setDoc(live!);
+      setSelected(null);
+      toast("Draft discarded", { description: "Back to what's published." });
+      router.refresh();
+    });
+  const goTo = (p: string) => {
+    const n = /^Step (\d+) /.exec(p);
+    if (n) {
+      setSelected(allIds(d.steps)[Number(n[1]) - 1] ?? null);
+      setTab("builder");
+    } else if (/name|starts/i.test(p)) setTab("settings");
+  };
+
+  return (
+    <div className="flex flex-col gap-6">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="brand-underline text-[1.75rem] leading-tight font-bold tracking-tight break-words sm:text-[2rem]">{doc.name || "Untitled automation"}</h1>
+          <p className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+            {doc.folder && <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">{doc.folder}</span>}
+            <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">
+              {summary.unpublished ? "Never published" : `Version ${summary.version}`}
+              {summary.customized ? ", changed here" : summary.source === "library" ? ", from the library" : ""}
+            </span>
+            <span className="text-muted-foreground">{runCounts(summary)}</span>
+          </p>
+          {doc.description && <p className="mt-2 max-w-2xl text-muted-foreground">{doc.description}</p>}
+        </div>
+        {summary.unpublished ? (
+          <p className="max-w-56 rounded-xl border px-3 py-2 text-sm text-muted-foreground">Off. Publish it first; then it can be switched to Test or On.</p>
+        ) : (
+          <ModeSwitch automationKey={summary.key} name={summary.name} mode={summary.mode} canEdit={canSwitch} />
+        )}
+      </header>
+
+      {hasDraft && (
+        <div className="sticky top-2 z-20 flex flex-col gap-3 rounded-2xl border bg-card p-3 shadow-lg sm:flex-row sm:items-center sm:justify-between sm:p-4" role="region" aria-label="Changes">
+          <div className="min-w-0 text-sm">
+            <p className="font-semibold">{dirty ? "Changes not saved yet." : `Draft saved ${savedAt ?? ""}. It isn't live until it's published.`}</p>
+            {problems.length > 0 ? (
+              <p className="mt-0.5 flex flex-wrap items-start gap-1 text-bad">
+                <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+                <span className="font-semibold">{problems.length === 1 ? "1 thing to fix before publishing:" : `${problems.length} things to fix before publishing. First:`}</span>
+                <button type="button" onClick={() => goTo(problems[0])} className="text-left underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">
+                  {problems[0]}
+                </button>
+              </p>
+            ) : (
+              !canPublish && <p className="mt-0.5 text-muted-foreground">Marcel or OpsLabs publishes it.</p>
+            )}
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            {dirty ? (
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => setDoc(baseline!)}>
+                Undo changes
+              </Button>
+            ) : (
+              saved &&
+              live && (
+                <Button variant="outline" size="sm" disabled={busy} onClick={discard}>
+                  Discard draft
+                </Button>
+              )
+            )}
+            {(dirty || !canPublish) && (
+              <Button variant={canPublish ? "outline" : "default"} size="sm" disabled={busy || !dirty} onClick={() => save()}>
+                {busy && !canPublish && <Loader2 aria-hidden className="size-4 animate-spin" />}
+                Save draft
+              </Button>
+            )}
+            {canPublish && (
+              <Button size="sm" disabled={busy || problems.length > 0} onClick={publish}>
+                {busy && <Loader2 aria-hidden className="size-4 animate-spin" />}
+                Publish
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <Tabs value={tab} onValueChange={setTab} className="gap-6">
+        {/* One row; on a phone it scrolls sideways and fades at the hidden edge. */}
+        <TabsList ref={tabsRef} className={cn("h-auto w-full justify-start overflow-x-auto sm:w-fit", tabsFade)}>
+          <TabsTrigger value="builder">Builder</TabsTrigger>
+          <TabsTrigger value="settings">Settings</TabsTrigger>
+          <TabsTrigger value="try">Try it on a lead</TabsTrigger>
+          <TabsTrigger value="people">Who&apos;s been through it{runs.length ? ` (${runs.length})` : ""}</TabsTrigger>
+          <TabsTrigger value="log">Every step taken</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="builder">
+          <div className="hidden gap-8 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+            <Flow
+              definition={d}
+              selected={selected}
+              onSelect={setSelected}
+              problems={byStep}
+              onInsert={(at: ListRef, index, type) => {
+                const s = newStep(d.steps, type);
+                setSteps(insertStep(d.steps, at, index, s));
+                setSelected(s.id);
+              }}
+            />
+            <aside aria-label="The chosen step" className="sticky top-24 max-h-[calc(100svh-7rem)] self-start overflow-y-auto rounded-2xl border bg-card p-5">
+              {selected === "trigger" ? (
+                <section aria-labelledby="trigger-title" className="flex flex-col gap-4">
+                  <h2 id="trigger-title" className="text-lg font-bold">
+                    What starts it
+                  </h2>
+                  <TriggerEditor definition={d} onChange={setDef} tags={tags} />
+                </section>
+              ) : step && pos ? (
+                <StepPanel
+                  key={step.id}
+                  step={step}
+                  problem={byStep.get(step.id)}
+                  canUp={pos.index > 0}
+                  canDown={pos.index < pos.length - 1}
+                  onChange={(next) => setSteps(replaceStep(d.steps, step.id, next))}
+                  onMove={(by) => setSteps(moveStep(d.steps, step.id, by))}
+                  onRemove={() => {
+                    setSteps(removeStep(d.steps, step.id));
+                    setSelected(null);
+                  }}
+                  ctx={{ tags, meeting: isMeetingEvent(d.trigger.event), formTrigger: d.trigger.event === "form.submitted", companyAddress }}
+                />
+              ) : (
+                <Help />
+              )}
+            </aside>
+          </div>
+          <Outline definition={d} />
+        </TabsContent>
+
+        <TabsContent value="settings">
+          <SettingsTab doc={doc} setDoc={setDoc} tags={tags} folders={folders} summary={summary} canArchive={canPublish && summary.source === "custom"} />
+        </TabsContent>
+        <TabsContent value="try">
+          <TryIt definition={d} timeZone={timeZone} />
+        </TabsContent>
+        <TabsContent value="people">
+          <RunList runs={runs} />
+        </TabsContent>
+        <TabsContent value="log">
+          <StepLog runs={runs} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function Help() {
+  return (
+    <section aria-labelledby="help-title" className="flex flex-col gap-3 text-sm">
+      <h2 id="help-title" className="flex items-center gap-2 text-lg font-bold">
+        <Lightbulb aria-hidden className="size-5 text-brand" />
+        How it works
+      </h2>
+      <ul className="flex list-disc flex-col gap-2 pl-5 text-muted-foreground">
+        <li>Choose a card to change it: what starts it is at the top.</li>
+        <li>Use a + to add a step there: an email, a text, a wait, a check with two paths, a tag or a task.</li>
+        <li>Save draft keeps your changes without changing what runs. Publish makes them live; leads already in it finish on the version they started on.</li>
+        <li>Try it on a lead shows exactly what it would send them, and when, without sending anything.</li>
+      </ul>
+    </section>
+  );
+}
+
+/** Below a laptop's width: the steps in words (changing them needs the bigger screen). */
+function Outline({ definition: d }: { definition: Definition }) {
+  const list = (steps: Step[], depth: number): React.ReactNode => (
+    <ol className={cn("flex flex-col gap-2", depth > 0 && "mt-2 border-l-2 pl-3")}>
+      {steps.map((s) => {
+        const w = describeStep(s);
+        return (
+          <li key={s.id} className="text-sm">
+            <p className={cn("break-words", w.kind === "send" && "font-semibold")}>{w.text}</p>
+            {s.type === "if" && (
+              <>
+                <p className="mt-1 text-xs font-semibold text-muted-foreground">Yes</p>
+                {list(s.then, depth + 1)}
+                {s.else?.length ? (
+                  <>
+                    <p className="mt-2 text-xs font-semibold text-muted-foreground">Otherwise</p>
+                    {list(s.else, depth + 1)}
+                  </>
+                ) : null}
+              </>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+  return (
+    <div className="flex flex-col gap-4 lg:hidden">
+      <p className="flex items-start gap-2 rounded-xl border px-3 py-2 text-sm">
+        <Laptop aria-hidden className="mt-0.5 size-4 shrink-0" />
+        To change the steps, open this on a computer (or a tablet held sideways). Settings, Try it and the history all work here.
+      </p>
+      <div className="flex flex-col gap-3 rounded-2xl border bg-card p-4">
+        <p className="text-sm font-semibold">{describeTrigger(d)}:</p>
+        {list(d.steps, 0)}
+      </div>
+    </div>
+  );
+}
+
+function SettingsTab({
+  doc,
+  setDoc,
+  tags,
+  folders,
+  summary,
+  canArchive,
+}: {
+  doc: Doc;
+  setDoc: (fn: (d: Doc) => Doc) => void;
+  tags: string[];
+  folders: string[];
+  summary: AutomationSummary;
+  canArchive: boolean;
+}) {
+  const router = useRouter();
+  const [archiving, setArchiving] = useState(false);
+  const [busy, start] = useTransition();
+  const d = doc.definition;
+  const setDef = (next: Definition) => setDoc((x) => ({ ...x, definition: next }));
+  const exits = new Set(d.exits);
+  return (
+    <div className="grid gap-8 lg:grid-cols-2">
+      <section aria-labelledby="about" className="flex flex-col gap-4">
+        <h2 id="about" className="text-lg font-bold">
+          About it
+        </h2>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="a-name" className="text-sm font-semibold">
+            Name
+          </label>
+          <Input id="a-name" value={doc.name} maxLength={120} onChange={(e) => setDoc((x) => ({ ...x, name: e.target.value }))} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="a-desc" className="text-sm font-semibold">
+            What it&apos;s for <span className="font-normal text-muted-foreground">(optional)</span>
+          </label>
+          <Textarea id="a-desc" value={doc.description} maxLength={600} rows={3} onChange={(e) => setDoc((x) => ({ ...x, description: e.target.value }))} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="a-folder" className="text-sm font-semibold">
+            Folder <span className="font-normal text-muted-foreground">(optional)</span>
+          </label>
+          <input
+            id="a-folder"
+            list="a-folders"
+            value={doc.folder ?? ""}
+            maxLength={60}
+            onChange={(e) => setDoc((x) => ({ ...x, folder: e.target.value.trim() ? e.target.value : null }))}
+            className="h-9 rounded-md border border-input bg-card px-3 text-sm"
+          />
+          <datalist id="a-folders">
+            {folders.map((f) => (
+              <option key={f} value={f} />
+            ))}
+          </datalist>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          {summary.source === "custom"
+            ? "Made in Spiral OS."
+            : summary.customized
+              ? "It came with Spiral OS and has been changed here, so it no longer follows the version in the code."
+              : "It came with Spiral OS (rebuilt from HighLevel). Once a change here is published, it's yours to keep."}
+        </p>
+        {canArchive && (
+          <div className="mt-2 flex flex-col gap-2 border-t pt-4">
+            <h3 className="font-semibold">Archive it</h3>
+            <p className="text-sm text-muted-foreground">It switches Off, anyone in it stops, and it leaves the list. Its history stays on each lead.</p>
+            {archiving ? (
+              <div role="group" aria-label="Archive this automation" className="flex flex-wrap items-center gap-2 text-sm">
+                Archive {doc.name}?
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() =>
+                    start(async () => {
+                      const r = await archiveAction({ key: summary.key });
+                      if (!r.ok) return void toast.error(r.error);
+                      toast("Archived");
+                      router.push("/settings#automations");
+                    })
+                  }
+                >
+                  Archive
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setArchiving(false)}>
+                  Keep it
+                </Button>
+              </div>
+            ) : (
+              <Button variant="outline" size="sm" className="self-start" onClick={() => setArchiving(true)}>
+                Archive…
+              </Button>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section aria-labelledby="start" className="flex flex-col gap-6">
+        <div className="flex flex-col gap-4">
+          <h2 id="start" className="text-lg font-bold">
+            What starts it, and what stops it
+          </h2>
+          <TriggerEditor definition={d} onChange={setDef} tags={tags} />
+        </div>
+        <label className="flex items-start gap-3 text-sm">
+          <input type="checkbox" checked={d.oncePerPerson} onChange={(e) => setDef({ ...d, oncePerPerson: e.target.checked })} className="mt-0.5 size-4 accent-[var(--primary)]" />
+          <span>
+            <span className="font-semibold">Only once for each person, ever</span>
+            <span className="block text-muted-foreground">For a welcome: it never starts again for someone it already ran for.</span>
+          </span>
+        </label>
+        <fieldset className="flex flex-col gap-2">
+          <legend className="text-sm font-semibold">It stops early for a lead if</legend>
+          {(Object.keys(EXITS) as Exit[]).map((x) => (
+            <label key={x} className="inline-flex min-h-6 items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={exits.has(x)}
+                onChange={(e) => setDef({ ...d, exits: e.target.checked ? [...d.exits, x] : d.exits.filter((y) => y !== x) })}
+                className="size-4 accent-[var(--primary)]"
+              />
+              {EXITS[x].charAt(0).toLowerCase() + EXITS[x].slice(1)}
+            </label>
+          ))}
+          <p className="text-xs text-muted-foreground">Checked the moment it happens, and again right before every email or text.</p>
+        </fieldset>
+      </section>
+    </div>
+  );
+}

@@ -30,6 +30,9 @@
  *     and refused the second time, then Onboarding: approve (locally Google isn't connected, so it
  *     waits under "Needs a look"), decline, and every width.
  * 10. Calls (only against localhost: it writes): Settings → Calls saves a change and puts it back.
+ * 11. The automation builder (only against localhost: it writes): a new automation, what starts it,
+ *     steps added at "+" (a wait, an if with a text under Yes), save, publish, try it on a lead,
+ *     undo, remove a step, the phone outline, every width, and archiving it.
  * And the browser saw no console errors, exceptions or failed requests. Exits 1 if anything fails.
  * PARTS=2 runs only some parts.
  */
@@ -39,7 +42,7 @@ import { launchChrome, sleep } from "./lib/chrome.mjs";
 const BASE = (process.env.BASE ?? "http://localhost:3000").replace(/\/$/, "");
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE);
 const WIDTHS = [360, 390, 768, 1024, 1280, 1440];
-const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7,8,9,10").split(",").map((s) => s.trim()));
+const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7,8,9,10,11").split(",").map((s) => s.trim()));
 const part = (n) => PARTS.has(String(n));
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -559,13 +562,17 @@ try {
     check("the next step is the tag a day later", (await p.eval(panel)).includes("Next: Add the tag “2025 campaign”"));
     check("nothing was sent or kept in the conversation", await p.eval(`document.body.innerText.includes("No emails or texts yet")`));
 
-    // The automation's own page lists the run and its steps.
+    // The automation's own page: who's been through it (with each step), and the email as a lead gets it.
+    await p.viewport(1440, 1000);
     await open(`/settings/automations/${KEY}`);
+    await click("[role=tab]", "Who's been through it");
     const item = find("li", autoName);
-    check("the automation's page lists the test lead, in progress", await p.eval(`(${item})?.innerText.includes("In progress") && (${item})?.innerText.includes("Test")`));
+    check("the automation's page lists the test lead, in progress", await p.waitFor(`(${item})?.innerText.includes("In progress") && (${item})?.innerText.includes("Test")`, 5000));
     await p.eval(`(${item})?.querySelector("summary")?.click()`);
     check("its steps say what it would have sent", await p.eval(`(${item})?.innerText.includes("Would email “Keep More of What You Earn")`));
-    await click("summary", "Read the email");
+    await click("[role=tab]", "Builder");
+    await click("main button[aria-pressed]", "Keep More of What You Earn");
+    await click("aside button", "See it as a lead will");
     const frame = `document.querySelector('iframe[title="The email as a lead gets it"]')`;
     await p.waitFor(`!!${frame}?.contentDocument?.body?.innerText.includes("Success in real estate")`, 8000);
     check(
@@ -734,6 +741,116 @@ try {
     await waitText("Saved");
   } else if (part(10)) {
     console.log("SKIP  Calls (it writes data): only runs against localhost");
+  }
+
+  // 11. The automation builder (writes, so only locally).
+  if (part(11) && LOCAL) {
+    await p.viewport(1440, 1000);
+    // Test automations left by an earlier run that was cut short: archived.
+    await open("/settings");
+    const leftovers = await p.eval(`[...new Set([...document.querySelectorAll('a[href^="/settings/automations/ui_check_flow"]')].map((a) => a.getAttribute("href")))]`);
+    for (const href of leftovers) {
+      await open(href);
+      await click("[role=tab]", "Settings");
+      await click("button", "Archive…");
+      await click('[role="group"] button', "Archive");
+      await p.waitFor(`location.pathname === "/settings"`, 15000);
+    }
+    const flowName = `UI check flow ${stamp}`;
+    const leadName = `UI check builder ${stamp}`;
+    await open("/leads");
+    await click("button", "Add lead");
+    await p.waitFor(`!!document.querySelector('#lead-name')`);
+    await type("#lead-name", leadName);
+    await type("#lead-email", `ui-check-builder-${stamp}@example.com`);
+    await type("#lead-phone", "(646) 555-0143");
+    await click("button[type=submit]", "Add lead");
+    await p.waitFor(`/^\\/leads\\/[0-9a-f-]{36}$/.test(location.pathname)`, 20000);
+    const builderLead = (await p.eval("location.pathname")).split("/")[2];
+
+    await open("/settings");
+    check("Automations are grouped in folders", await p.eval(`["Sign-ups", "Meetings", "Follow-ups"].every((f) => !!document.getElementById("folder-" + f))`));
+    await click("section:has(#automations) button", "New automation");
+    await type("#new-a-name", flowName);
+    await choose("#new-a-event", "tag.added");
+    await type("#new-a-folder", "UI check");
+    await click("form[aria-label='New automation'] button", "Create and open");
+    check("New automation opens it in the builder, never published", await p.waitFor(`/^\\/settings\\/automations\\/ui_check_flow_/.test(location.pathname) && document.body.innerText.includes("Never published")`, 20000));
+    const flowPath = await p.eval("location.pathname");
+    await p.waitFor(READY, 30000);
+
+    await click("main button[aria-pressed]", "Starts");
+    check("the start opens in the panel", await p.waitFor(`!!document.querySelector("#trigger-event")`, 5000));
+    await type("#match-tag-input", "ui check tag");
+    await click("button", "Add a step at the end of this path");
+    await click('[role="menuitem"]', "Wait");
+    check("+ adds a step there and opens it", await p.waitFor(`document.querySelector("#panel-title")?.innerText === "Wait"`, 5000));
+    await type('input[id^="amount-wait"]', "2");
+    await click("main ol > li:last-child button", "Add a step at the end of this path");
+    await click('[role="menuitem"]', "If / otherwise");
+    await p.waitFor(`document.querySelector("#panel-title")?.innerText === "If / otherwise"`, 5000);
+    await click('section[aria-label="When yes"] button', "Add a step at the end of this path");
+    await click('[role="menuitem"]', "Text");
+    check("an if has its own paths, each with its +", await p.waitFor(`!!document.querySelector('section[aria-label="When yes"] button[aria-pressed="true"]')`, 5000));
+    check("the change bar says it isn't saved", await waitText("Changes not saved yet."));
+    await click('[aria-label="Changes"] button', "Save draft");
+    check("Save draft keeps it without making it live", await waitText("Draft saved"));
+    await click('[aria-label="Changes"] button', "Publish");
+    check("Publish makes it version 1", await waitText("Published: version 1"));
+    await open(flowPath);
+    check("once published it can be switched", await p.eval(`!!document.querySelector('fieldset input[value="test"]') && !document.body.innerText.includes("Never published")`));
+
+    await click("[role=tab]", "Try it on a lead");
+    await type("#try-search", leadName);
+    await p.waitFor(`[...document.querySelectorAll("main ul button")].some((b) => b.innerText.includes(${JSON.stringify(leadName)}))`, 15000);
+    await click("main ul button", leadName);
+    check(
+      "Try it shows each step for the lead, when, with their words",
+      await p.waitFor(`(() => { const t = document.querySelector("main").innerText; return t.includes("Emails ui-check-builder-") && t.includes("Wait 2 days") && t.includes("Checks whether they have an email address: yes.") && t.includes("Texts 6465550143"); })()`, 20000),
+    );
+
+    await click("[role=tab]", "Settings");
+    await type("#a-name", "Renamed for a moment");
+    check("a change in Settings shows in the change bar", await waitText("Changes not saved yet."));
+    await click('[aria-label="Changes"] button', "Undo changes");
+    check("Undo changes puts it back", await p.waitFor(`document.querySelector("#a-name")?.value === ${JSON.stringify(flowName)}`, 5000));
+    await click("[role=tab]", "Builder");
+    await click("main button[aria-pressed]", "Wait 2 days");
+    await click("aside button", "Remove");
+    await click('[role="group"] button', "Remove");
+    check("a step can be removed (asking first)", await p.waitFor(`![...document.querySelectorAll("main button[aria-pressed]")].some((b) => b.innerText.includes("Wait 2 days"))`, 5000));
+    await click('[aria-label="Changes"] button', "Undo changes");
+
+    await p.viewport(390, 900);
+    await open(flowPath);
+    check("on a phone the steps are an outline, with how to change them", await p.eval(`document.body.innerText.includes("To change the steps, open this on a computer")`));
+    for (const theme of ["light", "dark"]) {
+      await p.colorScheme(theme);
+      const failures = [];
+      for (const width of WIDTHS) {
+        await p.viewport(width);
+        for (const path of [flowPath, "/settings/automations/signup_welcome"]) {
+          await open(path);
+          const o = await p.eval(OVERFLOW);
+          if (o.sideways > 0 || o.bad.length) failures.push(`${width} ${path}: sideways ${o.sideways}px ${o.bad.join(",")}`);
+          if (await p.eval(BROKEN)) failures.push(`${width} ${path}: broken values`);
+        }
+      }
+      check(`${theme}: the builder at every width, no sideways scroll`, failures.length === 0, failures.join(" | "));
+    }
+    await p.colorScheme("light");
+    await p.viewport(1440, 1000);
+    await open(flowPath);
+    await click("[role=tab]", "Settings");
+    await click("button", "Archive…");
+    await click('[role="group"] button', "Archive");
+    check("archiving takes it off the list", await p.waitFor(`location.pathname === "/settings" && !document.body.innerText.includes(${JSON.stringify(flowName)})`, 15000));
+    await open(`/leads/${builderLead}`);
+    await click("button", "More actions");
+    await click('[role="menuitem"]', "Remove from Leads");
+    await waitText("was removed from Leads.");
+  } else if (part(11)) {
+    console.log("SKIP  The automation builder (it writes data): only runs against localhost");
   }
 
   // Cleanup: the test lead and the test template.

@@ -231,6 +231,23 @@ With Cache Components: anything that reads cookies, search params or the databas
   calls Twilio never finished (a hang-up during the greeting is a missed call). Every voice webhook checks Twilio's
   signature against APP_URL + path + query (`lib/calls/hooks.ts`). TwiML is built escaped in `twiml.ts`. Settings →
   Calls: who rings, for how long, and the three things people hear (Marcel approves them). Data: `0016_calls.sql`.
+- The automation builder (Leads v2 R6): same definitions as R3, edited visually. Settings → Automations groups them by
+  folder (`automations.folder`; the library's are in `library.ts` FOLDERS) with each one's status ("Never published",
+  "Changes not published") and "New automation" (name, what starts it, folder → a custom automation, Off, with a starter
+  email, as a draft). `/settings/automations/<key>` (`components/automations/workspace.tsx`): header (version, Off/Test/On
+  once published), a sticky change bar (not saved / draft saved; the first problem in words links to its step; Save
+  draft, Publish (owner/OpsLabs; anyone on the team drafts), Undo, Discard; leaving unsaved asks), and tabs: Builder
+  (`flow.tsx`: the start card, step cards, a "+" at every point with the step menu from `config.ts`, if/otherwise as two
+  paths side by side, problems on their card; `step-panel.tsx` beside: each step's fields in plain words, "Insert a
+  field", a live email preview (`email-preview.tsx`), move/remove (asks); from `lg`, an outline in words below it),
+  Settings (name, what it's for, folder, `TriggerEditor`: start + narrowing + "only if" rows from `conditions.tsx`, once
+  per person, exits; archive for custom ones), Try it on a lead (`try-it.tsx` → `dry-run.ts`: every step, when, the
+  lead's own words, checks, quiet hours, a pretend meeting when they have none; sends and changes nothing; uses the
+  steps on screen, saved or not), Who's been through it, Every step taken (`history.tsx`). Server: `builder.ts`
+  (`createAutomation`, `saveDraft` (a draft may be half-written), `publishDraft` (checked in words by `validate.ts`,
+  the same check the browser shows; a new version, runs keep theirs; a library automation published here gets
+  `customized_at` and `syncLibrary` never touches it again), `discardDraft`, `archiveAutomation` (custom only, Off,
+  runs end)); `tree.ts` (pure step-tree edits); `queries.ts` lists never-published ones too. Data: `0017_automation_builder.sql`.
 - `app/sign-in/` — Supabase email + password sign-in (team logins land on Leads, Marcel and OpsLabs on
   Analytics). `proxy.ts` refreshes the session (`getClaims`) and lets Server Action POSTs through when signed
   out (the action's own `requireUser()` redirects; a proxy redirect would hand the page HTML).
@@ -288,7 +305,7 @@ With Cache Components: anything that reads cookies, search params or the databas
 - `npm run ui:check` (Analytics) and `npm run ui:leads` (Leads, Inbox, Settings: every width and theme; the team's
   day end to end, Settings, a conversation and the Inbox, which write "UI check …" data, so only against
   localhost; part 7 checks what HighLevel brought over, read-only; part 8 walks an automation in Test mode and puts
-  it back; part 9 sends the contact form and a Welcome form and approves and declines on Onboarding) — real headless
-  Chrome, no packages
+  it back; part 9 sends the contact form and a Welcome form and approves and declines on Onboarding; part 10 Calls
+  settings; part 11 builds, publishes, tries and archives an automation) — real headless Chrome, no packages
 - `DATABASE_URL=… npm run db:migrate` — apply migrations to Supabase
 - `DATABASE_URL=… npm run grant -- <email> <owner|team|opslabs> ["Name"]` — give a Supabase Auth user access

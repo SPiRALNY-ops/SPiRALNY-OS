@@ -7,7 +7,14 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
+import { archiveAutomation, createAutomation, discardDraft, publishDraft, saveDraft } from "@/lib/automations/builder";
+import { DefinitionSchema } from "@/lib/automations/definition";
+import { dryRun, type DryRun } from "@/lib/automations/dry-run";
 import { setMode } from "@/lib/automations/engine";
+import { definitionProblems } from "@/lib/automations/validate";
+import { env } from "@/lib/env";
+import { stageLabel, type Stage } from "@/lib/leads/types";
+import { appUrl } from "@/lib/messaging/server";
 import { parse } from "@/lib/leads/action-kit";
 import type { ActionResult } from "@/lib/leads/types";
 
@@ -21,4 +28,87 @@ export async function setAutomationMode(input: unknown): Promise<ActionResult<{ 
   const r = await setMode(await getDb(), p.data.key, p.data.mode, user.id);
   refresh();
   return r;
+}
+
+// ---- The builder (R6): anyone on the team drafts; Marcel and OpsLabs publish and archive. ----
+
+const isManager = (role: string) => role === "owner" || role === "opslabs";
+const Key = z.string().regex(/^[a-z][a-z0-9_]{1,59}$/);
+
+export async function createAutomationAction(input: unknown): Promise<ActionResult<{ key: string }>> {
+  const user = await requireUser();
+  const p = parse(z.object({ name: z.string().max(120), folder: z.string().max(60).nullable(), event: z.string().max(40) }), input);
+  if (!p.ok) return p;
+  const r = await createAutomation(await getDb(), p.data, user.id);
+  if (r.ok) refresh();
+  return r;
+}
+
+export async function saveDraftAction(input: unknown): Promise<ActionResult> {
+  const user = await requireUser();
+  const p = parse(z.object({ key: Key, draft: z.unknown() }), input);
+  if (!p.ok) return p;
+  const r = await saveDraft(await getDb(), p.data.key, p.data.draft, user.id);
+  if (r.ok) refresh();
+  return r;
+}
+
+export async function discardDraftAction(input: unknown): Promise<ActionResult> {
+  await requireUser();
+  const p = parse(z.object({ key: Key }), input);
+  if (!p.ok) return p;
+  const r = await discardDraft(await getDb(), p.data.key);
+  if (r.ok) refresh();
+  return r;
+}
+
+export async function publishAction(input: unknown): Promise<ActionResult<{ version: number }>> {
+  const user = await requireUser();
+  if (!isManager(user.role)) return { ok: false, error: "Only Marcel or OpsLabs can publish automations." };
+  const p = parse(z.object({ key: Key }), input);
+  if (!p.ok) return p;
+  const r = await publishDraft(await getDb(), p.data.key, user.id);
+  if (r.ok) refresh();
+  return r;
+}
+
+export async function archiveAction(input: unknown): Promise<ActionResult> {
+  const user = await requireUser();
+  if (!isManager(user.role)) return { ok: false, error: "Only Marcel or OpsLabs can archive automations." };
+  const p = parse(z.object({ key: Key }), input);
+  if (!p.ok) return p;
+  const r = await archiveAutomation(await getDb(), p.data.key, user.id);
+  if (r.ok) refresh();
+  return r;
+}
+
+/** Leads to try an automation on: by name, email or phone. */
+export async function findLeadsAction(input: unknown): Promise<ActionResult<{ leads: { id: string; name: string; detail: string }[] }>> {
+  await requireUser();
+  const p = parse(z.object({ q: z.string().trim().max(80) }), input);
+  if (!p.ok) return p;
+  const q = p.data.q;
+  if (q.length < 2) return { ok: true, leads: [] };
+  const digits = q.replace(/\D/g, "");
+  const rows = await (await getDb()).query<{ id: string; full_name: string | null; email: string | null; phone: string | null; stage: string }>(
+    `select id, full_name, email, phone, stage from spiral.people
+      where removed_at is null and (full_name ilike $1 or email ilike $1 or ($2 <> '' and phone like $2))
+      order by (full_name ilike $3) desc, updated_at desc limit 8`,
+    [`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`, digits.length >= 3 ? `%${digits}%` : "", `${q}%`],
+  );
+  return {
+    ok: true,
+    leads: rows.map((r) => ({ id: r.id, name: r.full_name ?? r.email ?? r.phone ?? "Unnamed lead", detail: [r.email, r.phone, stageLabel(r.stage as Stage)].filter(Boolean).join(", ") })),
+  };
+}
+
+/** What the automation as it's on screen would do for this lead, from now. Sends and changes nothing. */
+export async function tryItAction(input: unknown): Promise<ActionResult<{ run: DryRun }>> {
+  await requireUser();
+  const p = parse(z.object({ personId: z.uuid(), definition: z.unknown() }), input);
+  if (!p.ok) return p;
+  const problems = definitionProblems(p.data.definition);
+  if (problems.length) return { ok: false, error: `Fix this first: ${problems[0]}` };
+  const run = await dryRun(await getDb(), DefinitionSchema.parse(p.data.definition), p.data.personId, { now: new Date(), timeZone: env().TIMEZONE, appUrl: appUrl() });
+  return { ok: true, run };
 }

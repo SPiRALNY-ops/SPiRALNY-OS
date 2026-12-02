@@ -1,0 +1,141 @@
+/**
+ * A test run: what an automation would do for one lead, starting now, without sending or changing
+ * anything. It walks the steps the way the runner does (waits keep New York's clock, checks use the
+ * lead as they are now, texts wait for the morning in quiet hours), fills each email and text with
+ * the lead's own details, and says plainly where it would stop. Tags and stages it would change
+ * are changed only in this walk, so later checks see them.
+ */
+import type { Db } from "@/lib/db/types";
+import { quietUntil } from "@/lib/messaging/gate";
+import { toE164 } from "@/lib/phone";
+import { addWallDays, zonedInstant, wallTime } from "@/lib/time";
+import { automationValues, composeEmail, composeText } from "./compose";
+import { compile, type Definition } from "./definition";
+import { describeCondition, describeExits, describeStep, describeTrigger } from "./describe";
+import { waitUntil } from "./engine";
+import { evaluate, leadState, type RunContext } from "./state";
+
+type Tx = Pick<Db, "query">;
+
+export type DryStep = {
+  /** When it would happen (ISO), or null for checks that take no time. */
+  at: string | null;
+  kind: "send" | "wait" | "check" | "change" | "skip" | "stop";
+  text: string;
+  preview?: { subject?: string; body: string };
+};
+export type DryRun = { ok: true; lead: string; trigger: string; exits: string[]; notes: string[]; steps: DryStep[] } | { ok: false; error: string };
+
+const QUIET = { start: 9, end: 20 };
+
+export async function dryRun(db: Tx, d: Definition, personId: string, o: { now: Date; timeZone: string; appUrl: string | null }): Promise<DryRun> {
+  const lead = await leadState(db, personId);
+  if (!lead) return { ok: false, error: "That lead doesn't exist." };
+  const state = { ...lead, tags: new Set(lead.tags) };
+  const name = lead.full_name ?? lead.email ?? lead.phone ?? "This lead";
+  const notes: string[] = [];
+  const context: RunContext = { stageAtStart: lead.stage, kindAtStart: lead.kind };
+
+  if (d.trigger.when && !evaluate(d.trigger.when, state, context)) notes.push(`${name} doesn't match it right now (${describeCondition(d.trigger.when)}), so it wouldn't start for them. Here's what it would do if it did.`);
+  if (d.subjectKey === "appointmentId") {
+    const [appt] = await db.query<{ id: string; starts_at: Date | string; location: string | null }>(
+      "select id, starts_at, location from spiral.appointments where person_id = $1 and status in ('booked', 'confirmed') and starts_at > $2 order by starts_at limit 1",
+      [personId, o.now.toISOString()],
+    );
+    const startsAt = appt ? new Date(appt.starts_at) : zonedInstant(wallTime(o.timeZone, addWallDays(o.now, 1, o.timeZone)).day, 14, 0, o.timeZone);
+    Object.assign(context, { appointmentId: appt?.id ?? "test", startsAt: startsAt.toISOString(), ...(appt?.location ? { place: appt.location } : {}) });
+    if (!appt) notes.push(`${name} has no meeting coming up, so this test pretends one tomorrow at 2:00 PM to show the timing.`);
+  }
+  if (d.trigger.event === "form.submitted") Object.assign(context, { formName: "the sign-up form" });
+
+  const steps: DryStep[] = [];
+  const program = compile(d.steps);
+  let t = new Date(o.now);
+  const values = () =>
+    automationValues(context, o.timeZone, { appUrl: o.appUrl, plan: state.plan, sign: (slug) => `test-${slug}` });
+  for (let pc = 0, n = 0; pc < program.length && n < 300; n++) {
+    const ins = program[pc];
+    if (ins.op === "jump") {
+      pc = ins.to;
+      continue;
+    }
+    if (ins.op === "end") {
+      steps.push({ at: t.toISOString(), kind: "stop", text: "Stops here." });
+      break;
+    }
+    if (ins.op === "branch") {
+      const yes = evaluate(ins.when, state, context);
+      steps.push({ at: null, kind: "check", text: `Checks whether ${describeCondition(ins.when)}: ${yes ? "yes" : "no"}.` });
+      pc = yes ? pc + 1 : ins.elseAt;
+      continue;
+    }
+    const s = ins.step;
+    pc++;
+    switch (s.type) {
+      case "wait":
+        t = waitUntil(s, t, o.timeZone);
+        steps.push({ at: t.toISOString(), kind: "wait", text: describeStep(s).text });
+        break;
+      case "before_appointment": {
+        const target = new Date(Date.parse(String(context.startsAt)) - s.minutes * 60_000);
+        if (target > t) {
+          t = target;
+          steps.push({ at: t.toISOString(), kind: "wait", text: describeStep(s).text });
+        } else steps.push({ at: t.toISOString(), kind: "skip", text: `${describeStep(s).text}: that time has passed, so it goes straight on.` });
+        break;
+      }
+      case "email": {
+        if (!state.email) {
+          steps.push({ at: t.toISOString(), kind: "skip", text: `Wouldn't email: ${name} has no email address.` });
+          break;
+        }
+        const c = composeEmail(s, state, values(), { unsubscribeUrl: null, companyAddress: "", logoUrl: null });
+        if (!c.ok) steps.push({ at: t.toISOString(), kind: "skip", text: `Wouldn't email: ${c.error}` });
+        else steps.push({ at: t.toISOString(), kind: "send", text: `Emails ${state.email}`, preview: { subject: c.email.subject, body: c.email.text.split("\n--\n")[0] } });
+        break;
+      }
+      case "text": {
+        if (!toE164(state.phone)) {
+          steps.push({ at: t.toISOString(), kind: "skip", text: `Wouldn't text: ${name} has no mobile number.` });
+          break;
+        }
+        const quiet = quietUntil(t, QUIET, o.timeZone);
+        if (quiet && s.quietHours === "skip") {
+          steps.push({ at: t.toISOString(), kind: "skip", text: "Wouldn't text: it's night where they are, and this text is skipped at night." });
+          break;
+        }
+        if (quiet) t = quiet;
+        const c = composeText(s, state, values());
+        if (!c.ok) steps.push({ at: t.toISOString(), kind: "skip", text: `Wouldn't text: ${c.error}` });
+        else steps.push({ at: t.toISOString(), kind: "send", text: `Texts ${state.phone}${quiet ? " (held until the morning)" : ""}`, preview: { body: c.text } });
+        break;
+      }
+      case "alert": {
+        const c = composeText({ body: s.text }, state, values());
+        steps.push({ at: t.toISOString(), kind: "send", text: "Texts the team", preview: { body: c.ok ? c.text : s.text } });
+        break;
+      }
+      case "add_tag":
+        state.tags.add(s.tag.trim().toLowerCase());
+        steps.push({ at: t.toISOString(), kind: "change", text: describeStep(s).text });
+        break;
+      case "remove_tag":
+        state.tags.delete(s.tag.trim().toLowerCase());
+        steps.push({ at: t.toISOString(), kind: "change", text: describeStep(s).text });
+        break;
+      case "stage":
+        if (s.onlyFrom && !(s.onlyFrom as string[]).includes(state.stage)) {
+          steps.push({ at: t.toISOString(), kind: "skip", text: `${describeStep(s).text}: they're not in one of those stages, so it's left as it is.` });
+          break;
+        }
+        state.stage = s.to;
+        steps.push({ at: t.toISOString(), kind: "change", text: describeStep(s).text });
+        break;
+      case "task":
+        steps.push({ at: t.toISOString(), kind: "change", text: describeStep(s).text });
+        break;
+    }
+  }
+  if (!steps.length || steps.at(-1)!.kind !== "stop") steps.push({ at: t.toISOString(), kind: "stop", text: "Finished." });
+  return { ok: true, lead: name, trigger: describeTrigger(d), exits: describeExits(d), notes, steps };
+}

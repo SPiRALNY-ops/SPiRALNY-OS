@@ -24,7 +24,7 @@ import { storageFromEnv } from "@/lib/storage";
 import { listOptOuts, listTemplates, readProfile } from "@/lib/messaging/admin";
 import { connections } from "@/lib/messaging/server";
 import { ceilingFrom, effectiveModes, readSettings } from "@/lib/messaging/settings";
-import { listAutomations } from "@/lib/automations/queries";
+import { automationFolders, listAutomations } from "@/lib/automations/queries";
 import { ensureLibrary } from "@/lib/automations/server";
 import { ensureForms } from "@/lib/forms/server";
 import { voiceConfig, voiceUrl } from "@/lib/calls/server";
@@ -55,7 +55,7 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
   const db = await getDb();
   const e = env();
   await Promise.all([ensureLibrary(db), ensureForms(db)]);
-  const [settings, profile, templates, tags, fieldDefs, optOuts, highLevel, automations, forms, ringable] = await Promise.all([
+  const [settings, profile, templates, tags, fieldDefs, optOuts, highLevel, automations, forms, folders, ringable] = await Promise.all([
     readSettings(db),
     readProfile(db, user.id),
     listTemplates(db),
@@ -65,6 +65,7 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
     highLevelStatus(db, { configured: Boolean(highLevelConfig()), storageReady: Boolean(storageFromEnv()) }),
     listAutomations(db),
     listForms(db),
+    automationFolders(db),
     db.query<{ user_id: string; name: string; cell_phone: string | null }>(
       "select user_id, coalesce(full_name, email) as name, cell_phone from spiral.profiles where role in ('owner', 'team') order by lower(coalesce(full_name, email))",
     ),
@@ -83,7 +84,7 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
         production={e.NODE_ENV === "production"}
       />
       <HighLevelSection status={highLevel} canEdit={manager} labels={timeLabels(highLevel, e.TIMEZONE)} />
-      <AutomationsSection automations={automations} canEdit={manager} sendingOff={modes.email === "outbox" && modes.sms === "outbox"} />
+      <AutomationsSection automations={automations} canEdit={manager} folders={folders} sendingOff={modes.email === "outbox" && modes.sms === "outbox"} />
       <FormsSection forms={forms} />
       <CallsSection
         calls={settings.calls}

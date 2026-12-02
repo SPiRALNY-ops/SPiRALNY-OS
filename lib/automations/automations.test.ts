@@ -49,13 +49,19 @@ describe("definitions", () => {
   it("refuses what an automation can't do", () => {
     const base = { trigger: { event: "tag.added" }, steps: [{ id: "a", type: "email", subject: "Hi", body: "Hi {{first_name|there}}", maxLateMinutes: 60 }] };
     expect(checkDefinition(base)).toMatchObject({ ok: true });
-    expect(checkDefinition({ ...base, steps: [...base.steps, { ...base.steps[0] }] })).toMatchObject({ ok: false, error: expect.stringContaining("Two steps are called “a”") });
+    expect(checkDefinition({ ...base, steps: [...base.steps, { ...base.steps[0] }] })).toMatchObject({ ok: false, error: "Step 2 (Email): two steps share the name “a”." });
     expect(checkDefinition({ ...base, steps: [{ ...base.steps[0], body: "Hi {{my_name}}" }] })).toMatchObject({ ok: false, error: expect.stringContaining("{{my_name}}") });
     expect(checkDefinition({ ...base, steps: [{ ...base.steps[0], body: "Hi {{frist_name}}" }] })).toMatchObject({ ok: false, error: expect.stringContaining("{{frist_name}}") });
-    expect(checkDefinition({ ...base, steps: [{ ...base.steps[0], body: "At {{appointment_time}}" }] })).toMatchObject({ ok: false, error: expect.stringContaining("appointment") });
+    expect(checkDefinition({ ...base, steps: [{ ...base.steps[0], body: "At {{appointment_time}}" }] })).toMatchObject({ ok: false, error: "Step 1 (Email): meeting details only work when a meeting starts the automation." });
     expect(checkDefinition({ ...base, steps: [{ ...base.steps[0], body: "{{form_name}}" }] })).toMatchObject({ ok: false, error: expect.stringContaining("form_name") });
-    expect(checkDefinition({ ...base, steps: [{ id: "w", type: "before_appointment", minutes: 60 }] })).toMatchObject({ ok: false, error: expect.stringContaining("per appointment") });
-    expect(checkDefinition({ ...base, steps: [{ id: "w", type: "wait" }] })).toMatchObject({ ok: false });
+    expect(checkDefinition({ ...base, steps: [{ id: "w", type: "before_appointment", minutes: 60 }] })).toMatchObject({ ok: false, error: "Step 1 (Wait for the meeting): only an automation started by a meeting can wait for one." });
+    expect(checkDefinition({ ...base, steps: [{ id: "w", type: "wait" }] })).toMatchObject({ ok: false, error: "Step 1 (Wait): say how long to wait, or until what time." });
+    expect(checkDefinition({ ...base, steps: [{ ...base.steps[0], subject: " " }] })).toMatchObject({ ok: false, error: "Step 1 (Email): the subject is empty." });
+    expect(checkDefinition({ ...base, steps: [{ id: "i", type: "if", when: { hasEmail: true }, then: [{ id: "t", type: "text", body: "", maxLateMinutes: 60, quietHours: "defer" }] }] })).toMatchObject({
+      ok: false,
+      error: "Step 2 (Text, under “Yes”): the text is empty.",
+    });
+    expect(checkDefinition({ ...base, steps: [] })).toMatchObject({ ok: false, error: "Add at least one step." });
     expect(checkDefinition({ ...base, trigger: { event: "nope" } })).toMatchObject({ ok: false });
   });
 

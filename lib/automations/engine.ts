@@ -28,9 +28,10 @@ import { toE164 } from "@/lib/phone";
 import { acquireLease, readMarker, releaseLease } from "@/lib/sync/lease";
 import { welcomeToken } from "@/lib/forms/security";
 import { addDaysTo, addWallDays, clockLabel, wallTime, zonedInstant } from "@/lib/time";
-import { automationValues, composeEmail, composeText, unusableFields } from "./compose";
+import { automationValues, composeEmail, composeText } from "./compose";
 import { compile, DefinitionSchema, type Definition, type Exit, type Instruction, type Step } from "./definition";
 import { emit, matches, MAX_DEPTH, type EventRow } from "./events";
+import { definitionProblems } from "./validate";
 import { evaluate, eventExit, leadState, stateExit, type LeadState, type RunContext } from "./state";
 
 type Tx = Pick<Db, "query">;
@@ -72,31 +73,13 @@ const EXIT_WORDS: Record<Exit | "appointment_canceled", string> = {
 // ---------------------------------------------------------------------------------------------
 // Automations and versions
 
-export type AutomationSpec = { key: string; name: string; description: string; definition: unknown };
+export type AutomationSpec = { key: string; name: string; description: string; folder?: string; definition: unknown };
 
-/** Problems with a definition that zod can't see: merge fields an automation can't fill. */
+/** Whether a definition can run, and if not why, in words (lib/automations/validate.ts). */
 export function checkDefinition(input: unknown): { ok: true; definition: Definition } | { ok: false; error: string } {
-  const parsed = DefinitionSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, error: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
-  const d = parsed.data;
-  const problems: string[] = [];
-  const walk = (steps: Step[]) => {
-    for (const s of steps) {
-      const texts = s.type === "email" ? [s.subject, s.body] : s.type === "text" ? [s.body] : s.type === "alert" ? [s.text] : [];
-      for (const t of texts) {
-        const bad = unusableFields(t);
-        if (bad.length) problems.push(`Step “${s.id}” uses ${bad.map((b) => `{{${b}}}`).join(", ")}, which an automation can't fill.`);
-        if (/\{\{\s*appointment_/i.test(t) && d.subjectKey !== "appointmentId") problems.push(`Step “${s.id}” uses an appointment field, but runs aren't kept per appointment.`);
-        if (/\{\{\s*form_name/i.test(t) && d.trigger.event !== "form.submitted") problems.push(`Step “${s.id}” uses {{form_name}}, but no form starts this automation.`);
-      }
-      if (s.type === "if") {
-        walk(s.then);
-        walk(s.else ?? []);
-      }
-    }
-  };
-  walk(d.steps);
-  return problems.length ? { ok: false, error: problems.join(" ") } : { ok: true, definition: d };
+  const problems = definitionProblems(input);
+  if (problems.length) return { ok: false, error: problems.join(" ") };
+  return { ok: true, definition: DefinitionSchema.parse(input) };
 }
 
 /** A stable text of a value (keys sorted), to tell whether a definition changed. */
@@ -113,7 +96,8 @@ const stable = (v: unknown): string =>
 /**
  * Makes sure each automation in the library exists (a new one starts Off) and that its latest
  * version is the library's definition, publishing a new version when it changed. Runs already
- * going keep the version they started on.
+ * going keep the version they started on. One a person has changed in the builder
+ * (customized_at) is theirs from then on: the library never updates it again.
  */
 export async function syncLibrary(db: Db, library: AutomationSpec[]): Promise<{ created: number; published: number }> {
   let created = 0;
@@ -123,14 +107,17 @@ export async function syncLibrary(db: Db, library: AutomationSpec[]): Promise<{ 
     if (!checked.ok) throw new Error(`Automation “${spec.key}”: ${checked.error}`);
     await db.transaction(async (tx) => {
       const [a] = await tx.query<{ id: string; inserted: boolean }>(
-        `insert into spiral.automations (key, name, description) values ($1, $2, $3)
-         on conflict (key) do update set name = excluded.name, description = excluded.description, updated_at = now()
-           where (spiral.automations.name, spiral.automations.description) is distinct from (excluded.name, excluded.description)
+        `insert into spiral.automations (key, name, description, folder) values ($1, $2, $3, $4)
+         on conflict (key) do update set name = excluded.name, description = excluded.description, folder = coalesce(spiral.automations.folder, excluded.folder), updated_at = now()
+           where spiral.automations.customized_at is null
+             and (spiral.automations.name, spiral.automations.description, spiral.automations.folder) is distinct from (excluded.name, excluded.description, coalesce(spiral.automations.folder, excluded.folder))
          returning id, (xmax = 0) as inserted`,
-        [spec.key, spec.name, spec.description],
+        [spec.key, spec.name, spec.description, spec.folder ?? null],
       );
-      const automationId = a?.id ?? (await tx.query<{ id: string }>("select id from spiral.automations where key = $1", [spec.key]))[0].id;
+      const [row] = a ? [a] : await tx.query<{ id: string; customized_at: Date | null }>("select id, customized_at from spiral.automations where key = $1", [spec.key]);
+      const automationId = row.id;
       if (a?.inserted) created++;
+      if (!a && (row as { customized_at: Date | null }).customized_at) return; // a person's version now
       const [latest] = await tx.query<{ number: number; definition: unknown }>(
         "select number, definition from spiral.automation_versions where automation_id = $1 order by number desc limit 1 for update",
         [automationId],

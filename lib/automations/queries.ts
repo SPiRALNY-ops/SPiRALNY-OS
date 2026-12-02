@@ -24,49 +24,92 @@ export type AutomationSummary = {
   stopped: number;
   failed: number;
   lastRunAt: string | null;
+  /** library: from the code (until a person publishes a change); custom: made in the builder. */
+  source: "library" | "custom";
+  folder: string | null;
+  /** Unpublished changes, and when they were last saved. */
+  draftSavedAt: string | null;
+  /** Never published: only a draft so far (it can't run). */
+  unpublished: boolean;
+  publishedAt: string | null;
+  customized: boolean;
 };
 
 const iso = (v: Date | string | null) => (v ? new Date(v).toISOString() : null);
 
-export async function listAutomations(db: Tx): Promise<AutomationSummary[]> {
+export async function listAutomations(db: Tx, opts: { key?: string } = {}): Promise<AutomationSummary[]> {
   const rows = await db.query<{
     key: string;
     name: string;
     description: string;
     mode: Mode;
     mode_changed_at: Date | string;
-    number: number;
-    definition: Definition;
+    number: number | null;
+    definition: Definition | null;
+    draft: { definition?: Definition } | null;
+    draft_updated_at: Date | string | null;
+    published_at: Date | string | null;
+    source: "library" | "custom";
+    folder: string | null;
+    customized_at: Date | string | null;
     active: number;
     finished: number;
     stopped: number;
     failed: number;
     last_run_at: Date | string | null;
   }>(
-    `select a.key, a.name, a.description, a.mode, a.mode_changed_at, v.number, v.definition,
+    `select a.key, a.name, a.description, a.mode, a.mode_changed_at, v.number, v.definition, v.published_at, a.draft, a.draft_updated_at, a.source, a.folder, a.customized_at,
             (select count(*)::int from spiral.automation_runs r where r.automation_id = a.id and r.status = 'active' and r.test = (a.mode = 'test')) as active,
             (select count(*)::int from spiral.automation_runs r where r.automation_id = a.id and r.status = 'done' and r.finished_at > now() - interval '30 days') as finished,
             (select count(*)::int from spiral.automation_runs r where r.automation_id = a.id and r.status in ('exited', 'canceled') and r.finished_at > now() - interval '30 days') as stopped,
             (select count(*)::int from spiral.automation_runs r where r.automation_id = a.id and r.status = 'failed' and r.finished_at > now() - interval '30 days') as failed,
             (select max(started_at) from spiral.automation_runs r where r.automation_id = a.id) as last_run_at
        from spiral.automations a
-       join lateral (select number, definition from spiral.automation_versions where automation_id = a.id order by number desc limit 1) v on true
+       left join lateral (select number, definition, published_at from spiral.automation_versions where automation_id = a.id order by number desc limit 1) v on true
+      where a.archived_at is null and ($1::text is null or a.key = $1)
       order by case a.mode when 'on' then 0 when 'test' then 1 else 2 end, a.name`,
+    [opts.key ?? null],
   );
-  return rows.map((r) => ({
-    key: r.key,
-    name: r.name,
-    description: r.description,
-    mode: r.mode,
-    modeChangedAt: iso(r.mode_changed_at)!,
-    version: r.number,
-    definition: r.definition,
-    active: r.active,
-    finished: r.finished,
-    stopped: r.stopped,
-    failed: r.failed,
-    lastRunAt: iso(r.last_run_at),
-  }));
+  return rows
+    .filter((r) => r.definition || r.draft?.definition)
+    .map((r) => ({
+      key: r.key,
+      name: r.name,
+      description: r.description,
+      mode: r.mode,
+      modeChangedAt: iso(r.mode_changed_at)!,
+      version: r.number ?? 0,
+      definition: (r.definition ?? r.draft!.definition)!,
+      active: r.active,
+      finished: r.finished,
+      stopped: r.stopped,
+      failed: r.failed,
+      lastRunAt: iso(r.last_run_at),
+      source: r.source,
+      folder: r.folder,
+      draftSavedAt: r.draft ? iso(r.draft_updated_at) : null,
+      unpublished: r.number === null,
+      publishedAt: iso(r.published_at),
+      customized: Boolean(r.customized_at),
+    }));
+}
+
+/** Everything the builder needs for one automation: what's published, and the draft being edited. */
+export async function automationForBuilder(db: Tx, key: string) {
+  const [summary] = await listAutomations(db, { key });
+  if (!summary) return null;
+  const [row] = await db.query<{ draft: { name: string; description: string; folder: string | null; definition: Definition } | null; published: Definition | null }>(
+    `select a.draft, (select definition from spiral.automation_versions v where v.automation_id = a.id order by number desc limit 1) as published
+       from spiral.automations a where a.key = $1`,
+    [key],
+  );
+  return { summary, draft: row.draft, published: row.published };
+}
+
+/** The folders automations are in, for the list and the builder's folder field. */
+export async function automationFolders(db: Tx): Promise<string[]> {
+  const rows = await db.query<{ folder: string }>("select distinct folder from spiral.automations where folder is not null and archived_at is null order by folder");
+  return rows.map((r) => r.folder);
 }
 
 export type RunView = {

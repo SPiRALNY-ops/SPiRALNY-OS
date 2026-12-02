@@ -106,7 +106,7 @@ const NOT_INTERESTED = [
   },
 ];
 
-export const LIBRARY: AutomationSpec[] = [
+const SPECS: AutomationSpec[] = [
   {
     key: "signup_welcome",
     name: "Welcome email after a website sign-up",
@@ -518,3 +518,20 @@ export const LIBRARY: AutomationSpec[] = [
     },
   },
 ];
+
+/** Where each sits in Settings → Automations (a person can move them; the library never moves one back). */
+const FOLDERS: Record<string, string> = {
+  signup_welcome: "Sign-ups",
+  unfinished_signup: "Sign-ups",
+  licensing_association_welcome: "Sign-ups",
+  benefits_100: "Offers",
+  ce_coupon: "Offers",
+  appointment_reminders: "Meetings",
+  contact_form_reply: "New leads",
+  new_lead_first_contact: "New leads",
+  thinking_follow_up: "Follow-ups",
+  license_follow_up: "Follow-ups",
+  not_interested_nurture: "Follow-ups",
+};
+
+export const LIBRARY: AutomationSpec[] = SPECS.map((s) => ({ ...s, folder: FOLDERS[s.key] }));

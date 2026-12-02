@@ -2,9 +2,12 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowRight, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { setAutomationMode } from "@/app/(os)/settings/automation-actions";
+import { createAutomationAction, setAutomationMode } from "@/app/(os)/settings/automation-actions";
+import { EVENTS } from "@/components/automations/config";
+import { Input } from "@/components/ui/input";
 import { useLeadAction } from "@/components/leads/use-lead-action";
 import { Button } from "@/components/ui/button";
 import { describeTrigger } from "@/lib/automations/describe";
@@ -86,43 +89,173 @@ export function ModeSwitch({ automationKey, name, mode, canEdit }: { automationK
   );
 }
 
-/** Settings → Automations: each automation in one line, its switch, and how many are in it. */
-export function AutomationsSection({ automations, canEdit, sendingOff }: { automations: AutomationSummary[]; canEdit: boolean; sendingOff: boolean }) {
+/**
+ * Settings → Automations: grouped by folder, each with what starts it, how many are in it, its
+ * switch, and whether it has changes waiting to be published. "New automation" starts one from a
+ * name and what starts it, then opens it in the builder.
+ */
+export function AutomationsSection({
+  automations,
+  canEdit,
+  sendingOff,
+  folders,
+}: {
+  automations: AutomationSummary[];
+  canEdit: boolean;
+  sendingOff: boolean;
+  folders: string[];
+}) {
+  const groups = new Map<string, AutomationSummary[]>();
+  for (const a of automations) {
+    const f = a.folder ?? "Other";
+    groups.set(f, [...(groups.get(f) ?? []), a]);
+  }
+  const ordered = [...groups.entries()].sort(([a], [b]) => (a === "Other" ? 1 : b === "Other" ? -1 : a.localeCompare(b)));
   return (
     <Section
       id="automations"
       title="Automations"
       intro={
         <>
-          What HighLevel&apos;s workflows did, now in Spiral OS: welcome emails, appointment reminders and follow-ups. Each starts Off. Test shows what it would send,
-          sending nothing; switch it On once Marcel has approved the wording.{canEdit ? "" : " Only Marcel or OpsLabs can switch them."}
+          Welcome emails, meeting reminders and follow-ups that run on their own. Each starts Off; Test shows what it would send, sending nothing. Open one to change its steps
+          in the builder, or start a new one. Changes go live when Marcel or OpsLabs publishes them.{canEdit ? "" : " Only Marcel or OpsLabs can switch them."}
         </>
       }
     >
-      {sendingOff && (
-        <p className={cn(hint, "text-sm")}>
-          Sending is switched off above, so anything an automation sends is kept in the lead’s conversation, marked “Not sent”.
-        </p>
-      )}
-      <ul className="divide-y rounded-2xl border bg-card">
-        {automations.map((a) => (
-          <li key={a.key} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5">
-            <div className="min-w-0 flex-1">
-              <h3 className="font-bold">{a.name}</h3>
-              <p className="mt-0.5 text-sm text-muted-foreground">{describeTrigger(a.definition)}.</p>
-              <p className="mt-1.5 text-sm">{runCounts(a)}</p>
-              <Link
-                href={`/settings/automations/${a.key}`}
-                className="mt-1.5 inline-flex min-h-6 items-center gap-1 text-sm font-semibold underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                See the steps and runs
-                <ArrowRight aria-hidden className="size-3.5" />
-              </Link>
-            </div>
-            <ModeSwitch automationKey={a.key} name={a.name} mode={a.mode} canEdit={canEdit} />
-          </li>
-        ))}
-      </ul>
+      {sendingOff && <p className={cn(hint, "text-sm")}>Sending is switched off above, so anything an automation sends is kept in the lead’s conversation, marked “Not sent”.</p>}
+      <NewAutomation folders={folders} />
+      {ordered.map(([folder, list]) => (
+        <section key={folder} aria-labelledby={`folder-${folder}`} className="flex flex-col gap-2">
+          <h3 id={`folder-${folder}`} className="text-sm font-semibold text-muted-foreground">
+            {folder} <span className="font-normal">({list.length})</span>
+          </h3>
+          <ul className="divide-y rounded-2xl border bg-card">
+            {list.map((a) => (
+              <li key={a.key} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5">
+                <div className="min-w-0 flex-1">
+                  <h4 className="font-bold">
+                    <Link href={`/settings/automations/${a.key}`} className="underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+                      {a.name}
+                    </Link>
+                  </h4>
+                  <p className="mt-0.5 text-sm text-muted-foreground">{safeTrigger(a)}.</p>
+                  <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                    {a.unpublished ? (
+                      <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">Never published</span>
+                    ) : (
+                      <>
+                        {runCounts(a)}
+                        {a.draftSavedAt && <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">Changes not published</span>}
+                      </>
+                    )}
+                  </p>
+                  {lastChanged(a) && <p className="mt-1 text-xs text-muted-foreground">Last changed {lastChanged(a)}.</p>}
+                  <Link
+                    href={`/settings/automations/${a.key}`}
+                    className="mt-1.5 inline-flex min-h-6 items-center gap-1 text-sm font-semibold underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    Open in the builder
+                    <ArrowRight aria-hidden className="size-3.5" />
+                  </Link>
+                </div>
+                {a.unpublished ? (
+                  <p className={cn(hint, "max-w-48 sm:text-right")}>Off until it&apos;s published.</p>
+                ) : (
+                  <ModeSwitch automationKey={a.key} name={a.name} mode={a.mode} canEdit={canEdit} />
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
     </Section>
+  );
+}
+
+/** "Dec 2" (or "Dec 2, 2025"): the latest saved draft, or when it was last published. */
+function lastChanged(a: AutomationSummary): string | null {
+  const at = a.draftSavedAt ?? a.publishedAt;
+  if (!at) return null;
+  const d = new Date(at);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), timeZone: "America/New_York" }).format(d);
+}
+
+const safeTrigger = (a: AutomationSummary) => {
+  try {
+    return describeTrigger(a.definition);
+  } catch {
+    return "Not finished yet";
+  }
+};
+
+/** "New automation": a name, what starts it and a folder; then the builder opens. */
+function NewAutomation({ folders }: { folders: string[] }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [event, setEvent] = useState<string>(EVENTS[0].event);
+  const [folder, setFolder] = useState("");
+  const { pending, run } = useLeadAction();
+  if (!open)
+    return (
+      <Button className="self-start" onClick={() => setOpen(true)}>
+        <Plus aria-hidden className="size-4" />
+        New automation
+      </Button>
+    );
+  return (
+    <form
+      aria-label="New automation"
+      onSubmit={(e) => {
+        e.preventDefault();
+        run(() => createAutomationAction({ name, folder: folder.trim() || null, event }), {
+          onOk: (r) => router.push(`/settings/automations/${r.key}`),
+        });
+      }}
+      className="flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:p-5"
+    >
+      <h3 className="font-bold">New automation</h3>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="new-a-name" className="text-sm font-semibold">
+            Name
+          </label>
+          <Input id="new-a-name" value={name} maxLength={120} required onChange={(e) => setName(e.target.value)} placeholder="Thank-you after a meeting" />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="new-a-event" className="text-sm font-semibold">
+            Starts when
+          </label>
+          <select id="new-a-event" value={event} onChange={(e) => setEvent(e.target.value)} className="h-9 rounded-md border border-input bg-card px-2.5 text-sm">
+            {EVENTS.map((x) => (
+              <option key={x.event} value={x.event}>
+                {x.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="new-a-folder" className="text-sm font-semibold">
+            Folder <span className="font-normal text-muted-foreground">(optional)</span>
+          </label>
+          <input id="new-a-folder" list="new-a-folders" value={folder} maxLength={60} onChange={(e) => setFolder(e.target.value)} className="h-9 rounded-md border border-input bg-card px-3 text-sm" />
+          <datalist id="new-a-folders">
+            {folders.map((f) => (
+              <option key={f} value={f} />
+            ))}
+          </datalist>
+        </div>
+      </div>
+      <p className={hint}>It starts with one email to write, Off and unpublished, so nothing runs until it&apos;s ready.</p>
+      <div className="flex gap-2">
+        <Button type="submit" disabled={pending || !name.trim()}>
+          Create and open
+        </Button>
+        <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }

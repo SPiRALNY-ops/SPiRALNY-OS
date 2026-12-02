@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Plus } from "lucide-react";
+import { Info, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { catchUpMeetingsAction, createAutomationAction, setAutomationMode } from "@/app/(os)/settings/automation-actions";
 import { EVENTS } from "@/components/automations/config";
@@ -15,7 +15,7 @@ import type { Mode } from "@/lib/automations/engine";
 import type { AutomationSummary } from "@/lib/automations/queries";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
-import { hint, Section } from "./section";
+import { hint, Panel, Section } from "./section";
 
 const MODES: { key: Mode; label: string }[] = [
   { key: "off", label: "Off" },
@@ -166,21 +166,37 @@ export function AutomationsSection({
         )
       }
     >
-      {sendingOff && <p className="text-sm text-muted-foreground">Sending is switched off, so anything an automation sends is kept in the lead’s conversation, marked “Not sent”.</p>}
+      {sendingOff && (
+        <p className="flex items-start gap-2 rounded-xl border bg-card px-4 py-3 text-sm">
+          <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <span>
+            Sending is switched off, so anything an automation sends is kept in the lead’s conversation, marked “Not sent”.{" "}
+            <Link href="/settings/sending" className="font-semibold underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">
+              Sending
+            </Link>
+          </span>
+        </p>
+      )}
       {creating && <NewAutomation folders={folders} onCancel={() => setCreating(false)} />}
+      <div className="gap-6 2xl:columns-2 [&>*]:mb-6 [&>*]:break-inside-avoid [&>*:last-child]:mb-0">
       {ordered.map(([folder, list]) => (
-        <section key={folder} aria-labelledby={`folder-${folder}`} className="flex flex-col gap-2">
-          <h3 id={`folder-${folder}`} className="text-sm font-semibold text-muted-foreground">
-            {folder} <span className="font-normal">({list.length})</span>
-          </h3>
-          <ul className="divide-y rounded-2xl border bg-card">
+        <Panel
+          key={folder}
+          id={`folder-${folder}`}
+          title={
+            <>
+              {folder} <span className="ml-1 font-normal text-muted-foreground">{list.length}</span>
+            </>
+          }
+        >
+          <ul className="divide-y">
             {list.map((a) => (
               <li
                 key={a.key}
-                className="group relative flex flex-col gap-3 px-4 py-3.5 transition-colors first:rounded-t-2xl last:rounded-b-2xl hover:bg-muted/40 sm:flex-row sm:items-center sm:gap-6 sm:px-5"
+                className="group relative flex flex-col gap-3 px-5 py-3.5 transition-colors last:rounded-b-2xl hover:bg-muted/40 sm:flex-row sm:items-center sm:gap-6"
               >
                 <div className="min-w-0 flex-1">
-                  <h4 className="font-semibold">
+                  <h4 className="text-sm font-semibold">
                     <Link
                       href={`/settings/automations/${a.key}`}
                       className="after:absolute after:inset-0 after:rounded-[inherit] after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-ring"
@@ -188,8 +204,8 @@ export function AutomationsSection({
                       {a.name}
                     </Link>
                   </h4>
-                  <p className="mt-0.5 text-sm text-muted-foreground">{safeTrigger(a)}.</p>
-                  <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                  <p className="mt-0.5 text-[13px] text-muted-foreground">{safeTrigger(a)}.</p>
+                  <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                     {a.unpublished ? (
                       <span className="rounded-full border bg-card px-2 py-0.5 font-semibold text-foreground">Never published</span>
                     ) : (
@@ -216,8 +232,9 @@ export function AutomationsSection({
               </li>
             ))}
           </ul>
-        </section>
+        </Panel>
       ))}
+      </div>
     </Section>
   );
 }

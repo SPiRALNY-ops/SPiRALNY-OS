@@ -96,7 +96,7 @@ export function Assignee({ name, className }: { name: string; className?: string
 
 /**
  * One lead on the board: the name (it opens the lead), a dot when they wrote and nobody has read it,
- * their last message, and a quiet footer (how long in this stage, the next task, who has them). On
+ * how long in this stage and who has them; their last message and when; the next task, if any. On
  * the board the whole card can be dragged (`drag` carries dnd-kit's pointer listeners; the card
  * itself is not a control, so the link and the menu inside it stay separate, focusable things).
  */
@@ -121,7 +121,7 @@ export function LeadCardView({
       {...(drag?.listeners ?? {})}
       aria-label={card.name}
       className={cn(
-        "group relative flex flex-col gap-1.5 rounded-xl border bg-card px-3 py-2.5 transition-[border-color,box-shadow]",
+        "group @container relative flex flex-col gap-1 rounded-xl border bg-card px-3 py-2.5 transition-[border-color,box-shadow]",
         "hover:border-foreground/25",
         drag && "touch-manipulation xl:cursor-grab",
         dragging && "opacity-40",
@@ -146,33 +146,37 @@ export function LeadCardView({
             <span className="sr-only">{card.unread === 1 ? "an unread reply" : `${card.unread} unread replies`}</span>
           </span>
         )}
-        {card.lastMessage && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{card.lastMessage.when}</span>}
-      </div>
-      <LastMessageLine card={card} />
-      <div className="flex min-h-6 items-center gap-2 text-xs text-muted-foreground">
-        <span title={`In ${STAGES.find((s) => s.key === card.stage)?.label} since ${card.stageChangedLabel}`}>
-          {card.daysInStage <= 0 ? "Today" : daysInLabel(card.daysInStage)}
-        </span>
-        {task && (
-          <span title={task.title} className={cn("inline-flex min-w-0 items-center gap-1", late ? "font-semibold text-bad" : task.due === "today" && "font-semibold text-foreground")}>
-            {late ? <TriangleAlert aria-hidden className="size-3.5 shrink-0" /> : <CalendarClock aria-hidden className="size-3.5 shrink-0" />}
-            <span className="truncate">
-              <span className="sr-only">Next task, </span>
-              {task.label}
-              <span className="sr-only">: {task.title}</span>
-            </span>
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          {/* How long in this stage; left out on a narrow card, where the name needs the room. */}
+          <span title={`In ${STAGES.find((s) => s.key === card.stage)?.label} since ${card.stageChangedLabel}`} className="text-xs text-muted-foreground @max-[17rem]:sr-only">
+            <span className="sr-only">In this stage: </span>
+            {card.daysInStage <= 0 ? "Today" : daysInLabel(card.daysInStage)}
           </span>
-        )}
-        <span className="ml-auto flex items-center gap-1">
           {card.assigned && <Assignee name={card.assigned.name} />}
-          {/* Above the link's full-card tap area; shown on hover or focus where there's a mouse. */}
+          {/* Above the link's full-card tap area. With a mouse it appears over the corner on hover or
+              focus (taking no room otherwise); on a touch screen it's always there. */}
           <MoveMenu
             card={card}
             onMove={onMove}
-            className="relative z-10 -mr-1.5 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100 aria-expanded:opacity-100"
+            className="relative z-10 -my-1 -mr-1.5 [@media(hover:hover)]:absolute [@media(hover:hover)]:top-2 [@media(hover:hover)]:right-2 [@media(hover:hover)]:my-0 [@media(hover:hover)]:mr-0 [@media(hover:hover)]:bg-card [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100 aria-expanded:opacity-100"
           />
         </span>
       </div>
+      {(card.lastMessage || card.email || card.phone) && (
+        <div className="flex min-w-0 items-center gap-2">
+          <LastMessageLine card={card} className="min-w-0 flex-1" />
+          {card.lastMessage && <span className="shrink-0 text-xs text-muted-foreground">{card.lastMessage.when}</span>}
+        </div>
+      )}
+      {task && (
+        <p title={task.title} className={cn("flex min-w-0 items-center gap-1.5 text-xs", late ? "font-semibold text-bad" : task.due === "today" ? "font-semibold" : "text-muted-foreground")}>
+          {late ? <TriangleAlert aria-hidden className="size-3.5 shrink-0" /> : <CalendarClock aria-hidden className="size-3.5 shrink-0" />}
+          <span className="min-w-0 truncate">
+            <span className="sr-only">Next task, </span>
+            {task.label}: <span className={late ? "" : "text-foreground"}>{task.title}</span>
+          </span>
+        </p>
+      )}
     </article>
   );
 }

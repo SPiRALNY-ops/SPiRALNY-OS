@@ -4,12 +4,11 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { saveMyProfile } from "@/app/(os)/settings/actions";
 import { useLeadAction } from "@/components/leads/use-lead-action";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { MyProfile } from "@/lib/messaging/admin";
 import { formatE164 } from "@/lib/phone";
-import { fieldLabel, hint, Section } from "./section";
+import { Panel, PANELS, SaveBar, Section, SettingRow } from "./section";
 
 /** Each person's own: the cell that gets a text when a lead texts or calls, and their email signature. */
 export function ProfileSection({ profile, email }: { profile: MyProfile; email: string }) {
@@ -26,33 +25,30 @@ export function ProfileSection({ profile, email }: { profile: MyProfile; email: 
           e.preventDefault();
           run(() => saveMyProfile({ cellPhone: cell, textAlerts: alerts, emailSignature: signature }), { onOk: () => toast.success("Saved") });
         }}
-        className="flex flex-col gap-5 rounded-2xl border bg-card p-4 sm:p-5"
+        className="flex flex-col gap-4"
       >
-        <div className="grid gap-5 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="my-cell" className={fieldLabel}>
-              Your cell
-            </label>
-            <Input id="my-cell" type="tel" autoComplete="tel" value={cell} onChange={(e) => setCell(e.target.value)} placeholder="(917) 555-0100" className="h-9 max-w-56" />
-            <label className="mt-1 flex items-start gap-2.5 text-sm">
-              <input type="checkbox" checked={alerts} onChange={(e) => setAlerts(e.target.checked)} className="mt-0.5 size-4 accent-[var(--primary)]" />
-              <span>
+        <div className={PANELS}>
+          <Panel id="me-alerts" title="Text alerts" description="A text to your cell when a lead texts in.">
+            <SettingRow label="Your cell" htmlFor="my-cell" description="Also the phone Spiral OS rings when you call a lead.">
+              <Input id="my-cell" type="tel" autoComplete="tel" value={cell} onChange={(e) => setCell(e.target.value)} placeholder="(917) 555-0100" className="h-9 max-w-64" />
+            </SettingRow>
+            <SettingRow label="When" description="Only for leads assigned to you, or nobody yet. At most one text per lead every 10 minutes.">
+              <label className="flex min-h-9 items-center gap-2.5 text-sm">
+                <input type="checkbox" checked={alerts} onChange={(e) => setAlerts(e.target.checked)} className="size-4 accent-[var(--primary)]" />
                 Text me when a lead texts in
-                <span className={`block ${hint}`}>Only for leads assigned to you, or nobody yet. At most one text per lead every 10 minutes.</span>
-              </span>
-            </label>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="my-signature" className={fieldLabel}>
-              Email signature
-            </label>
-            <Textarea id="my-signature" value={signature} onChange={(e) => setSignature(e.target.value)} rows={4} maxLength={2000} placeholder={"Marcel Bellucci\nSpiral NY Real Estate\n(646) 551-0590"} />
-            <p className={hint}>Added under every email you write from Spiral OS.</p>
-          </div>
+              </label>
+            </SettingRow>
+          </Panel>
+          <Panel id="me-signature" title="Email signature" description="Added under every email you write from Spiral OS.">
+            <div className="p-5">
+              <label htmlFor="my-signature" className="sr-only">
+                Email signature
+              </label>
+              <Textarea id="my-signature" value={signature} onChange={(e) => setSignature(e.target.value)} rows={4} maxLength={2000} placeholder={"Marcel Bellucci\nSpiral NY Real Estate\n(646) 551-0590"} />
+            </div>
+          </Panel>
         </div>
-        <Button type="submit" disabled={pending || !dirty} className="self-start">
-          {dirty ? "Save changes" : "Saved"}
-        </Button>
+        <SaveBar dirty={dirty} pending={pending} />
       </form>
     </Section>
   );

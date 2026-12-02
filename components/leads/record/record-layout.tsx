@@ -42,9 +42,9 @@ export function RecordLayout({
 
   return (
     <div className="flex min-h-[calc(100svh-3.5rem)] flex-col lg:h-svh lg:min-h-0">
-      <div className="border-b bg-background px-4 pt-3 pb-4 sm:px-6 lg:px-6">
+      <div className="border-b bg-background px-4 pt-3 pb-3.5 sm:px-6 lg:px-6">
         <BackToLeads personId={personId} />
-        <div className="mt-2">{header}</div>
+        <div className="mt-1.5">{header}</div>
       </div>
 
       {/* Below 1024: which column shows. */}
@@ -61,7 +61,7 @@ export function RecordLayout({
         ]}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 p-4 sm:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:p-6 xl:grid-cols-[280px_minmax(0,1fr)_320px] 2xl:grid-cols-[300px_minmax(0,1fr)_360px]">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 p-4 sm:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:p-6 xl:grid-cols-[280px_minmax(0,1fr)_320px] 2xl:grid-cols-[300px_minmax(0,1fr)_360px] 3xl:grid-cols-[380px_minmax(0,1fr)_440px]">
         <section
           {...panel("about")}
           className={cn("flex min-h-0 flex-col lg:order-2 xl:order-1", pane !== "about" && "max-lg:hidden", side !== "about" && "lg:max-xl:hidden")}

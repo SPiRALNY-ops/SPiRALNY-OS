@@ -61,7 +61,7 @@ const at = (pathname: string, href: string) => pathname === href || pathname.sta
  * The Settings pages: a list beside the page from 1024 wide (grouped), a row of links that scrolls
  * sideways on narrower screens (the current one kept in view).
  */
-export function SettingsNav() {
+export function SettingsNav({ className }: { className?: string }) {
   const pathname = usePathname();
   const items = SETTINGS_GROUPS.flatMap((g) => g.items);
   const [rowRef, fade] = useEdgeFade<HTMLUListElement>();
@@ -71,7 +71,7 @@ export function SettingsNav() {
   }, [pathname]);
 
   return (
-    <nav aria-label="Settings" className="lg:sticky lg:top-8 lg:w-56 lg:shrink-0">
+    <nav aria-label="Settings" className={className}>
       <ul ref={rowRef} className={cn("-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:-mx-6 sm:px-6 lg:hidden", fade)}>
         {items.map((i) => {
           const on = at(pathname, i.href);
@@ -93,10 +93,10 @@ export function SettingsNav() {
         })}
       </ul>
 
-      <div className="hidden flex-col gap-5 lg:flex">
+      <div className="hidden flex-col gap-6 lg:flex">
         {SETTINGS_GROUPS.map((g) => (
           <div key={g.title ?? "you"}>
-            {g.title && <p className="mb-1 px-3 text-xs font-semibold text-muted-foreground">{g.title}</p>}
+            {g.title && <p className="mb-1.5 px-3 text-xs font-semibold text-muted-foreground">{g.title}</p>}
             <ul className="flex flex-col gap-0.5">
               {g.items.map((i) => {
                 const on = at(pathname, i.href);
@@ -108,8 +108,8 @@ export function SettingsNav() {
                       className={cn(
                         "relative flex min-h-9 items-center rounded-lg px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring",
                         on
-                          ? "bg-card font-semibold text-foreground shadow-xs before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-brand"
-                          : "text-muted-foreground hover:bg-card/70 hover:text-foreground",
+                          ? "bg-muted font-semibold text-foreground before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-brand"
+                          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                       )}
                     >
                       {i.label}

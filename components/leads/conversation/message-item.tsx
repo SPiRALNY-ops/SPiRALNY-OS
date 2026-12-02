@@ -14,16 +14,20 @@ import { reportSend } from "./report-send";
 
 const STATUS_ICON: Record<StatusTone, typeof Check> = { ok: Check, pending: Clock, bad: AlertCircle, muted: Ban };
 
-function StatusLine({ m }: { m: ConversationMessage }) {
+function StatusLine({ m, why }: { m: ConversationMessage; why?: string }) {
   if (m.direction === "in" || !m.statusLabel) return null;
   const Icon = m.status === "delivered" ? CheckCheck : STATUS_ICON[m.tone];
   return (
-    <span className={cn("inline-flex items-center gap-1", m.tone === "bad" ? "font-semibold text-bad" : "text-muted-foreground")}>
+    <span title={why} className={cn("inline-flex items-center gap-1", m.tone === "bad" ? "font-semibold text-bad" : "text-muted-foreground")}>
       <Icon aria-hidden className="size-3.5" />
       {m.statusLabel}
+      {why && <span className="sr-only">: {why}</span>}
     </span>
   );
 }
+
+/** "Sending texts is switched off, so nothing was sent.": said once in the composer, so here only on hover. */
+const switchedOff = (m: ConversationMessage) => m.status === "held" && /^Sending (texts|email) is switched off/.test(m.note ?? "");
 
 const kb = (n: number) => (n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : n > 0 ? `${Math.max(1, Math.round(n / 1024))} KB` : "");
 
@@ -147,12 +151,12 @@ export function MessageItem({ m }: { m: ConversationMessage }) {
             {m.time}
           </span>
         </span>
-        {m.channel !== "call" && <StatusLine m={m} />}
+        {m.channel !== "call" && <StatusLine m={m} why={switchedOff(m) ? (m.note ?? undefined) : undefined} />}
       </p>
 
-      {(m.note || m.canResend || m.canCancel) && (
+      {((m.note && !switchedOff(m)) || m.canResend || m.canCancel) && (
         <div className={cn("flex max-w-[92%] flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs", mine && "justify-end text-right")}>
-          {m.note && <span className={m.tone === "bad" ? "text-bad" : "text-muted-foreground"}>{m.note}</span>}
+          {m.note && !switchedOff(m) && <span className={m.tone === "bad" ? "text-bad" : "text-muted-foreground"}>{m.note}</span>}
           {m.canResend && !confirming && (
             <button type="button" disabled={pending} onClick={resend} className="inline-flex min-h-6 items-center font-semibold underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60">
               Send again

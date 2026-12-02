@@ -1,14 +1,19 @@
 import { PageHeader } from "@/components/shell/page-header";
 import { SettingsNav } from "@/components/settings/settings-nav";
 
-/** Every Settings page: the title, the list of pages beside it (a row on phones), then the page. */
+/**
+ * Every Settings page: a panel beside the sidebar with the title and the list of pages (a row of
+ * links on phones), then the page itself using the rest of the width.
+ */
 export default function SettingsLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-      <PageHeader title="Settings" />
-      <div className="mt-6 flex flex-col gap-6 lg:mt-8 lg:flex-row lg:items-start lg:gap-10">
-        <SettingsNav />
-        <div className="min-w-0 flex-1 lg:max-w-4xl">{children}</div>
+    <div className="flex min-h-svh flex-col lg:flex-row">
+      <aside className="border-b bg-card px-4 pt-5 pb-3 sm:px-6 lg:sticky lg:top-0 lg:h-svh lg:w-56 lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-b-0 lg:px-3 lg:pt-7 lg:pb-6">
+        <PageHeader title="Settings" className="lg:px-3" />
+        <SettingsNav className="mt-4 lg:mt-7" />
+      </aside>
+      <div className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
+        <div className="max-w-[1680px]">{children}</div>
       </div>
     </div>
   );

@@ -9,6 +9,7 @@ import { useLeadAction } from "@/components/leads/use-lead-action";
 import { Button } from "@/components/ui/button";
 import type { SideBySide, Stage } from "@/lib/cutover/status";
 import { cn } from "@/lib/utils";
+import { Panel } from "./section";
 
 /**
  * Switching over from HighLevel: how far along it is (the band), each stage's steps in order with
@@ -18,7 +19,7 @@ export function CutoverChecklist({ stages, sideBySide: sbs, canTick, lastMarketi
   const all = stages.flatMap((s) => s.items);
   const done = all.filter((i) => i.done).length;
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-6">
       <section aria-label="How far along" className="hero-band rounded-2xl bg-sidebar p-5 text-sidebar-foreground sm:p-7">
         <p className="text-sm font-semibold">How far along</p>
         <p className="mt-1 text-5xl font-bold tracking-tight">
@@ -42,61 +43,56 @@ export function CutoverChecklist({ stages, sideBySide: sbs, canTick, lastMarketi
         </ul>
       </section>
 
-      {stages.map((s, si) => (
-        <section key={s.title} aria-labelledby={`stage-${si}`} className="flex flex-col gap-3">
-          <div>
-            <h3 id={`stage-${si}`} className="text-base font-bold">
-              {si + 1}. {s.title}
-            </h3>
-            <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{s.intro}</p>
-          </div>
-          <ol className="flex flex-col divide-y rounded-2xl border bg-card">
-            {s.items.map((i) => (
-              <li key={i.id} className="flex items-start gap-3 px-4 py-3.5">
-                {i.done ? <CircleCheck aria-hidden className="mt-0.5 size-5 shrink-0" /> : <CircleDashed aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />}
-                <div className="min-w-0 flex-1">
-                  <p className="font-semibold break-words">
-                    <span className="sr-only">{i.done ? "Done: " : "Not yet: "}</span>
-                    {i.title}
-                  </p>
-                  <p className="text-sm break-words text-muted-foreground">{i.detail}</p>
-                  {i.note && <p className="mt-1 text-sm break-words">{i.note}</p>}
-                  {i.id === "marketing_wait" && <LastMarketing value={lastMarketing} canEdit={canTick} />}
-                </div>
-                {i.how === "manual" ? (
-                  <Tick id={i.id} title={i.title} done={i.done} canTick={canTick} />
-                ) : (
-                  <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground" title="Spiral OS checks this itself">
-                    <Cog aria-hidden className="size-3.5" />
-                    <span className="sr-only sm:not-sr-only">Checked by Spiral OS</span>
-                  </span>
-                )}
-              </li>
-            ))}
-          </ol>
-        </section>
-      ))}
+      {/* Two columns on a wide screen, read down: 1 and 2 on the left, 3 and 4 on the right. */}
+      <div className="gap-6 2xl:columns-2 [&>*]:mb-6 [&>*]:break-inside-avoid [&>*:last-child]:mb-0">
+        {stages.map((s, si) => (
+          <Panel key={s.title} id={`stage-${si}`} title={`${si + 1}. ${s.title}`} description={s.intro}>
+            <ol className="flex flex-col divide-y">
+              {s.items.map((i) => (
+                <li key={i.id} className="flex items-start gap-3 px-5 py-3.5">
+                  {i.done ? <CircleCheck aria-hidden className="mt-0.5 size-5 shrink-0 text-good" /> : <CircleDashed aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold break-words">
+                      <span className="sr-only">{i.done ? "Done: " : "Not yet: "}</span>
+                      {i.title}
+                    </p>
+                    <p className="mt-0.5 text-[13px] leading-snug break-words text-muted-foreground">{i.detail}</p>
+                    {i.note && <p className="mt-1 text-[13px] leading-snug break-words">{i.note}</p>}
+                    {i.id === "marketing_wait" && <LastMarketing value={lastMarketing} canEdit={canTick} />}
+                  </div>
+                  {i.how === "manual" ? (
+                    <Tick id={i.id} title={i.title} done={i.done} canTick={canTick} />
+                  ) : (
+                    <span className="inline-flex min-h-6 shrink-0 items-center gap-1 text-xs text-muted-foreground" title="Spiral OS checks this itself">
+                      <Cog aria-hidden className="size-3.5" />
+                      <span className="sr-only sm:not-sr-only">Checked by Spiral OS</span>
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </Panel>
+        ))}
+      </div>
 
-      <section aria-labelledby="sbs" className="flex flex-col gap-3">
-        <div>
-          <h3 id="sbs" className="text-base font-bold">
-            The last 7 days, side by side
-          </h3>
-          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            {sbs.rows.length
-              ? `HighLevel's workflows sent ${sbs.highLevelTotal} ${sbs.highLevelTotal === 1 ? "message" : "messages"}; Spiral OS's automations in Test would have sent ${sbs.spiralTotal}. Each lead below shows both, so differences stand out.`
-              : "Nothing yet: once automations are in Test and HighLevel's changes come across, each lead's messages show here, both ways."}
-          </p>
-        </div>
+      <Panel
+        id="sbs"
+        title="The last 7 days, side by side"
+        description={
+          sbs.rows.length
+            ? `HighLevel's workflows sent ${sbs.highLevelTotal} ${sbs.highLevelTotal === 1 ? "message" : "messages"}; Spiral OS's automations in Test would have sent ${sbs.spiralTotal}. Each lead below shows both, so differences stand out.`
+            : "Nothing yet: once automations are in Test and HighLevel's changes come across, each lead's messages show here, both ways."
+        }
+      >
         {sbs.rows.length > 0 && (
-          <ul className="flex flex-col divide-y rounded-2xl border bg-card">
-            <li aria-hidden className="hidden grid-cols-[minmax(0,12rem)_minmax(0,1fr)_minmax(0,1fr)] gap-4 px-4 py-2 text-xs font-semibold text-muted-foreground md:grid">
+          <ul className="flex flex-col divide-y">
+            <li aria-hidden className="hidden grid-cols-[minmax(0,14rem)_minmax(0,1fr)_minmax(0,1fr)] gap-6 px-5 py-2 text-xs font-semibold text-muted-foreground md:grid">
               <span>Lead</span>
               <span>HighLevel sent</span>
               <span>Spiral OS would have sent</span>
             </li>
             {sbs.rows.map((r) => (
-              <li key={r.personId} className="grid gap-2 px-4 py-3 text-sm md:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_minmax(0,1fr)] md:gap-4">
+              <li key={r.personId} className="grid gap-2 px-5 py-3 text-sm md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_minmax(0,1fr)] md:gap-6">
                 <Link href={`/leads/${r.personId}`} className="font-semibold break-words underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
                   {r.name}
                 </Link>
@@ -106,7 +102,7 @@ export function CutoverChecklist({ stages, sideBySide: sbs, canTick, lastMarketi
             ))}
           </ul>
         )}
-      </section>
+      </Panel>
     </div>
   );
 }

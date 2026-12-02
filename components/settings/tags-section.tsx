@@ -18,7 +18,7 @@ export function TagsSection({ tags, canEdit }: { tags: Tag[]; canEdit: boolean }
       {tags.length === 0 ? (
         <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No tags yet.</p>
       ) : (
-        <ul className="divide-y rounded-2xl border bg-card">
+        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4">
           {tags.map((t) => (
             <TagRow key={t.id} tag={t} canEdit={canEdit} />
           ))}
@@ -34,7 +34,7 @@ function TagRow({ tag, canEdit }: { tag: Tag; canEdit: boolean }) {
   const [name, setName] = useState(tag.name);
   const { pending, run } = useLeadAction();
   return (
-    <li className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+    <li className="flex min-h-14 flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-2.5 text-sm">
       {editing ? (
         <form
           className="flex flex-1 flex-wrap items-center gap-2"
@@ -57,7 +57,7 @@ function TagRow({ tag, canEdit }: { tag: Tag; canEdit: boolean }) {
       ) : (
         <>
           <span className="min-w-0 flex-1 font-semibold break-words">{tag.name}</span>
-          <span className="text-muted-foreground tabular">{tag.people === 1 ? "1 lead" : `${tag.people} leads`}</span>
+          <span className="text-[13px] text-muted-foreground tabular">{tag.people === 1 ? "1 lead" : `${tag.people.toLocaleString("en-US")} leads`}</span>
           {canEdit &&
             (confirming ? (
               <span className="flex flex-wrap items-center gap-2">

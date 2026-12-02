@@ -13,7 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { TemplateRow } from "@/lib/messaging/admin";
 import { MERGE_FIELDS } from "@/lib/messaging/render";
 import type { Channel } from "@/lib/messaging/types";
-import { fieldLabel, hint, Section } from "./section";
+import { fieldLabel, hint, Panel, Section } from "./section";
 
 type Draft = { id: string | null; name: string; channel: Channel; subject: string; body: string; format: "text" | "html" };
 const blank = (channel: Channel): Draft => ({ id: null, name: "", channel, subject: "", body: "", format: "text" });
@@ -28,52 +28,58 @@ export function TemplatesSection({ templates }: { templates: TemplateRow[] }) {
       id="templates"
       title="Templates"
       intro="Messages the team uses again and again. Fields like {{first_name}} are filled in for each lead when it's sent."
+      actions={
+        !editing && (
+          <>
+            <Button type="button" variant="outline" onClick={() => setEditing(blank("sms"))}>
+              <Plus aria-hidden />
+              New text template
+            </Button>
+            <Button type="button" onClick={() => setEditing(blank("email"))}>
+              <Plus aria-hidden />
+              New email template
+            </Button>
+          </>
+        )
+      }
     >
-      {editing ? (
-        <Editor draft={editing} onDone={() => setEditing(null)} />
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={() => setEditing(blank("email"))}>
-            <Plus aria-hidden />
-            New email template
-          </Button>
-          <Button type="button" variant="outline" onClick={() => setEditing(blank("sms"))}>
-            <Plus aria-hidden />
-            New text template
-          </Button>
-        </div>
-      )}
+      {editing && <Editor draft={editing} onDone={() => setEditing(null)} />}
       {templates.length === 0 && !editing ? (
-        <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No templates yet.</p>
+        <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No templates yet. Make one for a text or email the team sends often; it shows up under Templates when writing to a lead.</p>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid items-start gap-6 xl:grid-cols-2">
           {[
             { list: email, label: "Emails", Icon: Mail },
             { list: sms, label: "Texts", Icon: MessageSquareText },
           ].map(({ list, label, Icon }) =>
             list.length ? (
-              <div key={label} className="flex flex-col gap-2">
-                <h3 className="flex items-center gap-2 text-sm font-bold">
-                  <Icon aria-hidden className="size-4" />
-                  {label}
-                </h3>
-                <ul className="divide-y rounded-2xl border bg-card">
+              <Panel
+                key={label}
+                id={`templates-${label}`}
+                title={
+                  <span className="flex items-center gap-2">
+                    <Icon aria-hidden className="size-4" />
+                    {label} <span className="font-normal text-muted-foreground">{list.length}</span>
+                  </span>
+                }
+              >
+                <ul className="divide-y">
                   {list.map((t) => (
                     <li key={t.id}>
                       <button
                         type="button"
                         onClick={() => setEditing({ id: t.id, name: t.name, channel: t.channel, subject: t.subject ?? "", body: t.body, format: t.format })}
-                        className="flex w-full flex-col items-start gap-0.5 px-4 py-3 text-left hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                        className="flex w-full flex-col items-start gap-0.5 px-5 py-3 text-left hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                       >
                         <span className="text-sm font-semibold">{t.name}</span>
-                        <span className="line-clamp-1 text-xs text-muted-foreground">
+                        <span className="line-clamp-1 text-[13px] text-muted-foreground">
                           {t.format === "html" ? `Designed email: ${t.subject}` : t.channel === "email" ? `${t.subject}: ${t.body}` : t.body}
                         </span>
                       </button>
                     </li>
                   ))}
                 </ul>
-              </div>
+              </Panel>
             ) : null,
           )}
         </div>

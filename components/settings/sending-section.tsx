@@ -14,7 +14,7 @@ import type { Ceiling, MessagingSettings } from "@/lib/messaging/settings";
 import { MODE_RANK, type Channel, type SendMode } from "@/lib/messaging/types";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
-import { fieldLabel, hint, Section } from "./section";
+import { Panel, PANELS, ROW, SaveBar, Section, SettingRow } from "./section";
 
 const MODES: { key: SendMode; label: string; short: string; detail: string }[] = [
   { key: "outbox", label: "Off", short: "Off", detail: "Nothing is sent. Messages are kept, marked “Not sent”." },
@@ -103,104 +103,69 @@ export function SendingSection({
           All sending is paused. Messages wait (nothing is lost) until you resume.
         </p>
       )}
-      <div className="divide-y rounded-2xl border bg-card">
-        {(["email", "sms"] as const).map((c) => (
-          <ChannelRow
-            key={c}
-            channel={c}
-            mode={modes[c]}
-            ceiling={ceiling[c]}
-            status={connections[c]}
-            disabled={!canEdit || pending}
-            production={production}
-            onMode={(m) => setModes((x) => ({ ...x, [c]: m }))}
-          />
-        ))}
-      </div>
-
       <form
         onSubmit={(e) => {
           e.preventDefault();
           save();
         }}
-        className="flex flex-col gap-5"
+        className="flex flex-col gap-4"
       >
-        <div className="rounded-2xl border bg-card p-4 sm:p-5">
-          <h3 className="mb-4 font-bold">Rules for sending</h3>
-          <fieldset disabled={!canEdit || pending} className="grid gap-5 sm:grid-cols-2">
-            <legend className="sr-only">Rules for sending</legend>
-            <div className="flex flex-col gap-1.5">
-              <span className={fieldLabel}>Quiet hours for texts</span>
-              <div className="flex items-center gap-2">
-                <label className="sr-only" htmlFor="quiet-start">
-                  Texts from
-                </label>
-                <select id="quiet-start" value={quietStart} onChange={(e) => setQuietStart(Number(e.target.value))} className={selectClass}>
-                  {[7, 8, 9, 10, 11].map((h) => (
-                    <option key={h} value={h}>
-                      {hourLabel(h)}
-                    </option>
-                  ))}
-                </select>
-                <span className="text-sm text-muted-foreground">to</span>
-                <label className="sr-only" htmlFor="quiet-end">
-                  Texts until
-                </label>
-                <select id="quiet-end" value={quietEnd} onChange={(e) => setQuietEnd(Number(e.target.value))} className={selectClass}>
-                  {[17, 18, 19, 20, 21].map((h) => (
-                    <option key={h} value={h}>
-                      {hourLabel(h)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <p className={hint}>Their time. Outside these hours a text waits for the morning, unless someone chooses to send it anyway.</p>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="email-cap" className={fieldLabel}>
-                Emails a day, at most
-              </label>
-              <Input id="email-cap" inputMode="numeric" value={cap} onChange={(e) => setCap(e.target.value.replace(/\D/g, ""))} className="h-9 max-w-40" />
-              <p className={hint}>Google stops a mailbox at 2,000 a day. Past this number, email waits a little.</p>
-            </div>
-            <div className="flex flex-col gap-1.5 sm:col-span-2">
-              <label htmlFor="company-address" className={fieldLabel}>
-                Spiral NY&apos;s postal address
-              </label>
-              <Input
-                id="company-address"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="Street, city, state, ZIP"
-                maxLength={200}
-                className="h-9"
+        <div className={PANELS}>
+          <Panel id="sending-channels" title="Email and texts" description="Off keeps messages unsent; Test sends only to the team and the test list; On sends to leads.">
+            {(["email", "sms"] as const).map((c) => (
+              <ChannelRow
+                key={c}
+                channel={c}
+                mode={modes[c]}
+                ceiling={ceiling[c]}
+                status={connections[c]}
+                disabled={!canEdit || pending}
+                production={production}
+                onMode={(m) => setModes((x) => ({ ...x, [c]: m }))}
               />
-              <p className={hint}>US law (CAN-SPAM) requires it at the bottom of every automated or marketing email.</p>
-            </div>
-            <div className="flex flex-col gap-1.5 sm:col-span-2">
-              <label htmlFor="test-addresses" className={fieldLabel}>
-                Test list
-              </label>
-              <Textarea
-                id="test-addresses"
-                value={tests}
-                onChange={(e) => setTests(e.target.value)}
-                rows={3}
-                placeholder="One email or phone number per line"
-                className="max-w-xl"
-              />
-              <p className={hint}>In Test mode, these get messages too (along with everyone&apos;s own login email and cell).</p>
-            </div>
-          </fieldset>
+            ))}
+          </Panel>
+          <Panel id="sending-rules" title="Rules for sending">
+            <fieldset disabled={!canEdit || pending} className="divide-y">
+              <legend className="sr-only">Rules for sending</legend>
+              <SettingRow label="Quiet hours for texts" description="Their time. Outside these hours a text waits for the morning, unless someone sends it anyway.">
+                <div className="flex items-center gap-2">
+                  <label className="sr-only" htmlFor="quiet-start">
+                    Texts from
+                  </label>
+                  <select id="quiet-start" value={quietStart} onChange={(e) => setQuietStart(Number(e.target.value))} className={cn(selectClass, "w-28")}>
+                    {[7, 8, 9, 10, 11].map((h) => (
+                      <option key={h} value={h}>
+                        {hourLabel(h)}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-sm text-muted-foreground">to</span>
+                  <label className="sr-only" htmlFor="quiet-end">
+                    Texts until
+                  </label>
+                  <select id="quiet-end" value={quietEnd} onChange={(e) => setQuietEnd(Number(e.target.value))} className={cn(selectClass, "w-28")}>
+                    {[17, 18, 19, 20, 21].map((h) => (
+                      <option key={h} value={h}>
+                        {hourLabel(h)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </SettingRow>
+              <SettingRow label="Emails a day, at most" htmlFor="email-cap" description="Google stops a mailbox at 2,000 a day. Past this number, email waits a little.">
+                <Input id="email-cap" inputMode="numeric" value={cap} onChange={(e) => setCap(e.target.value.replace(/\D/g, ""))} className="h-9 max-w-40" />
+              </SettingRow>
+              <SettingRow label="Postal address" htmlFor="company-address" description="US law (CAN-SPAM) requires it at the bottom of every automated or marketing email.">
+                <Input id="company-address" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Street, city, state, ZIP" maxLength={200} className="h-9 max-w-xl" />
+              </SettingRow>
+              <SettingRow label="Test list" htmlFor="test-addresses" description="In Test mode these get messages too, along with the team's own login emails and cells.">
+                <Textarea id="test-addresses" value={tests} onChange={(e) => setTests(e.target.value)} rows={3} placeholder="One email or phone number per line" className="max-w-xl" />
+              </SettingRow>
+            </fieldset>
+          </Panel>
         </div>
-        {canEdit && (
-          <div className={cn("z-10 flex items-center justify-end gap-3", dirty && "sticky bottom-4")}>
-            {dirty && <p className="text-sm text-muted-foreground">Changes not saved yet</p>}
-            <Button type="submit" disabled={pending || !dirty} className={cn(dirty && "shadow-md")}>
-              {dirty ? "Save changes" : "Saved"}
-            </Button>
-          </div>
-        )}
+        {canEdit && <SaveBar dirty={dirty} pending={pending} />}
       </form>
     </Section>
   );
@@ -239,46 +204,46 @@ function ChannelRow({
         else toast(r.status === "held" ? "Kept, not sent" : "Not sent", { description: r.note ?? undefined });
       },
     });
+  const current = MODES.find((m) => m.key === mode)!;
   return (
-    <div className="flex flex-col gap-3 p-4 sm:p-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
-          <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted">
-            <Icon className="size-4" />
-          </span>
-          <div className="min-w-0">
-            <p className="font-bold">{name}</p>
-            <p className="mt-0.5 flex items-start gap-1.5 text-sm">
-              {status.connected ? (
-                <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-good" />
-              ) : (
-                <CircleDashed aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-              )}
-              <span className={status.connected ? undefined : "text-muted-foreground"}>{status.detail}</span>
-            </p>
-          </div>
+    <div className={ROW}>
+      <div className="flex min-w-0 items-start gap-3">
+        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">
+          <Icon className="size-4" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold">{name}</p>
+          <p className="mt-1 flex items-start gap-1.5 text-[13px] leading-snug">
+            {status.connected ? (
+              <CircleCheck aria-hidden className="mt-px size-3.5 shrink-0 text-good" />
+            ) : (
+              <CircleDashed aria-hidden className="mt-px size-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <span className="text-muted-foreground">{status.detail}</span>
+          </p>
         </div>
-        <Segmented
-          label={`${name}: who gets them`}
-          value={mode}
-          onChange={onMode}
-          disabled={disabled}
-          options={MODES.map((m) => {
-            const above = MODE_RANK[m.key] > MODE_RANK[ceiling];
-            return { key: m.key, label: m.short, disabled: above, reason: above ? why : undefined };
-          })}
-        />
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:pl-12">
-        <p className="text-sm">
-          <span className="font-semibold">{MODES.find((m) => m.key === mode)!.label}:</span>{" "}
-          <span className="text-muted-foreground">{MODES.find((m) => m.key === mode)!.detail}</span>
-          {capped && <span className="mt-0.5 block text-xs text-muted-foreground">{why}</span>}
+      <div className="flex min-w-0 flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <Segmented
+            label={`${name}: who gets them`}
+            value={mode}
+            onChange={onMode}
+            disabled={disabled}
+            options={MODES.map((m) => {
+              const above = MODE_RANK[m.key] > MODE_RANK[ceiling];
+              return { key: m.key, label: m.short, disabled: above, reason: above ? why : undefined };
+            })}
+          />
+          <Button type="button" variant="outline" size="sm" disabled={pending} onClick={test}>
+            <Send aria-hidden />
+            Send a test to me
+          </Button>
+        </div>
+        <p className="text-[13px] leading-snug text-muted-foreground">
+          <span className="font-semibold text-foreground">{current.label}:</span> {current.detail}
+          {capped && <span className="block">{why}</span>}
         </p>
-        <Button type="button" variant="outline" size="sm" disabled={pending} onClick={test}>
-          <Send aria-hidden />
-          Send a test to me
-        </Button>
       </div>
     </div>
   );

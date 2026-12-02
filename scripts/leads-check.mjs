@@ -199,7 +199,7 @@ try {
     const opened = await p.waitFor(`${sheetOpen} && document.querySelector('main h1')?.innerText === ${JSON.stringify(name)}`, 20000);
     check("Add lead creates the lead and opens its page", opened);
     const id = (await p.eval("location.pathname")).split("/")[2];
-    // History sits in its own tab, so these read the whole page's text, shown or not.
+    // Below 1280 some columns sit behind tabs, so these read the whole page's text, shown or not.
     const has = (t) => `(document.querySelector('main')?.textContent ?? "").includes(${JSON.stringify(t)})`;
     check("the new lead starts in New, with its note and source", await p.eval(`document.querySelector('main select')?.value === "new" && ${has("Asked about the 100% plan")} && ${has("Referral")}`));
     check(
@@ -224,8 +224,7 @@ try {
     await click(`section[aria-labelledby="tasks-${id}"] input[type=checkbox]`);
     check("ticking a task finishes it", await p.waitFor(has("finished a task: Call back")));
 
-    // A note, in the Notes tab.
-    await click('main [role="tab"]', "Notes");
+    // A note (Tasks, Notes and History are one column, one under another).
     await type(`#note-${id}`, "Wants to start in January.");
     await click("main button[type=submit]", "Save note");
     check("a note is saved", await p.waitFor(`${has("added a note")} && ${has("Wants to start in January.")}`));
@@ -235,8 +234,7 @@ try {
     await choose(`#plan-${id}`, "90%");
     await click("main button[type=submit]", "Save");
     check("editing the plan saves it and says so in the history", await p.waitFor(has("set the plan to 90% plan")));
-    await click('main [role="tab"]', "History");
-    check("History lists what happened", await p.waitFor(`[...document.querySelectorAll('main [role="tabpanel"]:not([hidden]) li')].some((li) => li.innerText.includes("set the plan to 90% plan"))`));
+    check("History lists what happened", await p.waitFor(`[...document.querySelectorAll('main section[aria-labelledby="history-${id}"] li')].some((li) => li.innerText.includes("set the plan to 90% plan"))`));
 
     // "← Leads" goes back to the board, which shows the card where it now is.
     await click("main a", "Leads");
@@ -284,7 +282,7 @@ try {
 
     // The lead's own page (a shared link or a refresh).
     await open(`/leads/${id}`);
-    check("a lead's own page shows the whole record", await p.eval(`document.querySelector('main h1')?.innerText === ${JSON.stringify(name)} && [...document.querySelectorAll('main [role="tab"]')].some((t) => t.innerText.startsWith("History"))`));
+    check("a lead's own page shows the whole record", await p.eval(`document.querySelector('main h1')?.innerText === ${JSON.stringify(name)} && !!document.querySelector('main section[aria-labelledby="history-${id}"]')`));
 
     // Remove, Undo, remove again (cleanup).
     await click("button", "More actions");
@@ -583,7 +581,6 @@ try {
     const tick = await dev({ kind: "tick" });
     check("the tag starts the automation (the tick reads the event)", tick?.events?.started >= 1, JSON.stringify(tick?.events));
     await open(`/leads/${autoId}`);
-    await click('main [role="tab"]', "Automations");
     const panel = `document.querySelector('[aria-labelledby="automations-${autoId}"]')?.innerText ?? ""`;
     const shown = await p.eval(panel);
     check(
@@ -596,7 +593,6 @@ try {
     const skipped = await dev({ kind: "skip-wait", personId: autoId });
     check("after the wait, the test run takes its step", skipped?.moved === 1 && skipped?.tick?.runs?.steps >= 1, JSON.stringify(skipped));
     await open(`/leads/${autoId}`);
-    await click('main [role="tab"]', "Automations");
     check("the next step is the tag a day later", (await p.eval(panel)).includes("Next: Add the tag “2025 campaign”"));
     check("nothing was sent or kept in the conversation", await p.eval(`document.body.innerText.includes("No messages yet")`));
 
@@ -637,7 +633,6 @@ try {
     // Stopping it for the lead.
     await p.viewport(1280);
     await open(`/leads/${autoId}`);
-    await click('main [role="tab"]', "Automations");
     await click(`[aria-labelledby="automations-${autoId}"] button`, "Stop for this lead");
     check("stopping asks first", await p.waitFor(`!!${find('[role="group"]', "Stop this test for them?")}`, 4000));
     await click('[role="group"] button', "Stop it");
@@ -670,9 +665,15 @@ try {
     check("the preview shows a change before it's saved", await p.waitFor(`document.querySelector('[aria-labelledby="preview"]')?.innerText.includes("Get in touch ${stamp}")`, 4000));
     await click("button", "Save changes");
     check("saving a change says so", await waitText("Form saved"));
+    // Put the heading back on a fresh page (the first save's refresh would otherwise wipe what's typed), and make
+    // sure it stuck.
+    await open("/settings/forms/contact");
     await type("#form-title", "Get in touch");
+    await p.waitFor(`${find("button", "Save changes")}?.disabled === false`, 4000);
     await click("button", "Save changes");
-    await waitText("Form saved");
+    await p.waitFor(`!${find("button", "Save changes")} && !${find("button", "Saving…")}`, 8000);
+    await open("/settings/forms/contact");
+    check("the heading is put back", await p.eval(`document.querySelector("#form-title")?.value === "Get in touch"`));
 
     // The contact form, sent the way a visitor would (after the 3-second time trap).
     await p.viewport(390);

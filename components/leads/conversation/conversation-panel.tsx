@@ -60,6 +60,8 @@ export function ConversationPanel({ personId, conversation }: { personId: string
         }}
         className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5 lg:overscroll-contain"
       >
+        {/* On a wide screen the thread is a reading column, so theirs and ours stay close. */}
+        <div className="mx-auto h-full w-full max-w-[52rem]">
         {messages.length === 0 ? (
           <div className="flex h-full min-h-40 flex-col items-center justify-center gap-1 text-center">
             <p className="font-semibold">No messages yet</p>
@@ -95,9 +97,12 @@ export function ConversationPanel({ personId, conversation }: { personId: string
             </ol>
           </>
         )}
+        </div>
       </div>
       <div className="border-t bg-card p-3 sm:p-4">
-        <Composer info={c} defaultChannel={defaultChannel} />
+        <div className="mx-auto w-full max-w-[52rem]">
+          <Composer info={c} defaultChannel={defaultChannel} />
+        </div>
       </div>
     </div>
   );

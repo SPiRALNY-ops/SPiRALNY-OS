@@ -37,8 +37,8 @@ export function TasksPanel({ id, tasks, team, viewerId }: { id: string; tasks: T
       <h3 id={`tasks-${id}`} className="sr-only">
         Tasks
       </h3>
-      {open.length === 0 && <p className="text-sm text-muted-foreground">Nothing to do yet. Add a follow-up below.</p>}
-      <ul className="flex flex-col gap-1">
+      {open.length === 0 && <p className="text-sm text-muted-foreground">No open tasks.</p>}
+      <ul className="flex flex-col gap-1 empty:hidden">
         {open.map((t) => (
           <TaskRow key={t.id} task={t} onToggle={() => flip(t)} />
         ))}

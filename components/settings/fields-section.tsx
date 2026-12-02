@@ -23,28 +23,36 @@ export function FieldsSection({ fields, canEdit }: { fields: FieldDef[]; canEdit
   const [adding, setAdding] = useState(false);
   const { pending, run } = useLeadAction();
   return (
-    <Section id="fields" title="Lead fields" intro="Extra details each lead record can hold, shown under Details on every lead and filled in by hand or by imports.">
+    <Section
+      id="fields"
+      title="Lead fields"
+      intro="Extra details each lead can hold, shown on every lead's page and filled in by hand or by imports."
+      actions={
+        canEdit &&
+        !adding && (
+          <Button type="button" onClick={() => setAdding(true)}>
+            <Plus aria-hidden />
+            New field
+          </Button>
+        )
+      }
+    >
+      {canEdit && adding && <NewField onDone={() => setAdding(false)} />}
       {active.length === 0 ? (
         <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No extra fields yet.</p>
       ) : (
-        <ul className="divide-y rounded-2xl border bg-card">
+        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4">
           {active.map((f) => (
             <FieldRow key={f.key} field={f} canEdit={canEdit} />
           ))}
         </ul>
       )}
-      {canEdit && (adding ? <NewField onDone={() => setAdding(false)} /> : (
-        <Button type="button" variant="outline" className="self-start" onClick={() => setAdding(true)}>
-          <Plus aria-hidden />
-          New field
-        </Button>
-      ))}
       {hidden.length > 0 && (
         <div className="flex flex-col gap-2">
-          <h3 className="text-sm font-bold">Hidden fields</h3>
-          <ul className="divide-y rounded-2xl border bg-card">
+          <h3 className="text-sm font-semibold text-muted-foreground">Hidden fields</h3>
+          <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4">
             {hidden.map((f) => (
-              <li key={f.key} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+              <li key={f.key} className="flex min-h-14 flex-wrap items-center gap-3 rounded-xl border border-dashed px-4 py-2.5 text-sm">
                 <span className="min-w-0 flex-1 text-muted-foreground">
                   {f.label}, {kindLabel(f.kind).toLowerCase()}
                 </span>
@@ -69,7 +77,7 @@ function FieldRow({ field, canEdit }: { field: FieldDef; canEdit: boolean }) {
   const { pending, run } = useLeadAction();
   if (editing) {
     return (
-      <li className="px-4 py-3">
+      <li className="col-span-full rounded-xl border bg-card px-4 py-3">
         <form
           className="flex flex-col gap-3"
           onSubmit={(e) => {
@@ -101,7 +109,7 @@ function FieldRow({ field, canEdit }: { field: FieldDef; canEdit: boolean }) {
     );
   }
   return (
-    <li className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+    <li className="flex min-h-14 flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-2.5 text-sm">
       <span className="min-w-0 flex-1">
         <span className="font-semibold">{field.label}</span>
         <span className="block text-xs text-muted-foreground">

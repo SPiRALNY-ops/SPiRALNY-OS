@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { LeadField } from "@/lib/leads/custom-fields";
 import { selectClass } from "../add-lead-dialog";
 import { holdRefresh, useLeadAction } from "../use-lead-action";
-import { EditButton, Row } from "./details-panel";
+import { EditButton, NotKnown, Row } from "./details-panel";
 
 function shown(f: LeadField): React.ReactNode {
   const v = f.value!;
@@ -36,7 +36,7 @@ export function CustomFieldRow({ id, field }: { id: string; field: LeadField }) 
   if (!editing) {
     return (
       <Row label={field.label} action={<EditButton label={field.label} onClick={() => setEditing(true)} />}>
-        {field.value ? shown(field) : <span className="text-muted-foreground">Not known yet</span>}
+        {field.value ? shown(field) : <NotKnown />}
       </Row>
     );
   }

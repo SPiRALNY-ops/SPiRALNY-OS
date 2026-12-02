@@ -5,7 +5,7 @@ import { ConversationPanel } from "../conversation/conversation-panel";
 import type { HistoryItem, LeadRecord } from "@/lib/leads/types";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { ActivityTabs, type ActivityTab } from "./activity-tabs";
+import { ActivityStack, type ActivitySection } from "./activity-stack";
 import { AppointmentsPanel } from "./appointments-panel";
 import { AutomationsPanel } from "./automations-panel";
 import { DetailsPanel } from "./details-panel";
@@ -47,12 +47,12 @@ export async function LeadRecordView({ id, viewerId }: { id: string; viewerId: s
   const pid = rec.card.id;
   const openTasks = rec.tasks.filter((t) => !t.done).length;
   const upcoming = rec.appointments.filter((a) => a.upcoming).length;
-  const tabs: ActivityTab[] = [
+  const sections: ActivitySection[] = [
     { key: "tasks", label: "Tasks", count: openTasks || undefined, content: <TasksPanel id={pid} tasks={rec.tasks} team={team} viewerId={viewerId} /> },
-    { key: "notes", label: "Notes", count: rec.notes.length || undefined, content: <NotesPanel id={pid} notes={rec.notes} /> },
     ...(rec.appointments.length
       ? [{ key: "meetings", label: "Meetings", count: upcoming || undefined, content: <AppointmentsPanel id={pid} appointments={rec.appointments} /> }]
       : []),
+    { key: "notes", label: "Notes", count: rec.notes.length || undefined, content: <NotesPanel id={pid} notes={rec.notes} /> },
     ...(automations.active.length || automations.earlier
       ? [
           {
@@ -79,7 +79,7 @@ export async function LeadRecordView({ id, viewerId }: { id: string; viewerId: s
         />
       }
       conversation={conversation ? <ConversationPanel personId={pid} conversation={conversation} /> : <NoConversation />}
-      activity={<ActivityTabs personId={pid} tabs={tabs} />}
+      activity={<ActivityStack sections={sections} />}
     />
   );
 }

@@ -58,7 +58,7 @@ export function DetailsPanel({
   const filled = fields.filter((f) => f.value);
   const empty = fields.filter((f) => !f.value);
   return (
-    <div className="flex flex-col divide-y">
+    <div className="@container flex flex-col divide-y">
       {problem && (
         <p role="alert" className="px-4 py-3 text-sm text-bad">
           {problem.error}{" "}
@@ -78,11 +78,23 @@ export function DetailsPanel({
           value={c.email ?? ""}
           type="email"
           onProblem={setProblem}
-          show={(v) => (
-            <a href={`mailto:${v}`} className="break-all underline-offset-4 hover:underline">
-              {v}
-            </a>
-          )}
+          show={(v) => {
+            // A long address breaks before the "@" rather than mid-word.
+            const at = v.lastIndexOf("@");
+            return (
+              <a href={`mailto:${v}`} className="underline-offset-4 [overflow-wrap:anywhere] hover:underline">
+                {at > 0 ? (
+                  <>
+                    {v.slice(0, at)}
+                    <wbr />
+                    {v.slice(at)}
+                  </>
+                ) : (
+                  v
+                )}
+              </a>
+            );
+          }}
         />
         <Editable
           id={c.id}
@@ -158,18 +170,29 @@ function Group({ title, id, children }: { title: string; id: string; children: R
   );
 }
 
-/** A label over its value (a definition list holds only these pairs; the edit button sits with the value). */
+/**
+ * A label beside its value when the column has room (over it when narrow); a definition list holds
+ * only these pairs, and the edit button sits with the value.
+ */
 export function Row({ label, children, action }: { label: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
-    <div className="group px-4 py-2">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 flex min-h-6 items-start gap-2 text-sm">
-        <span className="min-w-0 flex-1 pt-0.5 break-words">{children}</span>
+    <div className="group grid items-start px-4 py-1 @[16rem]:grid-cols-[5.5rem_minmax(0,1fr)] @[16rem]:gap-3 @[22rem]:grid-cols-[7rem_minmax(0,1fr)]">
+      <dt className="pt-1 text-[13px] leading-5 text-muted-foreground">{label}</dt>
+      <dd className="flex min-h-7 items-start gap-2 text-sm">
+        <span className="min-w-0 flex-1 pt-1 leading-5 break-words">{children}</span>
         {action}
       </dd>
     </div>
   );
 }
+
+/** A value nobody has filled in yet: a quiet dash (said in words to a screen reader). */
+export const NotKnown = () => (
+  <span className="text-muted-foreground">
+    <span aria-hidden>—</span>
+    <span className="sr-only">Not known yet</span>
+  </span>
+);
 
 export function EditButton({
   label,
@@ -227,7 +250,7 @@ function Editable({
             shown
           )
         ) : (
-          <span className="text-muted-foreground">Not known yet</span>
+          <NotKnown />
         )}
       </Row>
     );
@@ -329,7 +352,9 @@ function OptOutRow({ id, channel, info }: { id: string; channel: "email" | "sms"
           <span className="text-muted-foreground"> ({out.label})</span>
         </span>
       ) : (
-        <span className="text-muted-foreground">They can get {what}</span>
+        <span className="text-muted-foreground">
+          Allowed<span className="sr-only">: they can get {what}</span>
+        </span>
       )}
     </Row>
   );

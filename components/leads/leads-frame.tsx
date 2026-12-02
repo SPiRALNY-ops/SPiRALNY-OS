@@ -43,13 +43,28 @@ export function LeadsFrame({
 
   return (
     <div className={cn("flex min-h-[calc(100svh-3.5rem)] flex-col lg:min-h-svh", view.view === "board" && "xl:h-svh")}>
-      <div className="border-b bg-background px-4 pt-4 pb-3 sm:px-6 lg:sticky lg:top-0 lg:z-20 lg:px-8 lg:pt-6">
+      <div className="border-b bg-background px-4 pt-4 pb-3 sm:px-6 lg:sticky lg:top-0 lg:z-20 lg:px-8 lg:pt-5">
         <PageHeader
           title="Leads"
           info="Everyone who filled a form on spiralny.com (they show up within about a minute), everyone added by hand, texted or called in, and the leads brought over from HighLevel."
+          toolbar={
+            <>
+              <Segmented
+                label="Show leads as"
+                value={view.view}
+                onChange={(v) => go(leadsHref(view, { view: v, limit: 0 }))}
+                options={[
+                  { key: "board", label: "Board" },
+                  { key: "list", label: "List" },
+                ]}
+              />
+              <AttentionChips view={view} head={head} onChange={go} />
+              {pending && <LoaderCircle aria-label="Updating" className="size-4 shrink-0 animate-spin text-muted-foreground" />}
+            </>
+          }
           actions={
             <>
-              <SearchBox className="hidden w-72 sm:block xl:w-80" value={view.filters.q} onSearch={(q) => go(leadsHref(view, { filters: { q }, limit: 0 }))} />
+              <SearchBox className="hidden w-64 sm:block 2xl:w-80" value={view.filters.q} onSearch={(q) => go(leadsHref(view, { filters: { q }, limit: 0 }))} />
               <FilterMenu view={view} team={team} onChange={go} />
               <AddLeadDialog team={team} viewerId={viewerId}>
                 <Button className="max-sm:size-9 max-sm:px-0">
@@ -61,19 +76,6 @@ export function LeadsFrame({
           }
         />
         <SearchBox className="mt-3 sm:hidden" value={view.filters.q} onSearch={(q) => go(leadsHref(view, { filters: { q }, limit: 0 }))} />
-        <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-          <Segmented
-            label="Show leads as"
-            value={view.view}
-            onChange={(v) => go(leadsHref(view, { view: v, limit: 0 }))}
-            options={[
-              { key: "board", label: "Board" },
-              { key: "list", label: "List" },
-            ]}
-          />
-          <AttentionChips view={view} head={head} onChange={go} />
-          {pending && <LoaderCircle aria-label="Updating" className="size-4 shrink-0 animate-spin text-muted-foreground" />}
-        </div>
         <ActiveFilters view={view} team={team} viewerId={viewerId} onChange={go} />
         {view.filters.show === "waiting" && (
           <p className="mt-2 text-xs text-muted-foreground">New leads nobody has called, texted or emailed yet, counted since {sinceLabel(head.since)}.</p>

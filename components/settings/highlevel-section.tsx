@@ -12,7 +12,7 @@ import type { HighLevelStatus, RunView } from "@/lib/highlevel/status";
 import type { Counts, Phase } from "@/lib/highlevel/types";
 import { stageLabel, type Stage } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
-import { hint, Section } from "./section";
+import { hint, Panel, PANELS, Section } from "./section";
 
 const n = (v: number | undefined) => (v ?? 0).toLocaleString("en-US");
 const plural = (v: number | undefined, one: string, many = `${one}s`) => `${n(v)} ${(v ?? 0) === 1 ? one : many}`;
@@ -90,7 +90,8 @@ export function HighLevelSection({ status, canEdit, labels }: { status: HighLeve
           {imported && preview && <Preview run={preview} canEdit={canEdit} at={at} again />}
         </>
       )}
-      <Rules />
+      {/* Once people are over, "How it decides" sits beside them (in Imported). */}
+      {(!imported || status.current || !status.configured) && <Rules />}
     </Section>
   );
 }
@@ -327,29 +328,28 @@ function Imported({ status, run, canEdit, at, day }: { status: HighLevelStatus; 
   const c = run.counts;
   const t = status.changesTotals;
   const b = status.brought;
-  const brought = list(
-    [
-      b.emails ? plural(b.emails, "email") : "",
-      b.texts ? plural(b.texts, "text") : "",
-      b.calls ? plural(b.calls, "call") : "",
-      b.notes ? plural(b.notes, "note") : "",
-      b.appointments ? plural(b.appointments, "appointment") : "",
-      b.submissions ? plural(b.submissions, "form answer") : "",
-    ].filter(Boolean),
-  );
-  const reread = status.firstImportAt && run.finishedAt && run.finishedAt !== status.firstImportAt;
   const f = status.files;
-  const since = list(
-    [
-      t.peopleNew ? plural(t.peopleNew, "new person", "new people") : "",
-      t.emails ? plural(t.emails, "email") : "",
-      t.texts ? plural(t.texts, "text") : "",
-      t.calls ? plural(t.calls, "call") : "",
-      t.notes ? plural(t.notes, "note") : "",
-      t.appointments ? plural(t.appointments, "appointment") : "",
-      t.submissions ? plural(t.submissions, "form answer") : "",
-    ].filter(Boolean),
-  );
+  const reread = status.firstImportAt && run.finishedAt && run.finishedAt !== status.firstImportAt;
+  const came = [
+    { label: "New leads and agents", value: b.people - b.matched },
+    { label: "Already in Leads", value: b.matched },
+    { label: "Emails", value: b.emails },
+    { label: "Texts", value: b.texts },
+    { label: "Calls", value: b.calls },
+    { label: "Notes", value: b.notes },
+    { label: "Appointments", value: b.appointments },
+    { label: "Form answers", value: b.submissions },
+    { label: "Files", value: f.copied },
+  ].filter((r) => r.value);
+  const since = [
+    { label: "New people", value: t.peopleNew },
+    { label: "Emails", value: t.emails },
+    { label: "Texts", value: t.texts },
+    { label: "Calls", value: t.calls },
+    { label: "Notes", value: t.notes },
+    { label: "Appointments", value: t.appointments },
+    { label: "Form answers", value: t.submissions },
+  ].filter((r): r is { label: string; value: number } => Boolean(r.value));
   const left = list(
     [
       c.skipped?.ringless_voicemail ? plural(c.skipped.ringless_voicemail, "ringless voicemail drop") : "",
@@ -358,66 +358,96 @@ function Imported({ status, run, canEdit, at, day }: { status: HighLevelStatus; 
     ].filter(Boolean),
   );
   return (
-    <Card>
-      <div className="flex items-start gap-3">
-        <CircleCheck aria-hidden className="mt-0.5 size-5 shrink-0 text-good" />
-        <div className="min-w-0">
-          <p className="font-bold">
+    <div className={PANELS}>
+      <Panel
+        id="hl-brought"
+        title={
+          <span className="flex items-center gap-2">
+            <CircleCheck aria-hidden className="size-4.5 shrink-0 text-good" />
             {plural(b.people, "person", "people")} brought over on {day(status.firstImportAt ?? run.finishedAt)}
-          </p>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            {plural(b.people - b.matched, "new lead or agent", "new leads and agents")}
-            {b.matched ? ` and ${plural(b.matched, "person", "people")} already in Leads` : ""}
-            {brought ? `, with ${brought}` : ""}.{reread ? ` Everything was last read again on ${day(run.finishedAt)}.` : ""}
-          </p>
+          </span>
+        }
+        description={reread ? `Everything was last read again on ${day(run.finishedAt)}.` : "With their history, all marked read."}
+      >
+        <Figures rows={came} label="What came across" />
+        {(left || f.waiting > 0 || f.failed > 0) && (
+          <div className="flex flex-col gap-1.5 px-5 py-4 text-sm">
+            {left && <p className="text-muted-foreground">Left in HighLevel: {left}. Instagram and Facebook conversations stay in those apps.</p>}
+            {f.waiting > 0 && (
+              <p className="text-muted-foreground">
+                {plural(f.waiting, "file")} {status.storageReady ? "still being copied" : "waiting for file storage on this server"} (Welcome-form photos, call
+                recordings, texted pictures).
+              </p>
+            )}
+            {f.failed > 0 && (
+              <p className="flex items-start gap-1.5 text-bad">
+                <AlertCircle aria-hidden className="mt-0.5 size-4 shrink-0" />
+                {plural(f.failed, "file")} couldn&apos;t be copied (HighLevel didn&apos;t hand {f.failed === 1 ? "it" : "them"} over after three tries).
+              </p>
+            )}
+          </div>
+        )}
+        {canEdit && (
+          <div className="flex flex-col gap-3 px-5 py-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button disabled={pending} variant="outline" onClick={() => start("import", true)}>
+                Read everything again
+              </Button>
+              <Button asChild variant="outline">
+                <a href="/api/leads/highlevel-archive" download>
+                  <Download aria-hidden />
+                  Download the archive
+                </a>
+              </Button>
+            </div>
+            <p className={hint}>
+              Reading everything again (about 45 minutes) adds only what&apos;s missing and refreshes what changed; do it once more just before HighLevel is
+              cancelled. The archive is every HighLevel contact ({n(status.imported.archive)}) as a spreadsheet, with their tags, opt-outs and fields.
+            </p>
+          </div>
+        )}
+      </Panel>
+      <div className="flex min-w-0 flex-col gap-6">
+        <Panel
+          id="hl-keeping-up"
+          title="Keeping up until HighLevel is cancelled"
+          description={
+            status.lastChanges
+              ? `Checked every 10 minutes; last at ${at(status.lastChanges.finishedAt)}.`
+              : "Checked every 10 minutes; the first check runs within 10 minutes of the import."
+          }
+          actions={
+            canEdit && (
+              <Button size="sm" disabled={pending} variant="outline" onClick={() => start("changes")}>
+                <RefreshCw aria-hidden />
+                Check now
+              </Button>
+            )
+          }
+        >
+          {since.length > 0 ? (
+            <Figures rows={since} label="Since the import" />
+          ) : (
+            <p className="px-5 py-4 text-sm text-muted-foreground">{status.changeChecks ? "Nothing new since the import." : "No checks yet."}</p>
+          )}
+        </Panel>
+        <Rules />
+      </div>
+    </div>
+  );
+}
+
+/** Counts as quiet label/number pairs, two to a line where there's room. */
+function Figures({ rows, label }: { rows: { label: string; value: number }[]; label: string }) {
+  return (
+    <dl aria-label={label} className="grid gap-x-10 px-5 py-3 sm:grid-cols-2">
+      {rows.map((r) => (
+        <div key={r.label} className="flex items-baseline justify-between gap-4 py-1.5 text-sm">
+          <dt className="text-muted-foreground">{r.label}</dt>
+          <dd className="tabular font-semibold">{n(r.value)}</dd>
         </div>
-      </div>
-      <div className="flex flex-col gap-1.5 text-sm">
-        <p>
-          <span className="font-semibold">Keeping up until HighLevel is cancelled.</span> Spiral OS checks HighLevel for changes every 10 minutes
-          {status.lastChanges ? `; last checked at ${at(status.lastChanges.finishedAt)}` : "; the first check runs within 10 minutes of the import"}.
-          {since ? ` Since the import: ${since}.` : status.changeChecks ? " Nothing new since the import." : ""}
-        </p>
-        {left && <p className="text-muted-foreground">Left in HighLevel: {left}. Instagram and Facebook conversations stay in those apps.</p>}
-        {f.copied + f.waiting + f.failed > 0 && (
-          <p className="text-muted-foreground">
-            Files (Welcome-form photos, call recordings, texted pictures): {n(f.copied)} copied into Spiral OS
-            {f.waiting ? `, ${n(f.waiting)} ${status.storageReady ? "still being copied" : "waiting for file storage on this server"}` : ""}.
-          </p>
-        )}
-        {f.failed > 0 && (
-          <p className="flex items-start gap-1.5 text-bad">
-            <AlertCircle aria-hidden className="mt-0.5 size-4 shrink-0" />
-            {plural(f.failed, "file")} couldn&apos;t be copied (HighLevel didn&apos;t hand {f.failed === 1 ? "it" : "them"} over after three tries).
-          </p>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {canEdit && (
-          <Button disabled={pending} variant="outline" onClick={() => start("changes")}>
-            <RefreshCw aria-hidden />
-            Check for changes now
-          </Button>
-        )}
-        {canEdit && (
-          <Button disabled={pending} variant="outline" onClick={() => start("import", true)}>
-            Read everything again
-          </Button>
-        )}
-        {canEdit && (
-          <Button asChild variant="outline">
-            <a href="/api/leads/highlevel-archive" download>
-              <Download aria-hidden />
-              Download the archive
-            </a>
-          </Button>
-        )}
-      </div>
-      <p className={hint}>
-        The archive is every HighLevel contact ({n(status.imported.archive)}) as a spreadsheet, with their tags, opt-outs and fields. Reading everything
-        again (about 45 minutes) adds only what&apos;s missing and refreshes what changed; do it once more just before HighLevel is cancelled.
-      </p>
-    </Card>
+      ))}
+    </dl>
   );
 }
 
@@ -443,11 +473,11 @@ function Failed({ run, at }: { run: RunView; at: (iso: string | null) => string 
 function Rules() {
   return (
     <details className="group rounded-2xl border bg-card">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 text-sm font-semibold sm:px-5 [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-13 cursor-pointer list-none items-center justify-between gap-3 rounded-2xl px-5 font-bold focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
         How it decides
         <ArrowRight aria-hidden className="size-4 transition-transform group-open:rotate-90 motion-reduce:transition-none" />
       </summary>
-      <div className="flex flex-col gap-4 border-t px-4 py-4 text-sm sm:px-5">
+      <div className="flex flex-col gap-4 border-t px-5 py-4 text-sm">
         <div>
           <h3 className="font-semibold">Who comes across</h3>
           <p className="mt-1 text-muted-foreground">Anyone with an email address or phone number who:</p>

@@ -223,18 +223,21 @@ export function AutomationWorkspace({
 
         {tab === "builder" && (
           <Panel base={`automation-${summary.key}`} tab="builder">
-          <div className="hidden gap-8 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
-            <Flow
-              definition={d}
-              selected={selected}
-              onSelect={setSelected}
-              problems={byStep}
-              onInsert={(at: ListRef, index, type) => {
-                const s = newStep(d.steps, type);
-                setSteps(insertStep(d.steps, at, index, s));
-                setSelected(s.id);
-              }}
-            />
+          <div className="hidden gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] 3xl:grid-cols-[minmax(0,1fr)_minmax(0,32rem)]">
+            {/* The flow sits on a quiet canvas, so a short automation doesn't float in empty space. */}
+            <div className="min-w-0 rounded-2xl border bg-muted/40 px-6 py-8">
+              <Flow
+                definition={d}
+                selected={selected}
+                onSelect={setSelected}
+                problems={byStep}
+                onInsert={(at: ListRef, index, type) => {
+                  const s = newStep(d.steps, type);
+                  setSteps(insertStep(d.steps, at, index, s));
+                  setSelected(s.id);
+                }}
+              />
+            </div>
             <aside aria-label="The chosen step" className="sticky top-24 max-h-[calc(100svh-7rem)] self-start overflow-y-auto rounded-2xl border bg-card p-5">
               {selected === "trigger" ? (
                 <section aria-labelledby="trigger-title" className="flex flex-col gap-4">

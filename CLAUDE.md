@@ -38,7 +38,8 @@ don't build it until asked (user's call, 2026-12-03).
   KPI and `Stat` figures become rows on phones (`STAT_GRID`); four/five columns only from `xl`. The "?" is a
   popover (`InfoTip`: tap on phones, hover with a mouse); `TipLabel` keeps it on the label's last line.
   Sideways-scrolling rows (chips, chapter links) fade at the hidden edge (`useEdgeFade`). Check 360, 390, 768,
-  1024, 1280 and 1440 wide for sideways overflow before shipping.
+  1024, 1280, 1440, 1470 and 2560 wide for sideways overflow before shipping (the team works on a 1470 MacBook and
+  a 2560×872 ultrawide, often in dark mode: look at both).
 - Accessibility (Lighthouse/axe 100 in light and dark): text ≥4.5:1, so never fade muted text with `opacity`;
   tap targets ≥24px (`InfoTip` is 24px drawn as 16px). The only accepted Lighthouse failure is SEO
   "blocked from indexing" (every page is `noindex`; `app/robots.ts` keeps pages crawlable so crawlers see it).
@@ -58,12 +59,19 @@ don't build it until asked (user's call, 2026-12-03).
 ## Design for the working tools (Leads, a lead, Settings, Onboarding; Analytics keeps its own look)
 - Calm and compact; the work itself is the bold thing (the board, the conversation). No hero band, no stat tiles.
   Page title: `PageHeader` (`components/shell/page-header.tsx`: 24px bold with the orange rule, at most one plain
-  line under it, more behind its "?", actions on the right). The orange rule is on the page title only.
+  line under it, more behind its "?", actions on the right, an optional `toolbar` beside the title on wide screens).
+  The orange rule is on the page title only.
 - Orange is only an accent: the current nav item's marker, the chosen tab's underline (`UnderlineTabs`), the focus
   ring, the unread dot and count. Buttons are charcoal or outlined pills. Choices of 2–3 (Board/List, Text/Email,
   Off/Test/On) are `Segmented` (`components/ui/segmented.tsx`, a radiogroup).
 - One surface per area (`rounded-2xl border bg-card`) with dividers inside, never cards in cards; hairlines, not
   shadows (shadows only on menus, dialogs and a floating save bar). Sentence case; explanations behind "?".
+- Use the width: no centred narrow columns on a wide screen. Settings pages are `Section` (title, one line, actions)
+  then `Panel`s (`components/settings/section.tsx`: a header, then rows divided by hairlines; `SettingRow` = name and
+  a short line on the left, the control on the right; `PANELS` puts two side by side from `2xl`; `SaveBar`); long
+  lists of panels flow into two columns from `2xl` (`2xl:columns-2`). `3xl` (1800px, `app/globals.css`) is the
+  ultrawide step: six board columns, wider lead and builder columns. Never `min-[…]:` beside `lg:`/`xl:` on the same
+  property: Tailwind writes arbitrary breakpoints first, so the named one wins.
 - Sidebar: live tools first (Leads with its unread count), the plan's later tools folded under "Coming soon",
   Settings at the bottom (straight to Sending for Marcel/OpsLabs, to "Your alerts and signature" for the team).
 
@@ -90,20 +98,24 @@ With Cache Components: anything that reads cookies, search params or the databas
   action, runs `lib/leads/mutations.ts` (one transaction + one `lead_events` history line each), and ends with
   `refresh()`. Client wrappers (`components/leads/use-lead-action.ts`) show `{ ok: false, error }` as a toast,
   and "Spiral OS was just updated" when an action ID is from an older deploy (`deploymentId` in next.config.ts).
-  The board (`leads-frame.tsx`): compact header (search, Filters, Add lead), Board/List, and three attention chips
+  The board (`leads-frame.tsx`): one header row (title; Board/List and the attention chips in the `PageHeader`
+  toolbar; search, Filters, Add lead on the right), the three attention chips
   from `lib/leads/attention.ts` (waiting = New with no first contact since `leads_live_at`; unread = their messages
   nobody opened; due = open tasks due today or earlier; a chip with nothing hides). Cards show the name, an unread
   dot, the last message (`LAST_MESSAGE_JOINS`: emails, texts and calls, not alerts, tests, held or auto-replies;
   calls in words like "Missed call") with its age, then days in stage, the next task and the assignee. The board
-  fills the screen and each column scrolls (`@dnd-kit/core` from `xl`; one stage at a time below; "Move to…" is the
+  fills the screen and each column scrolls (Signed and Not interested share the fifth column, 6 rows each, below
+  `3xl` and get a full column each from it: `CLOSED_COLUMN_CARDS` = 30 loaded; `@dnd-kit/core` from `xl`; one stage at
+  a time below; "Move to…" is the
   keyboard and phone way; optimistic moves with Undo; `moveStage` refuses if someone moved the card first). The
   query picks the shown ids first, then joins last message and unread for those only. The list (`lead-list.tsx`) is
   a fixed-column table from `xl` (plan, source and state from `2xl`, only when any row has them), a list below.
-  A lead's page (`components/leads/record/`): `RecordLayout` = header (name, how they came in, stage, assignee,
-  tags; Call, Text, Email, and ⋯ for logging a contact or removing), then from `xl` three columns, each scrolling on
-  its own: About (`details-panel.tsx`, edited in place, opt-outs, custom fields with empty ones folded), the
-  conversation (chat-style, opens at the newest, day dividers, composer at the bottom), and `ActivityTabs` (Tasks,
-  Notes, History; Meetings, Automations and Files only when there are some). 1024–1279: the conversation beside one
+  A lead's page (`components/leads/record/`): `RecordLayout` = header (one row where it fits: name, how they came
+  in and tags; stage, assignee, Call, Text, Email, and ⋯ for logging a contact or removing), then from `xl` three
+  columns, each scrolling on its own: About (`details-panel.tsx`, labels beside values by container width, edited in
+  place, opt-outs, custom fields with empty ones folded), the conversation (chat-style, a reading column of at most
+  52rem, opens at the newest, day dividers, composer at the bottom), and `ActivityStack` (Tasks, Notes, History one
+  under another, no tabs; Meetings, Automations and Files only when there are some). 1024–1279: the conversation beside one
   column that switches About / Tasks and notes. Below: tabs (Conversation first). One DOM; CSS and a little state
   choose what shows. "← Leads" goes back to the board as it was left (`board-memory.ts`, sessionStorage: a real Back
   when opened from the board, else the last board address). Opening a lead marks their messages read. Auto-refresh
@@ -276,7 +288,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   `customized_at` and `syncLibrary` never touches it again), `discardDraft`, `archiveAutomation` (custom only, Off,
   runs end)); `tree.ts` (pure step-tree edits); `queries.ts` lists never-published ones too. Data: `0017_automation_builder.sql`.
 - The cutover (Leads v2 R7): `/settings/cutover` ("Switching over" in the Settings list; `lib/cutover/status.ts`,
-  `components/settings/cutover-checklist.tsx`): the charcoal band (steps done, a bar by stage), then four stages in order
+  `components/settings/cutover-checklist.tsx`): the charcoal band (steps done, a bar by stage), then four stages in order (panels, two columns from `2xl`)
   (everything connected, side by side, switching over, before cancelling). Spiral OS ticks what it can see (each
   connection, the sending modes, automations in Test/On, the contact form used, HighLevel's change check); the outside
   steps (HighLevel's email workflows paused, Zaps repointed, numbers moved, toll-free and A2P, final import, archive, old

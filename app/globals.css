@@ -23,6 +23,11 @@
   direct labels or a table view.
 */
 
+/* One more width for wide monitors (1800px): the board's six columns, wider lead and builder columns. */
+@theme {
+  --breakpoint-3xl: 112.5rem;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

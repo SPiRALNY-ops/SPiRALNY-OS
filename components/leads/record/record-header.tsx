@@ -63,25 +63,29 @@ export function RecordHeader({
 }) {
   const card = rec.card;
   return (
-    <header className="flex flex-wrap items-start gap-x-6 gap-y-3">
-      <div className="flex min-w-0 flex-1 basis-80 items-start gap-3">
-        <span aria-hidden className="mt-0.5 hidden size-11 shrink-0 place-items-center rounded-full bg-brand-soft text-sm font-bold text-foreground sm:grid">
+    // One row where there's room: who they are (with tags) on the left; stage, assignee and the ways to reach them on the right.
+    <header className="flex flex-wrap items-center gap-x-3 gap-y-3">
+      <div className="flex min-w-0 flex-1 basis-80 items-center gap-3">
+        <span aria-hidden className="hidden size-11 shrink-0 place-items-center rounded-full bg-brand-soft text-sm font-bold text-foreground sm:grid">
           {card.name === "No name yet" || /[@\d]/.test(card.name.charAt(0)) ? "?" : initials(card.name)}
         </span>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-xl leading-tight font-bold tracking-tight sm:text-2xl" title={card.name}>
             {card.name}
           </h1>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Came in {firstSeen(card.firstSeenLabel)}, {ORIGIN[rec.origin] ?? "into Spiral OS"}.
-          </p>
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <StageSelect id={card.id} stage={card.stage} />
-            <AssignSelect id={card.id} assigned={card.assigned} team={team} viewerId={viewerId} />
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <p className="text-sm text-muted-foreground">
+              Came in {firstSeen(card.firstSeenLabel)}, {ORIGIN[rec.origin] ?? "into Spiral OS"}.
+            </p>
             <TagsRow personId={card.id} tags={rec.tags} choices={tagChoices} />
           </div>
         </div>
       </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <StageSelect id={card.id} stage={card.stage} />
+        <AssignSelect id={card.id} assigned={card.assigned} team={team} viewerId={viewerId} />
+      </div>
+      <span aria-hidden className="mx-1 hidden h-6 w-px bg-border xl:block" />
       <ContactActions id={card.id} name={card.name} phone={card.phone} email={card.email} calling={calling} />
     </header>
   );

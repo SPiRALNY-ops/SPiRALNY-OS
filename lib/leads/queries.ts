@@ -168,8 +168,11 @@ function filterSql(f: Filters, viewerId: string, ctx: Context, start = 1): { whe
   return { where: parts.join(" and "), params };
 }
 
-/** Cards shown in a closed stage's column (Signed, Not interested) before "Show all". */
-export const CLOSED_COLUMN_CARDS = 6;
+/**
+ * The newest in a closed stage (Signed, Not interested) before "Show all": the board shows 6 where
+ * the two share a column, all of them where each has its own (from 1800 wide).
+ */
+export const CLOSED_COLUMN_CARDS = 30;
 
 /** Leads per stage for the filters (a stage filter itself doesn't apply: every stage is counted). */
 export async function stageCounts(filters: Filters, viewerId: string): Promise<Record<Stage, number>> {

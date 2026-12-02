@@ -39,7 +39,7 @@ export function Flow({
   problems: Map<string, string>;
 }) {
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col items-stretch">
+    <div className="mx-auto flex w-full max-w-2xl flex-col items-stretch 3xl:max-w-4xl">
       <button
         type="button"
         onClick={() => onSelect("trigger")}

@@ -48,39 +48,43 @@ export function OnboardingBoard({ items, connections, manager }: { items: Item[]
         </p>
       )}
 
-      {stuck.length > 0 && (
-        <Group title="Needs a look" note="Spiral OS stopped and is waiting for you. Nothing was made twice.">
-          {stuck.map((o) => (
-            <Card key={o.id} o={o} connections={connections} />
-          ))}
-        </Group>
-      )}
+      {/* What needs the team on the left; what's done beside it on a wide screen. */}
+      <div className="grid items-start gap-8 2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-8">
+          {stuck.length > 0 && (
+            <Group title="Needs a look" note="Spiral OS stopped and is waiting for you. Nothing was made twice.">
+              {stuck.map((o) => (
+                <Card key={o.id} o={o} connections={connections} />
+              ))}
+            </Group>
+          )}
 
-      <Group
-        title="Waiting for your yes"
-        note="Each Google account is a paid seat, so Spiral OS sets nothing up until someone approves."
-        empty="No Welcome forms waiting. When a new agent sends theirs, it shows here and the team gets a text."
-      >
-        {waiting.map((o) => (
-          <Card key={o.id} o={o} connections={connections} />
-        ))}
-      </Group>
+          <Group
+            title="Waiting for your yes"
+            note="Each Google account is a paid seat, so Spiral OS sets nothing up until someone approves."
+            empty="No Welcome forms waiting. When a new agent sends theirs, it shows here and the team gets a text."
+          >
+            {waiting.map((o) => (
+              <Card key={o.id} o={o} connections={connections} />
+            ))}
+          </Group>
 
-      {working.length > 0 && (
-        <Group title="Being set up">
-          {working.map((o) => (
-            <Card key={o.id} o={o} connections={connections} />
-          ))}
-        </Group>
-      )}
-
-      {finished.length > 0 && (
-        <Group title="Finished lately">
-          {finished.map((o) => (
-            <FinishedRow key={o.id} o={o} />
-          ))}
-        </Group>
-      )}
+          {working.length > 0 && (
+            <Group title="Being set up">
+              {working.map((o) => (
+                <Card key={o.id} o={o} connections={connections} />
+              ))}
+            </Group>
+          )}
+        </div>
+        {finished.length > 0 && (
+          <Group title="Finished lately">
+            {finished.map((o) => (
+              <FinishedRow key={o.id} o={o} />
+            ))}
+          </Group>
+        )}
+      </div>
     </div>
   );
 }
@@ -244,8 +248,10 @@ function FinishedRow({ o }: { o: Item }) {
       </div>
       <p className="flex items-center gap-1.5 text-sm">
         <Icon aria-hidden className={cn("size-4 shrink-0", done ? "text-foreground" : "text-muted-foreground")} />
-        <span className="font-semibold">{done ? "Set up" : "Declined: nothing was set up"}</span>
-        <span className="text-muted-foreground">, {when}</span>
+        <span>
+          <span className="font-semibold">{done ? "Set up" : "Declined: nothing was set up"}</span>
+          <span className="text-muted-foreground">, {when}</span>
+        </span>
       </p>
     </li>
   );

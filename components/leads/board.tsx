@@ -123,7 +123,8 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
             },
           }}
         >
-          <div className="grid min-h-0 flex-1 grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,0.85fr)] gap-3">
+          {/* Six columns from 1800 wide; below, Signed and Not interested share the fifth. */}
+          <div className="grid min-h-0 flex-1 grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,0.85fr)] gap-3 3xl:grid-cols-6">
             {OPEN_STAGES.map((stage) => (
               <Column key={stage} stage={stage} count={board.counts[stage]} fill>
                 {board.cards[stage].map((card) => (
@@ -136,11 +137,11 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
                 )}
               </Column>
             ))}
-            <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
+            <div className="flex min-h-0 flex-col gap-3 overflow-y-auto 3xl:contents">
               {(["signed", "not_interested"] as const).map((stage) => (
                 <Column key={stage} stage={stage} count={board.counts[stage]} compact>
-                  {board.cards[stage].map((card) => (
-                    <ClosedRow key={card.id} card={card} />
+                  {board.cards[stage].map((card, i) => (
+                    <ClosedRow key={card.id} card={card} className={i >= SHARED_COLUMN_ROWS ? "hidden 3xl:flex" : undefined} />
                   ))}
                   {board.counts[stage] > board.cards[stage].length && (
                     <Link href={leadsHref(view, { view: "list", filters: { stage }, limit: 0 })} className={moreLink}>
@@ -185,6 +186,9 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
   );
 }
 
+/** Rows each closed stage shows while Signed and Not interested share a column. */
+const SHARED_COLUMN_ROWS = 6;
+
 const moreLink =
   "self-start rounded-full px-2.5 py-1 text-xs font-semibold text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring";
 
@@ -202,6 +206,8 @@ function Column({ stage, count, compact = false, fill = false, children }: { sta
       className={cn(
         "flex flex-col rounded-2xl border border-transparent bg-muted/70 transition-colors dark:bg-muted/40",
         fill && "min-h-0",
+        // A closed stage gets its own full-height column from 1800 wide.
+        compact && "3xl:min-h-0",
         isOver && "border-ring bg-brand-soft dark:bg-brand-soft/10",
       )}
     >
@@ -210,7 +216,13 @@ function Column({ stage, count, compact = false, fill = false, children }: { sta
         <span className="min-w-0 truncate">{stageLabel(stage)}</span>
         <span className="ml-auto text-muted-foreground tabular">{count}</span>
       </h2>
-      <div className={cn("flex flex-col gap-2 px-2 pb-2", fill && "min-h-0 flex-1 overflow-y-auto overscroll-contain", compact && "gap-1")}>
+      <div
+        className={cn(
+          "flex flex-col gap-2 px-2 pb-2",
+          fill && "min-h-0 flex-1 overflow-y-auto overscroll-contain",
+          compact && "gap-0.5 3xl:min-h-0 3xl:flex-1 3xl:overflow-y-auto 3xl:overscroll-contain",
+        )}
+      >
         {count === 0 && !compact ? (
           <p className="m-1 rounded-xl border border-dashed border-foreground/15 p-4 text-center text-xs text-muted-foreground">Drop a lead here</p>
         ) : (
@@ -227,12 +239,15 @@ function DraggableCard({ card, onMove }: { card: LeadCard; onMove: (to: Stage) =
 }
 
 /** Signed and Not interested: who, and since when. Open the lead to move it back. */
-function ClosedRow({ card }: { card: LeadCard }) {
+function ClosedRow({ card, className }: { card: LeadCard; className?: string }) {
   return (
     <Link
       href={`/leads/${card.id}`}
       onClick={() => markOpened(card.id)}
-      className="flex items-baseline justify-between gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-card focus-visible:outline-2 focus-visible:outline-ring"
+      className={cn(
+        "flex items-baseline justify-between gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-card focus-visible:outline-2 focus-visible:outline-ring",
+        className,
+      )}
     >
       <span className="min-w-0 truncate font-medium">{card.name}</span>
       <span className="shrink-0 text-xs text-muted-foreground">{card.stageChangedLabel}</span>

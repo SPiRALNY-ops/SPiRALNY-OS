@@ -1,4 +1,5 @@
-import { LogOut } from "lucide-react";
+import Link from "next/link";
+import { LogOut, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getSession } from "@/lib/auth/session";
 import { signOut } from "@/app/sign-in/actions";
@@ -33,6 +34,13 @@ export async function UserMenu() {
           </p>
         )}
       </div>
+      {user && (
+        <Button asChild variant="ghost" size="icon" className={ICON_BUTTON}>
+          <Link href="/settings" aria-label="Settings" title="Settings">
+            <Settings className="size-4" />
+          </Link>
+        </Button>
+      )}
       <ThemeToggle className={ICON_BUTTON} />
       {user && (
         <form action={signOut}>

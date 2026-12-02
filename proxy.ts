@@ -43,7 +43,7 @@ export async function proxy(request: NextRequest) {
   if (!signedIn && !isSignIn && !isAction) {
     // Data the page fetches in the background (the detail panel) answers plainly instead of redirecting,
     // so the page can say "sign in again" rather than trying to read the sign-in page as data.
-    if (request.nextUrl.pathname.startsWith("/api/analytics/")) {
+    if (request.nextUrl.pathname.startsWith("/api/analytics/") || request.nextUrl.pathname.startsWith("/api/leads/")) {
       return copyAuth(response, NextResponse.json({ error: "Sign in to see this." }, { status: 401 }));
     }
     const target = request.nextUrl.clone();
@@ -66,6 +66,8 @@ function copyAuth(from: NextResponse, to: NextResponse) {
 }
 
 export const config = {
-  // Skip static files, images, robots.txt, health checks and the cron endpoint (it has its own secret).
-  matcher: ["/((?!_next/static|_next/image|brand/|icon.png|apple-icon.png|robots.txt|api/health|api/cron).*)"],
+  // Skip static files, images, robots.txt, health checks, and the routes that check access
+  // themselves: the cron endpoints (their secret), Twilio's webhooks (Twilio's signature), and
+  // the unsubscribe page and endpoint (a signed token in the link; no sign-in by design).
+  matcher: ["/((?!_next/static|_next/image|brand/|icon.png|apple-icon.png|robots.txt|api/health|api/cron|api/webhooks/|api/unsubscribe/|u/).*)"],
 };

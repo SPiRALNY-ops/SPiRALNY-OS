@@ -94,3 +94,24 @@ export const TaskRef = z.object({ taskId: id });
 
 export const Assign = z.object({ id, userId: optional(id) });
 export const LeadRef = z.object({ id });
+
+// ---- Conversations -----------------------------------------------------------------------------
+
+const channel = z.enum(["email", "sms"]);
+
+export const SendMessage = z.object({
+  id,
+  channel,
+  subject: text(200),
+  body: z.string().max(20000, "That's too long to send.").default(""),
+  templateId: optional(id),
+  replyToId: optional(id),
+  sendAt: optional(z.iso.datetime({ offset: true, message: "Pick a date and time." })),
+  sendDuringQuietHours: z.boolean().default(false),
+});
+export const MessageRef = z.object({ messageId: id });
+export const SetDone = z.object({ id, done: z.boolean() });
+export const AddTag = z.object({ id, name: z.string().trim().min(1, "Name the tag.").max(60, "Keep a tag under 60 characters.") });
+export const RemoveTag = z.object({ id, tagId: id });
+export const SetOptOut = z.object({ id, channel, optedOut: z.boolean() });
+export const SetCustomField = z.object({ id, key: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), value: z.string().max(5000).nullable() });

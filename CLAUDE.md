@@ -82,11 +82,42 @@ With Cache Components: anything that reads cookies, search params or the databas
   `components/leads/` — band (hero = new leads waiting for a first call, counted since `leads_live_at`), board
   (`@dnd-kit/core` from `xl`; one stage at a time below; "Move to…" is the keyboard and phone way; optimistic
   moves with Undo; `moveStage` refuses if someone moved the card first), list, add-lead dialog, record (header with
-  stage, Call/Text/Email links that then ask "how did it go?", tasks with New York `due_on` days, notes editable
-  only by their author, details edited in place, history). Auto-refresh every 30 s unless someone is dragging,
+  stage, tags, Call (tel:, then "how did it go?"), Text/Email open the composer, the conversation, tasks with New
+  York `due_on` days, notes editable only by their author, details and custom fields edited in place, opt-outs,
+  history). Auto-refresh every 30 s unless someone is dragging,
   typing, or has a dialog open (`holdRefresh`). Stage colours: `stage-series.ts` (validated; violet never beside
   blue). Data: `0010_leads.sql` (people.origin/plan/assigned_to/edited_fields/removed_at, lead_events,
   lead_notes, lead_tasks; actor columns have no foreign key on purpose).
+- Sending and conversations (Leads v2 R1): `lib/messaging/` — every email and text goes through `outbox.ts`:
+  queue (final words, merge fields filled) → claim (one transaction: `for update skip locked`, the send gate
+  `gate.ts`, mark "sending", COMMIT) → provider call outside any transaction → record. Never re-sent on its own:
+  a timeout or a crash leaves "unknown"/"sending" for `reconcile` (Gmail `rfc822msgid:`, Twilio message list);
+  only failures that prove nothing went (`SendFailure` kind "retry") are tried again. The gate's order: address,
+  too late (`max_late_at`), opt-out (`spiral.suppressions`, keyed by lower-case email or E.164: the one source of
+  truth), removed lead, quiet hours (texts, 9 AM to 8 PM their time; defer/skip/ignore), daily email cap, and last
+  the channel's mode (outbox/allowlist/live: `SENDING_MODE_*` env is the ceiling, Settings can only lower it,
+  never "live" outside production). Only a person's own conversation message sets first contact / moves New →
+  Contacted. Email = Gmail API as `MAIL_SENDER` (info@) through a service account with domain-wide delegation
+  (`lib/sources/google-service-account.ts`, `gmail-workspace.ts`, `mime.ts`; scopes gmail.send + gmail.readonly
+  only); `inbound.ts importMail` reads info@'s history every minute (keeps only leads' mail and Spiral OS threads;
+  bounces → opt-out; out-of-office kept but never a reply; Gmail-sent mail kept as "from Gmail"). Texts = Twilio
+  Messaging Service (`lib/sources/twilio.ts`); webhooks `/api/webhooks/twilio/{sms,status}` check the signature
+  against `APP_URL` + path (`webhooks.ts`), a new number takes `pg_advisory_xact_lock` before making a lead
+  (origin "phone"), duplicate SIDs are dropped, STOP/START (OptOutType or the keywords; never "YES") update the
+  opt-outs, delivery reports only move forward. Team alerts: a text to the assignee's (or everyone's) cell, at
+  most one per lead per 10 minutes. Unsubscribe: HKDF-signed token of the message id; `/u/<token>` page (GET
+  changes nothing) and `/api/unsubscribe/<token>` (POST, RFC 8058 one-click). Automated/marketing email gets
+  List-Unsubscribe + the postal address. `/api/cron/messages` (scheduler, every 20 s) = dispatch + reconcile +
+  mail import. `/api/dev/messages` simulates an incoming text/email locally (404 outside `next dev`).
+  Data: `0011_messaging.sql` (tags, person_tags, custom_fields + people.fields, suppressions, messages,
+  message_attachments, conversation_state, message_templates, settings; profiles.cell_phone/text_alerts/
+  email_signature). Leads side: `lib/leads/messaging.ts` (conversation, composer rules, send/resend/cancel,
+  read/done, tags, opt-outs), `inbox.ts`, `custom-fields.ts` (value set by hand → `edited_fields` "fields.<key>").
+  UI: `components/leads/conversation/` (panel, bubbles, composer with templates, merge fields, schedule, quiet-
+  hours prompt, drafts kept per lead and channel in `draft-store.ts`; full email in a sandboxed iframe with
+  remote images off), `/inbox` (`components/inbox/`, list + conversation; sidebar unread count), `/settings`
+  (`components/settings/`: sending switches, your alert cell and signature, templates, tags, lead fields,
+  opt-outs). Imports and syncs must never send: anything they do is emitted with `replay: false` (R3).
 - `app/sign-in/` — Supabase email + password sign-in (team logins land on Leads, Marcel and OpsLabs on
   Analytics). `proxy.ts` refreshes the session (`getClaims`) and lets Server Action POSTs through when signed
   out (the action's own `requireUser()` redirects; a proxy redirect would hand the page HTML).
@@ -136,8 +167,13 @@ With Cache Components: anything that reads cookies, search params or the databas
 ## Commands
 - `npm run dev` — local app (no env needed; embedded database + dev-only session)
 - `npm test` — vitest (migrations, analytics and the full sync run on in-memory PGlite with API fixtures)
+- `TEST_DATABASE_URL=postgres://…/spiral_test npm test` — also the real-Postgres concurrency tests (sending
+  from several servers at once, simultaneous texts); the database name must contain `spiral_test` (it's rebuilt).
+  A throwaway server: `initdb -D <dir> -U postgres --auth=trust`, then
+  `pg_ctl -D <dir> -o "-p 5499 -c unix_socket_directories='' -c listen_addresses=localhost" start`.
 - `npm run typecheck`, `npm run build`
-- `npm run ui:check` (Analytics) and `npm run ui:leads` (Leads: every width and theme; the team's day end to end,
-  which writes "UI check …" leads, so only against localhost) — real headless Chrome, no packages
+- `npm run ui:check` (Analytics) and `npm run ui:leads` (Leads, Inbox, Settings: every width and theme; the team's
+  day end to end, Settings, a conversation and the Inbox, which write "UI check …" data, so only against
+  localhost) — real headless Chrome, no packages
 - `DATABASE_URL=… npm run db:migrate` — apply migrations to Supabase
 - `DATABASE_URL=… npm run grant -- <email> <owner|team|opslabs> ["Name"]` — give a Supabase Auth user access

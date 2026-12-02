@@ -4,6 +4,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Pencil } from "lucide-react";
 import { assignLead, updateField } from "@/app/(os)/leads/actions";
+import { setLeadOptOut } from "@/app/(os)/leads/message-actions";
+import type { ChannelInfo } from "@/lib/messaging/view";
+import type { LeadField } from "@/lib/leads/custom-fields";
+import { CustomFieldRow } from "./custom-field-row";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatPhone } from "@/lib/leads/format";
@@ -39,10 +43,16 @@ export function DetailsPanel({
   rec,
   team,
   viewerId,
+  reach,
+  fields = [],
 }: {
   rec: LeadRecord;
   team: Person[];
   viewerId: string;
+  /** Whether they may get emails and texts (from the conversation). */
+  reach?: { email: ChannelInfo; sms: ChannelInfo };
+  /** The custom fields defined in Settings, with this lead's values. */
+  fields?: LeadField[];
 }) {
   const c = rec.card;
   const [problem, setProblem] = useState<{ error: string; id?: string } | null>(
@@ -63,7 +73,7 @@ export function DetailsPanel({
             <Link
               href={`/leads/${problem.id}`}
               scroll={false}
-              className="font-semibold underline underline-offset-4"
+              className="inline-flex min-h-6 items-center font-semibold underline underline-offset-4"
             >
               Open them
             </Link>
@@ -160,13 +170,18 @@ export function DetailsPanel({
             <span className="text-muted-foreground">Not yet</span>
           )}
         </Row>
+        {fields.map((f) => (
+          <CustomFieldRow key={f.key} id={c.id} field={f} />
+        ))}
+        {reach && c.email && <OptOutRow id={c.id} channel="email" info={reach.email} />}
+        {reach && c.phone && <OptOutRow id={c.id} channel="sms" info={reach.sms} />}
       </dl>
     </section>
   );
 }
 
 /** A label and its value (a definition list holds only these pairs; the edit button sits with the value). */
-function Row({
+export function Row({
   label,
   children,
   action,
@@ -186,7 +201,7 @@ function Row({
   );
 }
 
-function EditButton({
+export function EditButton({
   label,
   onClick,
 }: {
@@ -357,5 +372,42 @@ function AssignRow({
         </select>
       </dd>
     </div>
+  );
+}
+
+/**
+ * Whether they get emails (or texts), and the switch to change it by hand. Someone who replied
+ * STOP can only turn texts back on themselves, by texting START.
+ */
+function OptOutRow({ id, channel, info }: { id: string; channel: "email" | "sms"; info: ChannelInfo }) {
+  const { pending, run } = useLeadAction();
+  const what = channel === "email" ? "emails" : "texts";
+  const out = info.optedOut;
+  const set = (optedOut: boolean) => run(() => setLeadOptOut({ id, channel, optedOut }));
+  return (
+    <Row
+      label={channel === "email" ? "Emails" : "Texts"}
+      action={
+        out?.reason === "stop" ? null : (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => set(!out)}
+            className="inline-flex min-h-6 items-center shrink-0 text-xs font-semibold text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
+          >
+            {out ? `Allow ${what} again` : `Stop ${what}`}
+          </button>
+        )
+      }
+    >
+      {out ? (
+        <span>
+          Stopped {out.since === "Today" || out.since === "Yesterday" ? out.since.toLowerCase() : `on ${out.since}`}
+          <span className="text-muted-foreground"> ({out.label})</span>
+        </span>
+      ) : (
+        <span className="text-muted-foreground">They can get {what}</span>
+      )}
+    </Row>
   );
 }

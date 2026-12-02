@@ -1,0 +1,226 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { Braces, Mail, MessageSquareText, Plus } from "lucide-react";
+import { toast } from "sonner";
+import { deleteTemplate, saveTemplate } from "@/app/(os)/settings/actions";
+import { selectClass } from "@/components/leads/add-lead-dialog";
+import { useLeadAction } from "@/components/leads/use-lead-action";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Textarea } from "@/components/ui/textarea";
+import type { TemplateRow } from "@/lib/messaging/admin";
+import { MERGE_FIELDS } from "@/lib/messaging/render";
+import type { Channel } from "@/lib/messaging/types";
+import { fieldLabel, hint, Section } from "./section";
+
+type Draft = { id: string | null; name: string; channel: Channel; subject: string; body: string; format: "text" | "html" };
+const blank = (channel: Channel): Draft => ({ id: null, name: "", channel, subject: "", body: "", format: "text" });
+
+/** Shared emails and texts the team picks in the composer (and automations will use). */
+export function TemplatesSection({ templates }: { templates: TemplateRow[] }) {
+  const [editing, setEditing] = useState<Draft | null>(null);
+  const email = templates.filter((t) => t.channel === "email");
+  const sms = templates.filter((t) => t.channel === "sms");
+  return (
+    <Section
+      id="templates"
+      title="Templates"
+      intro="Messages the team uses again and again. Fields like {{first_name}} are filled in for each lead when it's sent."
+    >
+      {editing ? (
+        <Editor draft={editing} onDone={() => setEditing(null)} />
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" onClick={() => setEditing(blank("email"))}>
+            <Plus aria-hidden />
+            New email template
+          </Button>
+          <Button type="button" variant="outline" onClick={() => setEditing(blank("sms"))}>
+            <Plus aria-hidden />
+            New text template
+          </Button>
+        </div>
+      )}
+      {templates.length === 0 && !editing ? (
+        <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No templates yet.</p>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {[
+            { list: email, label: "Emails", Icon: Mail },
+            { list: sms, label: "Texts", Icon: MessageSquareText },
+          ].map(({ list, label, Icon }) =>
+            list.length ? (
+              <div key={label} className="flex flex-col gap-2">
+                <h3 className="flex items-center gap-2 text-sm font-bold">
+                  <Icon aria-hidden className="size-4" />
+                  {label}
+                </h3>
+                <ul className="divide-y rounded-2xl border bg-card">
+                  {list.map((t) => (
+                    <li key={t.id}>
+                      <button
+                        type="button"
+                        onClick={() => setEditing({ id: t.id, name: t.name, channel: t.channel, subject: t.subject ?? "", body: t.body, format: t.format })}
+                        className="flex w-full flex-col items-start gap-0.5 px-4 py-3 text-left hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                      >
+                        <span className="text-sm font-semibold">{t.name}</span>
+                        <span className="line-clamp-1 text-xs text-muted-foreground">
+                          {t.format === "html" ? `Designed email: ${t.subject}` : t.channel === "email" ? `${t.subject}: ${t.body}` : t.body}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null,
+          )}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function Editor({ draft, onDone }: { draft: Draft; onDone: () => void }) {
+  const [d, setD] = useState(draft);
+  const [confirming, setConfirming] = useState(false);
+  const body = useRef<HTMLTextAreaElement>(null);
+  const { pending, run } = useLeadAction();
+  const set = (patch: Partial<Draft>) => setD((x) => ({ ...x, ...patch }));
+  const insert = (key: string) => {
+    const el = body.current;
+    const token = `{{${key}}}`;
+    const start = el?.selectionStart ?? d.body.length;
+    const end = el?.selectionEnd ?? d.body.length;
+    set({ body: d.body.slice(0, start) + token + d.body.slice(end) });
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(start + token.length, start + token.length);
+    });
+  };
+  const html = d.channel === "email" && d.format === "html";
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        run(() => saveTemplate({ ...d, subject: d.channel === "email" ? d.subject : null }), {
+          onOk: () => {
+            toast.success("Template saved");
+            onDone();
+          },
+        });
+      }}
+      className="flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:p-5"
+      aria-label={d.id ? `Edit ${draft.name}` : "New template"}
+    >
+      <p className="font-bold">
+        {d.id ? `Edit “${draft.name}”` : d.channel === "email" ? "New email template" : "New text template"}
+      </p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="flex flex-col gap-1.5">
+          <span className={fieldLabel}>Name</span>
+          <Input value={d.name} onChange={(e) => set({ name: e.target.value })} maxLength={80} placeholder="Welcome: 100% plan" className="h-9" />
+        </label>
+        {d.channel === "email" && (
+          <label className="flex flex-col gap-1.5">
+            <span className={fieldLabel}>Kind</span>
+            <select value={d.format} onChange={(e) => set({ format: e.target.value as Draft["format"] })} className={selectClass}>
+              <option value="text">Written (Spiral NY&apos;s layout)</option>
+              <option value="html">Designed (HTML, sent as it is)</option>
+            </select>
+          </label>
+        )}
+        {d.channel === "email" && (
+          <label className="flex flex-col gap-1.5 sm:col-span-2">
+            <span className={fieldLabel}>Subject</span>
+            <Input value={d.subject} onChange={(e) => set({ subject: e.target.value })} maxLength={200} className="h-9" />
+          </label>
+        )}
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-end justify-between gap-2">
+          <label htmlFor="template-body" className={fieldLabel}>
+            {html ? "HTML" : "Message"}
+          </label>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="outline" size="sm">
+                <Braces aria-hidden />
+                Insert a field
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-64 p-1.5">
+              <ul className="flex flex-col">
+                {MERGE_FIELDS.map((f) => (
+                  <li key={f.key}>
+                    <button
+                      type="button"
+                      onClick={() => insert(f.key)}
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      {f.label}
+                      <code className="text-xs text-muted-foreground">{`{{${f.key}}}`}</code>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </PopoverContent>
+          </Popover>
+        </div>
+        <Textarea
+          id="template-body"
+          ref={body}
+          value={d.body}
+          onChange={(e) => set({ body: e.target.value })}
+          rows={html ? 12 : 6}
+          className={html ? "font-mono text-xs" : undefined}
+        />
+        <p className={hint}>
+          A field with nothing to fill fails the send instead of leaving a gap; give it a fallback like {"{{first_name|there}}"}.
+        </p>
+      </div>
+      {html && d.body.trim() && (
+        <div className="flex flex-col gap-1.5">
+          <span className={fieldLabel}>Preview</span>
+          <iframe
+            title="Preview of the designed email"
+            sandbox=""
+            srcDoc={`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'">${d.body}`}
+            className="h-96 w-full rounded-lg border bg-white"
+          />
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" disabled={pending}>
+          Save template
+        </Button>
+        <Button type="button" variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+        {d.id &&
+          (confirming ? (
+            <span className="ml-auto flex items-center gap-2">
+              <span className="text-xs font-semibold">Delete it for everyone?</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                disabled={pending}
+                onClick={() => run(() => deleteTemplate({ id: d.id }), { onOk: () => (toast("Template deleted"), onDone()) })}
+              >
+                Delete
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+                Keep
+              </Button>
+            </span>
+          ) : (
+            <Button type="button" variant="ghost" className="ml-auto" onClick={() => setConfirming(true)}>
+              Delete template
+            </Button>
+          ))}
+      </div>
+    </form>
+  );
+}

@@ -1,0 +1,361 @@
+/**
+ * Messages coming in: texts from Twilio's webhook and email read from info@'s mailbox.
+ *
+ * Texts: a number Spiral OS doesn't know becomes a new lead (origin "phone"). Two texts from a new
+ * number arriving at the same moment must not make two leads, so each one takes a lock on the
+ * number (pg_advisory_xact_lock) before looking the person up. Twilio may send a webhook twice:
+ * the message's SID is unique, so the second is dropped. STOP and START (Twilio's Advanced Opt-Out
+ * tells us which in OptOutType; without it, the same keywords) update the opt-out list.
+ *
+ * Email: info@ gets all sorts of mail, so only messages from people on the board, or in a thread
+ * Spiral OS started, are kept. Bounces become opt-outs; out-of-office replies are kept but marked,
+ * so they never count as a reply. Emails the team sends from Gmail itself are kept too, so the
+ * conversation is whole.
+ */
+import type { Db } from "@/lib/db/types";
+import { isAutomatedSender, toE164, toStoredPhone } from "@/lib/phone";
+import { HistoryExpired, type GmailFullMessage, type Mailbox } from "@/lib/sources/gmail-workspace";
+import { headerMap, parseAddress, readPayload } from "@/lib/sources/mime";
+import { acquireLease, readMarker, releaseLease, renewLease, writeMarker } from "@/lib/sync/lease";
+import { queueMessage, suppress } from "./outbox";
+import { htmlToText, newPart, snippetOf } from "./render";
+
+type Tx = Pick<Db, "query">;
+
+/** Twilio's default opt-out and opt-in keywords (Advanced Opt-Out docs), matched as the whole message. */
+const STOP_WORDS = new Set(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPTOUT"]);
+const START_WORDS = new Set(["START", "UNSTOP"]);
+
+export function optOutIntent(optOutType: string | null, body: string): "stop" | "start" | null {
+  const t = optOutType?.toUpperCase();
+  if (t === "STOP") return "stop";
+  if (t === "START") return "start";
+  if (t) return null; // HELP: Twilio answers it itself
+  const word = body.trim().replace(/[.!]+$/, "").toUpperCase();
+  if (STOP_WORDS.has(word)) return "stop";
+  if (START_WORDS.has(word)) return "start";
+  return null;
+}
+
+export async function unsuppress(tx: Tx, s: { channel: "email" | "sms" | "call"; address: string; actorId?: string | null; personId?: string | null; via: string }) {
+  const rows = await tx.query("delete from spiral.suppressions where channel = $1 and address = $2 returning address", [s.channel, s.address]);
+  if (rows.length && s.personId) {
+    await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, $2, 'opted_in', $3::jsonb)", [
+      s.personId,
+      s.actorId ?? null,
+      JSON.stringify({ channel: s.channel, via: s.via }),
+    ]);
+  }
+  return rows.length > 0;
+}
+
+/**
+ * Texts the team about a new message: the lead's assignee, or everyone with alerts on when nobody
+ * is assigned. At most one alert per lead per person every 10 minutes, so a burst of texts is one
+ * buzz, not five.
+ */
+export async function alertTeam(tx: Tx, a: { personId: string; text: string }) {
+  const [p] = await tx.query<{ assigned_to: string | null }>("select assigned_to from spiral.people where id = $1", [a.personId]);
+  const recipients = await tx.query<{ cell_phone: string }>(
+    `select cell_phone from spiral.profiles
+      where cell_phone is not null and text_alerts and role in ('owner', 'team')
+        and ($1::uuid is null or user_id = $1::uuid)`,
+    [p?.assigned_to ?? null],
+  );
+  for (const r of recipients) {
+    const [recent] = await tx.query(
+      `select 1 from spiral.messages where purpose = 'alert' and to_address = $1 and person_id = $2
+          and created_at > now() - interval '10 minutes' limit 1`,
+      [r.cell_phone, a.personId],
+    );
+    if (recent) continue;
+    await queueMessage(tx, {
+      personId: a.personId,
+      channel: "sms",
+      purpose: "alert",
+      to: r.cell_phone,
+      bodyText: a.text,
+      senderId: null,
+      quietHours: "ignore",
+    });
+  }
+}
+
+const alertName = (name: string | null, phone: string) => name ?? phone;
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+
+export type InboundSms = {
+  sid: string;
+  from: string;
+  to: string;
+  body: string;
+  media: { url: string; contentType: string }[];
+  optOutType: string | null;
+};
+
+export type ReceiveResult = { status: "stored" | "duplicate" | "ignored"; personId?: string; messageId?: string };
+
+export async function receiveSms(db: Db, m: InboundSms, opts: { appUrl: string | null }): Promise<ReceiveResult> {
+  const from = toE164(m.from);
+  // Short codes and toll-free numbers are machines (banks, carriers): they never become leads.
+  if (!from || isAutomatedSender(m.from)) return { status: "ignored" };
+  return db.transaction(async (tx) => {
+    const [dup] = await tx.query("select 1 from spiral.messages where provider = 'twilio' and provider_id = $1", [m.sid]);
+    if (dup) return { status: "duplicate" };
+    // One lead per number, even when two texts from a new number arrive at the same moment.
+    await tx.query("select pg_advisory_xact_lock(hashtext($1))", [`phone:${from}`]);
+    const stored = toStoredPhone(from);
+    let [person] = await tx.query<{ id: string; full_name: string | null; origin: string; removed_at: Date | null }>(
+      "select id, full_name, origin, removed_at from spiral.people where phone = $1 order by (origin = 'lead_sheet'), first_seen_at limit 1",
+      [stored],
+    );
+    if (!person) {
+      [person] = await tx.query(
+        `insert into spiral.people (phone, origin, source, stage, stage_changed_at, first_seen_at)
+         values ($1, 'phone', 'unknown', 'new', now(), now()) returning id, full_name, origin, removed_at`,
+        [stored],
+      );
+      await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, 'created', $2::jsonb)", [
+        person.id,
+        JSON.stringify({ via: "phone" }),
+      ]);
+    } else if (person.origin === "lead_sheet") {
+      // Known only from the old lead sheet: texting Spiral NY puts them on the board.
+      await tx.query("update spiral.people set origin = 'phone', stage = 'new', stage_changed_at = now(), updated_at = now() where id = $1", [person.id]);
+      await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, 'created', $2::jsonb)", [
+        person.id,
+        JSON.stringify({ via: "phone" }),
+      ]);
+    }
+
+    const [row] = await tx.query<{ id: string }>(
+      `insert into spiral.messages (person_id, channel, direction, status, from_address, to_address, body_text, snippet, provider, provider_id, sent_at)
+       values ($1, 'sms', 'in', 'received', $2, $3, $4, $5, 'twilio', $6, now())
+       on conflict (provider, provider_id) where provider_id is not null do nothing
+       returning id`,
+      [person.id, from, toE164(m.to) ?? m.to, m.body, snippetOf(m.body) || (m.media.length ? "Sent a picture" : ""), m.sid],
+    );
+    if (!row) return { status: "duplicate" };
+    for (const [i, media] of m.media.entries()) {
+      await tx.query(
+        "insert into spiral.message_attachments (message_id, filename, content_type, size_bytes, provider_ref) values ($1, $2, $3, 0, $4)",
+        [row.id, `picture-${i + 1}`, media.contentType || "application/octet-stream", media.url],
+      );
+    }
+
+    const intent = optOutIntent(m.optOutType, m.body);
+    if (intent === "stop") await suppress(tx, { channel: "sms", address: from, reason: "stop", detail: m.body.slice(0, 40), personId: person.id });
+    if (intent === "start") await unsuppress(tx, { channel: "sms", address: from, personId: person.id, via: "text" });
+    if (!intent && !m.optOutType && !person.removed_at) {
+      const link = opts.appUrl ? ` ${opts.appUrl.replace(/\/+$/, "")}/inbox/${person.id}` : "";
+      await alertTeam(tx, { personId: person.id, text: `Spiral OS: ${alertName(person.full_name, from)} texted: "${clip(m.body || "a picture", 80)}"${link}` });
+    }
+    return { status: "stored", personId: person.id, messageId: row.id };
+  });
+}
+
+// ---- Email from info@ ----------------------------------------------------------------------------
+
+const BOUNCE_FROM = /^(mailer-daemon|postmaster)@/i;
+
+/** Out-of-office and other automatic replies, by the headers RFC 3834 and mail servers use. */
+export function isAutoReply(h: Map<string, string>): boolean {
+  const auto = h.get("auto-submitted")?.trim().toLowerCase();
+  if (auto && auto !== "no") return true;
+  if (h.has("x-autoreply") || h.has("x-autorespond")) return true;
+  const precedence = h.get("precedence")?.trim().toLowerCase();
+  if (precedence && ["bulk", "junk", "auto_reply", "list"].includes(precedence)) return true;
+  return /^(automatic reply|auto(matic)?[- ]?reply|out of (the )?office|autoreply)\b/i.test(h.get("subject")?.trim() ?? "");
+}
+
+export type ImportResult = { status: "ok" | "busy" | "started"; checked: number; stored: number; bounced: number };
+
+const LEASE = { key: "gmail_import_lease", minutes: 2 };
+const MARKER = "gmail_history_id";
+
+/**
+ * Reads what's new in info@ since last time (Gmail's history), keeps what belongs to a lead's
+ * conversation, and moves the marker on. The first run only notes where the mailbox is today.
+ */
+export async function importMail(deps: { db: Db; mailbox: Mailbox; mailAddress: string; budgetMs?: number }): Promise<ImportResult> {
+  const { db, mailbox } = deps;
+  const lease = await acquireLease(db, LEASE);
+  if (!lease) return { status: "busy", checked: 0, stored: 0, bounced: 0 };
+  const result: ImportResult = { status: "ok", checked: 0, stored: 0, bounced: 0 };
+  const started = Date.now();
+  try {
+    const from = await readMarker(db, MARKER);
+    if (!from) {
+      const profile = await mailbox.profile();
+      await writeMarker(db, MARKER, profile.historyId);
+      await writeMarker(db, "gmail_import_at", new Date().toISOString());
+      return { ...result, status: "started" };
+    }
+    let ids: string[];
+    let next: string;
+    try {
+      ({ ids, historyId: next } = await mailbox.messagesAddedSince(from));
+    } catch (error) {
+      if (!(error instanceof HistoryExpired)) throw error;
+      // Gmail no longer has history that far back: look at the last few days by date instead.
+      const since = new Date((await readMarker(db, "gmail_import_at")) ?? Date.now() - 86_400_000);
+      const after = Math.floor((since.getTime() - 3_600_000) / 1000);
+      ids = (await mailbox.search(`after:${after}`, 500)).map((m) => m.id);
+      next = (await mailbox.profile()).historyId;
+    }
+
+    // Skip what's already stored (our own sends come back through history too).
+    const known = new Set(
+      (await db.query<{ provider_id: string }>("select provider_id from spiral.messages where provider = 'gmail' and provider_id = any($1::text[])", [ids])).map(
+        (r) => r.provider_id,
+      ),
+    );
+    for (const id of ids) {
+      if (known.has(id)) continue;
+      if (Date.now() - started > (deps.budgetMs ?? 40_000)) {
+        // Out of time: keep the marker where it was, so the rest is read next time.
+        return result;
+      }
+      result.checked++;
+      const outcome = await importOne(deps, id);
+      if (outcome === "stored") result.stored++;
+      if (outcome === "bounced") result.bounced++;
+      await renewLease(db, lease);
+    }
+    await writeMarker(db, MARKER, next);
+    await writeMarker(db, "gmail_import_at", new Date().toISOString());
+    return result;
+  } finally {
+    await releaseLease(db, lease);
+  }
+}
+
+type PersonRef = { id: string; full_name: string | null };
+
+async function personByEmail(db: Tx, email: string): Promise<PersonRef | null> {
+  const [p] = await db.query<PersonRef>(
+    "select id, full_name from spiral.people where lower(email) = lower($1) and origin <> 'lead_sheet' limit 1",
+    [email],
+  );
+  return p ?? null;
+}
+
+/** The person whose conversation this thread or reply belongs to, from Spiral OS's own messages. */
+async function personByThread(db: Tx, threadId: string, refs: string[]): Promise<PersonRef | null> {
+  const [p] = await db.query<PersonRef>(
+    `select pe.id, pe.full_name from spiral.messages m join spiral.people pe on pe.id = m.person_id
+      where m.channel = 'email' and (m.thread_key = $1 or m.rfc_message_id = any($2::text[]))
+      order by m.created_at desc limit 1`,
+    [threadId, refs],
+  );
+  return p ?? null;
+}
+
+const idsIn = (value: string | undefined) => value?.match(/<[^<>\s]+>/g) ?? [];
+
+async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }, id: string): Promise<"stored" | "bounced" | "skipped"> {
+  const { db, mailbox } = deps;
+  const meta = await mailbox.metadata(id);
+  const labels = new Set(meta.labelIds ?? []);
+  if (labels.has("DRAFT") || labels.has("SPAM") || labels.has("TRASH")) return "skipped";
+  const h = headerMap(meta.payload?.headers);
+  const sender = parseAddress(h.get("from"));
+  if (!sender) return "skipped";
+  const outgoing = labels.has("SENT") || sender.address === deps.mailAddress;
+
+  if (!outgoing && (BOUNCE_FROM.test(sender.address) || h.has("x-failed-recipients"))) {
+    return (await handleBounce(deps, meta, h)) ? "bounced" : "skipped";
+  }
+
+  const refs = [...idsIn(h.get("in-reply-to")), ...idsIn(h.get("references"))];
+  let person: PersonRef | null = null;
+  if (outgoing) {
+    const to = parseAddress(h.get("to")?.split(",")[0]);
+    if (to) person = await personByEmail(db, to.address);
+  } else {
+    person = await personByEmail(db, sender.address);
+  }
+  person ??= await personByThread(db, meta.threadId, refs);
+  if (!person) return "skipped";
+
+  const full: GmailFullMessage = await mailbox.full(id);
+  const read = readPayload(full.payload);
+  const text = read.text ?? (read.html ? htmlToText(read.html) : "");
+  const auto = !outgoing && isAutoReply(read.headers.size ? read.headers : h);
+  const at = full.internalDate ? new Date(Number(full.internalDate)) : new Date();
+  const to = parseAddress(h.get("to")?.split(",")[0]);
+
+  return db.transaction(async (tx) => {
+    const [row] = await tx.query<{ id: string }>(
+      `insert into spiral.messages
+         (person_id, channel, direction, status, purpose, from_address, from_name, to_address, subject, body_text, body_html, snippet,
+          thread_key, rfc_message_id, in_reply_to, references_header, provider, provider_id, is_auto_reply, read_at, sent_at, created_at)
+       values ($1, 'email', $2, $3, 'conversation', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'gmail', $15, $16,
+               $17::timestamptz, $18::timestamptz, $18::timestamptz)
+       on conflict (provider, provider_id) where provider_id is not null do nothing
+       returning id`,
+      [
+        person!.id,
+        outgoing ? "out" : "in",
+        outgoing ? "sent" : "received",
+        sender.address,
+        sender.name,
+        to?.address ?? deps.mailAddress,
+        h.get("subject") ?? null,
+        text,
+        read.html,
+        snippetOf(newPart(text)),
+        meta.threadId,
+        h.get("message-id") ?? null,
+        h.get("in-reply-to") ?? null,
+        h.get("references") ?? null,
+        id,
+        auto,
+        // Our own sends and automatic replies don't need reading.
+        outgoing || auto ? at.toISOString() : null,
+        at.toISOString(),
+      ],
+    );
+    if (!row) return "skipped";
+    for (const a of read.attachments) {
+      await tx.query(
+        "insert into spiral.message_attachments (message_id, filename, content_type, size_bytes, provider_ref) values ($1, $2, $3, $4, $5)",
+        [row.id, a.filename, a.contentType, a.size, a.attachmentId],
+      );
+    }
+    return "stored";
+  });
+}
+
+/**
+ * A bounce: the addresses it names that Spiral OS emailed become opt-outs ("the email bounced"),
+ * and the email that bounced is marked as not delivered.
+ */
+async function handleBounce(deps: { db: Db; mailbox: Mailbox }, meta: GmailFullMessage, h: Map<string, string>): Promise<boolean> {
+  const named = (h.get("x-failed-recipients") ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  let candidates = named;
+  if (!candidates.length) {
+    const read = readPayload((await deps.mailbox.full(meta.id)).payload);
+    const text = `${read.text ?? ""}\n${read.html ? htmlToText(read.html) : ""}`.toLowerCase();
+    candidates = [...new Set(text.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) ?? [])];
+  }
+  if (!candidates.length) return false;
+  return deps.db.transaction(async (tx) => {
+    // Only addresses Spiral OS actually emailed in the last two weeks: a bounce can't opt out anyone else.
+    const hits = await tx.query<{ id: string; to_address: string; person_id: string | null }>(
+      `select distinct on (to_address) id, to_address, person_id from spiral.messages
+        where channel = 'email' and direction = 'out' and status in ('sent', 'delivered')
+          and to_address = any($1::text[]) and sent_at > now() - interval '14 days'
+        order by to_address, sent_at desc`,
+      [candidates],
+    );
+    for (const hit of hits) {
+      await tx.query("update spiral.messages set status = 'failed', error = $2, error_code = 'bounced', updated_at = now() where id = $1", [
+        hit.id,
+        "The email bounced: the address doesn't accept mail.",
+      ]);
+      await suppress(tx, { channel: "email", address: hit.to_address, reason: "bounced", personId: hit.person_id });
+    }
+    return hits.length > 0;
+  });
+}

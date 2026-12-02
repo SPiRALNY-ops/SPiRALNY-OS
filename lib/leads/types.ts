@@ -173,6 +173,7 @@ export type LeadRecord = {
   removedAt: string | null;
   tasks: TaskItem[];
   notes: NoteItem[];
+  tags: { id: string; name: string }[];
   history: HistoryItem[];
 };
 

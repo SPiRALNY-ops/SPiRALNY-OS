@@ -5,8 +5,15 @@ import { getDb } from "@/lib/db";
 import type { Db } from "@/lib/db/types";
 import { env } from "@/lib/env";
 import { readMarker } from "@/lib/sync/lease";
+import { connections } from "@/lib/messaging/server";
+import { ceilingFrom } from "@/lib/messaging/settings";
+import type { Conversation } from "@/lib/messaging/view";
+import { allTags, readConversation } from "./messaging";
+import { leadFields, type LeadField } from "./custom-fields";
+import { readInbox, unreadConversations, type InboxData } from "./inbox";
+import type { InboxView } from "@/lib/messaging/inbox-params";
 import { daysBetween, dayLabel, displayName, dueLabel, momentLabel } from "./format";
-import { buildHistory, type EventRow, type FormRow, type InstantlyRow } from "./history";
+import { buildHistory, type EventRow, type FormRow, type InstantlyRow, type MessageRow } from "./history";
 import {
   leadSource,
   STAGES,
@@ -280,7 +287,7 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
   );
   if (!person) return null;
 
-  const [tasks, notes, events, forms, instantly] = await Promise.all([
+  const [tasks, notes, events, forms, instantly, messages, tags] = await Promise.all([
     db.query<{
       id: string;
       title: string;
@@ -325,6 +332,20 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
           [person.email],
         )
       : Promise.resolve([] as InstantlyRow[]),
+    // Messages that reached them or came from them (not ones held, canceled or still waiting).
+    db.query<MessageRow>(
+      `select m.id, m.channel, m.direction, coalesce(m.sent_at, m.created_at) as at, m.subject, m.sender_id,
+              coalesce(a.full_name, a.email) as sender_name, m.purpose, m.provider
+         from spiral.messages m left join spiral.profiles a on a.user_id = m.sender_id
+        where m.person_id = $1 and m.purpose not in ('alert', 'test') and m.channel in ('email', 'sms')
+          and m.status in ('sent', 'delivered', 'received') and not m.is_auto_reply
+        order by coalesce(m.sent_at, m.created_at) desc limit 300`,
+      [id],
+    ),
+    db.query<{ id: string; name: string }>(
+      "select t.id, t.name from spiral.person_tags pt join spiral.tags t on t.id = pt.tag_id where pt.person_id = $1 order by lower(t.name)",
+      [id],
+    ),
   ]);
 
   const actorName = (actorId: string | null, name: string | null) =>
@@ -361,6 +382,60 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
     removedAt: iso(person.removed_at),
     tasks: taskItems,
     notes: noteItems,
-    history: buildHistory({ events, forms, instantly, actorName, moment }),
+    tags,
+    history: buildHistory({ events, forms, instantly, messages, actorName, moment }),
   };
+}
+
+/** One lead's emails and texts, and what the composer may do. */
+export async function leadConversation(id: string, viewerId: string): Promise<Conversation | null> {
+  await connection();
+  const e = env();
+  const c = connections();
+  return readConversation(await getDb(), id, viewerId, {
+    ceiling: ceilingFrom(e),
+    connected: { email: c.email.connected, sms: c.sms.connected },
+    timeZone: e.TIMEZONE,
+    now: new Date(),
+  });
+}
+
+/** Every tag, for the tag picker (with how many leads have each). */
+export async function tagChoices(): Promise<{ id: string; name: string; people: number }[]> {
+  await connection();
+  return allTags(await getDb());
+}
+
+/** The Inbox for a view, newest first. */
+export async function inboxData(viewerId: string, view: InboxView, limit = 100): Promise<InboxData> {
+  await connection();
+  const e = env();
+  return readInbox(await getDb(), viewerId, { ...view, limit, timeZone: e.TIMEZONE, now: new Date() });
+}
+
+/** Leads with something unread (the sidebar's Inbox badge). */
+export async function unreadCount(): Promise<number> {
+  await connection();
+  return unreadConversations(await getDb());
+}
+
+/** What the Inbox shows above a conversation: who, where they stand, who has them. */
+export async function conversationLead(id: string): Promise<{ id: string; name: string; stage: Stage; assigned: string | null; done: boolean } | null> {
+  await connection();
+  const [row] = await (await getDb()).query<{ id: string; full_name: string | null; email: string | null; phone: string | null; stage: Stage; assigned: string | null; done: boolean }>(
+    `select p.id, p.full_name, p.email, p.phone, p.stage, coalesce(pr.full_name, pr.email) as assigned,
+            coalesce(cs.done_at >= (select max(coalesce(sent_at, created_at)) from spiral.messages where person_id = p.id and direction = 'in'), false) as done
+       from spiral.people p
+       left join spiral.profiles pr on pr.user_id = p.assigned_to
+       left join spiral.conversation_state cs on cs.person_id = p.id
+      where p.id = $1 and ${ON_BOARD}`,
+    [id],
+  );
+  return row ? { id: row.id, name: displayName(row), stage: row.stage, assigned: row.assigned, done: row.done } : null;
+}
+
+/** The custom fields defined in Settings, with this lead's values. */
+export async function customFieldsFor(id: string): Promise<LeadField[]> {
+  await connection();
+  return leadFields(await getDb(), id);
 }

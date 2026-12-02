@@ -8,7 +8,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { NavLinks } from "./nav-links";
 
 /** Phone menu: the same charcoal sidebar, sliding in from the left. */
-export function MobileNav({ footer }: { footer: React.ReactNode }) {
+export function MobileNav({ footer, nav }: { footer: React.ReactNode; nav?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -28,8 +28,9 @@ export function MobileNav({ footer }: { footer: React.ReactNode }) {
           <SheetDescription className="sr-only">Go to a Spiral OS tool</SheetDescription>
           <Image src="/brand/spiralny-logo@2x.png" alt="SPiRALNY Real Estate" width={156} height={53} style={{ width: 156, height: 53, objectFit: "contain" }} />
         </SheetHeader>
-        <div className="flex-1 overflow-y-auto px-3 py-4">
-          <NavLinks onNavigate={() => setOpen(false)} />
+        {/* Following any link in the menu closes it. */}
+        <div className="flex-1 overflow-y-auto px-3 py-4" onClickCapture={(e) => (e.target as Element).closest("a") && setOpen(false)}>
+          {nav ?? <NavLinks />}
         </div>
         <div className="border-t border-sidebar-border px-4 py-3">{footer}</div>
       </SheetContent>

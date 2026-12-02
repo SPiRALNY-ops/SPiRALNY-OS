@@ -36,6 +36,18 @@ export type FormRow = {
   amount_cents: number | null;
   page_url: string | null;
 };
+/** A sent or received email or text, for one line in the history (the conversation shows the words). */
+export type MessageRow = {
+  id: string;
+  channel: "email" | "sms";
+  direction: "in" | "out";
+  at: Date | string;
+  subject: string | null;
+  sender_id: string | null;
+  sender_name: string | null;
+  purpose: string;
+  provider: string | null;
+};
 export type InstantlyRow = {
   campaign_id: string;
   campaign_name: string | null;
@@ -63,17 +75,30 @@ function eventText(e: EventRow): { text: string; kind: HistoryItem["kind"] } | n
   const d = e.data ?? {};
   switch (e.kind) {
     case "created":
-      return d.via === "website"
-        ? { text: "added them to Leads when they filled a form on the website", kind: "other" }
-        : { text: "added this lead", kind: "other" };
+      if (d.via === "website") return { text: "added them to Leads when they filled a form on the website", kind: "other" };
+      if (d.via === "phone") return { text: "added them to Leads when they texted Spiral NY", kind: "other" };
+      return { text: "added this lead", kind: "other" };
     case "stage": {
       const from = stageLabel(d.from as Stage);
       const to = stageLabel(d.to as Stage);
       if (d.reason === "signed_up") return { text: `moved them to ${to} when they signed up on the website`, kind: "stage" };
       if (d.reason === "contact") return { text: `moved them from ${from} to ${to} with the first contact`, kind: "stage" };
+      if (d.reason === "message") return { text: `moved them from ${from} to ${to} with the first message`, kind: "stage" };
       return { text: `moved them from ${from} to ${to}`, kind: "stage" };
     }
     case "field": {
+      if (typeof d.field === "string" && d.field.startsWith("fields.")) {
+        // A custom field: its label as named in Settings, long values shortened.
+        const label = str(d.label) ?? d.field.slice(7);
+        const short = (v: unknown) => {
+          const s = str(v);
+          return s && s.length > 60 ? `${s.slice(0, 59).trimEnd()}…` : s;
+        };
+        const to = short(d.to);
+        const from = short(d.from);
+        if (!to) return { text: `cleared ${label}`, kind: "edit" };
+        return { text: from ? `changed ${label} from “${from}” to “${to}”` : `set ${label} to “${to}”`, kind: "edit" };
+      }
       const field = d.field as EditableField;
       const label = (FIELD_LABELS[field] ?? String(field)).toLowerCase();
       const from = fieldValue(field, d.from);
@@ -103,6 +128,20 @@ function eventText(e: EventRow): { text: string; kind: HistoryItem["kind"] } | n
       return { text: `deleted a task: ${str(d.title) ?? "a task"}`, kind: "task" };
     case "assigned":
       return { text: str(d.toName) ? `assigned them to ${str(d.toName)}` : "took the assignment off", kind: "edit" };
+    case "tag_added":
+      return { text: `tagged them “${str(d.tag) ?? "a tag"}”`, kind: "edit" };
+    case "tag_removed":
+      return { text: `took off the tag “${str(d.tag) ?? "a tag"}”`, kind: "edit" };
+    case "opted_out": {
+      const what = d.channel === "email" ? "emails" : d.channel === "call" ? "calls" : "texts";
+      const why =
+        d.reason === "stop" ? " (they replied STOP)" : d.reason === "unsubscribed" ? " (they unsubscribed)" : d.reason === "bounced" ? " (an email bounced)" : "";
+      return { text: `stopped ${what} to them${why}`, kind: "edit" };
+    }
+    case "opted_in": {
+      const what = d.channel === "email" ? "emails" : d.channel === "call" ? "calls" : "texts";
+      return { text: d.via === "text" ? `started ${what} again (they texted START)` : `started ${what} to them again`, kind: "edit" };
+    }
     case "removed":
       return { text: "removed them from Leads", kind: "other" };
     case "restored":
@@ -147,6 +186,7 @@ export function buildHistory(input: {
   events: EventRow[];
   forms: FormRow[];
   instantly: InstantlyRow[];
+  messages?: MessageRow[];
   actorName: (actorId: string | null, name: string | null) => string;
   moment: (at: Date | string) => string;
 }): HistoryItem[] {
@@ -159,6 +199,18 @@ export function buildHistory(input: {
     if (t) push(`e${e.id}`, e.at, input.actorName(e.actor_id, e.actor_name), t.text, t.kind);
   }
   for (const { f, tries } of collapseForms(input.forms)) push(`f${f.id}`, f.received_at, "They", formText(f, tries), "form", "Website form");
+  for (const m of input.messages ?? []) {
+    const about = m.channel === "email" && m.subject ? `: “${m.subject}”` : "";
+    if (m.direction === "in") {
+      push(`m${m.id}`, m.at, "They", m.channel === "email" ? `emailed${about}` : "texted", m.channel === "email" ? "email" : "contact");
+      continue;
+    }
+    const fromGmail = !m.sender_id && m.provider === "gmail" && m.purpose === "conversation";
+    const who = m.sender_id ? input.actorName(m.sender_id, m.sender_name) : fromGmail ? "Spiral NY" : "Spiral OS";
+    const via = fromGmail ? " from Gmail" : "";
+    const verb = m.channel === "email" ? `emailed them${via}${about}` : `texted them${via}`;
+    push(`m${m.id}`, m.at, who, verb, m.channel === "email" ? "email" : "contact");
+  }
   for (const i of input.instantly) {
     const campaign = i.campaign_name ? `“${i.campaign_name}”` : "a campaign";
     if (i.created_at) push(`i${i.campaign_id}a`, i.created_at, "Instantly", `added them to the cold email campaign ${campaign}`, "email", "Instantly");

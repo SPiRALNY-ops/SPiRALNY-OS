@@ -1,4 +1,7 @@
 import { Suspense } from "react";
+import { connection } from "next/server";
+import { canSee, getSession } from "@/lib/auth/session";
+import { unreadCount } from "@/lib/leads/queries";
 import { BrandBar, BrandLogo } from "@/components/shell/brand";
 import { MobileNav } from "@/components/shell/mobile-nav";
 import { NavLinks, NavList } from "@/components/shell/nav-links";
@@ -25,7 +28,7 @@ export default function OsLayout({ children }: { children: React.ReactNode }) {
         <div className="flex-1 overflow-y-auto px-3">
           {/* The current tool is marked once the address is known (a lead's page has no prerendered address). */}
           <Suspense fallback={<NavList pathname={null} />}>
-            <NavLinks />
+            <NavWithCounts />
           </Suspense>
         </div>
         <div className="border-t border-sidebar-border px-4 py-3.5">{userMenu}</div>
@@ -33,11 +36,31 @@ export default function OsLayout({ children }: { children: React.ReactNode }) {
 
       <div className="flex min-w-0 flex-col">
         <header className="sticky top-0 z-30 flex h-14 items-center gap-1.5 bg-sidebar px-2 text-sidebar-foreground shadow-sm lg:hidden">
-          <MobileNav footer={userMenu} />
+          <MobileNav
+            footer={userMenu}
+            nav={
+              <Suspense fallback={<NavList pathname={null} />}>
+                <NavWithCounts />
+              </Suspense>
+            }
+          />
           <BrandBar />
         </header>
         <main className="min-w-0 flex-1">{children}</main>
       </div>
     </div>
   );
+}
+
+/** The tools, with how many conversations are unread beside the Inbox. */
+async function NavWithCounts() {
+  await connection();
+  let inbox = 0;
+  try {
+    const session = await getSession();
+    if (session.status === "signed-in" && canSee(session.user, "leads")) inbox = await unreadCount();
+  } catch {
+    // The menu must always show; the count comes back on the next page.
+  }
+  return <NavLinks counts={{ inbox }} />;
 }

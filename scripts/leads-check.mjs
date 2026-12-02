@@ -13,6 +13,11 @@
  *     Back, move the card with "Move to…", drag it on the board, open its own page, remove it, Undo,
  *     and remove it again (test leads are named "UI check …").
  *  3. "Move to…" on a phone.
+ *  4. Settings (only against localhost): your signature, a template (and a typo in one), the opt-out list.
+ *  5. A conversation (only against localhost): a text and an email (held: a test server never sends),
+ *     a template, scheduling and canceling, tags, stopping and allowing texts.
+ *  6. The Inbox (only against localhost): a text comes in (the dev-only simulator), it waits under
+ *     Needs reply with the sidebar's count, opening it marks it read, Mark done, and the phone layout.
  * And the browser saw no console errors, exceptions or failed requests. Exits 1 if anything fails.
  * PARTS=2 runs only some parts.
  */
@@ -21,7 +26,7 @@ import { launchChrome, sleep } from "./lib/chrome.mjs";
 const BASE = (process.env.BASE ?? "http://localhost:3000").replace(/\/$/, "");
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE);
 const WIDTHS = [360, 390, 768, 1024, 1280, 1440];
-const PARTS = new Set((process.env.PARTS ?? "1,2,3").split(",").map((s) => s.trim()));
+const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6").split(",").map((s) => s.trim()));
 const part = (n) => PARTS.has(String(n));
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -111,10 +116,15 @@ try {
     await p.viewport(1440);
     await open("/leads?view=list");
     someLead = await p.eval(`document.querySelector('main a[href^="/leads/"]')?.getAttribute("href") ?? null`);
+    await open("/inbox?f=all");
+    const someConversation = await p.eval(`document.querySelector('main a[href^="/inbox/"]')?.getAttribute("href") ?? null`);
     const pages = [
       { path: "/leads", view: "Board" },
       { path: "/leads?view=list", view: "List" },
       ...(someLead ? [{ path: someLead, view: null }] : []),
+      { path: "/inbox?f=all", view: null },
+      ...(someConversation ? [{ path: someConversation, view: null }] : []),
+      { path: "/settings", view: null },
     ];
     for (const theme of ["light", "dark"]) {
       await p.colorScheme(theme);
@@ -274,6 +284,177 @@ try {
       check("phone: Move to… lists the other five stages", items === 5, `${items} items`);
       await p.press("Escape", "Escape");
     }
+  }
+
+  const stamp = Date.now().toString(36);
+  const templateName = `UI check template ${stamp}`;
+
+  // 4. Settings (writes, so only locally).
+  if (part(4) && LOCAL) {
+    await p.viewport(1280);
+    await open("/settings");
+    // Test templates left behind by an earlier run that was cut short.
+    for (let i = 0; i < 10 && (await p.eval(`!!${find("button", "UI check template")}`)); i++) {
+      await click("button", "UI check template");
+      await click("button", "Delete template");
+      await click("button", "Delete");
+      await waitText("Template deleted");
+      await sleep(300);
+    }
+    check("Settings shows sending, your alerts, templates, tags and opt-outs", await p.eval(`["Sending", "Your alerts and signature", "Templates", "Tags", "Opt-outs"].every((t) => [...document.querySelectorAll("main h2")].some((h) => h.innerText === t))`));
+    check(
+      "a test copy of Spiral OS can't be switched to send to leads",
+      await p.eval(`[...document.querySelectorAll('input[type=radio][value="live"]')].every((r) => r.disabled)`),
+    );
+    await type("#my-signature", `UI check signature ${stamp}`);
+    await click("button", "Save changes");
+    check("your signature is saved", await waitText("Saved"));
+
+    await click("button", "New text template");
+    await p.waitFor(`!!document.querySelector('#template-body')`);
+    await type('form[aria-label="New template"] input', templateName);
+    await type("#template-body", "Hi {{frist_name}}");
+    await click("button[type=submit]", "Save template");
+    check("a typo in a merge field is caught before saving", await waitText("doesn't know {{frist_name}}"));
+    await type("#template-body", "Hi {{first_name|there}}, it's {{my_first_name|the team}} from Spiral NY.");
+    await click("button[type=submit]", "Save template");
+    check("a text template is saved and listed", await p.waitFor(`!document.querySelector('#template-body') && document.body.innerText.includes(${JSON.stringify(templateName)})`));
+
+    // A lead field (one with a fixed name, shown again if an earlier run hid it).
+    if (await p.eval(`!!${find("li", "UI check field")} && ${find("li", "UI check field")}.innerText.includes("Show again")`)) {
+      await p.eval(`(${find("li", "UI check field")}).querySelector("button").click()`);
+      await waitText("shows on leads again");
+    } else if (!(await p.eval(`!!${find("button", "Edit UI check field")}`))) {
+      await click("button", "New field");
+      await type('form[aria-label="New field"] input', "UI check field");
+      await click('form[aria-label="New field"] button[type=submit]', "Add field");
+      await waitText("added to every lead");
+    }
+    check("a lead field is defined", await p.waitFor(`!!${find("button", "Edit UI check field")}`));
+
+    const optOut = `ui-check-optout-${stamp}@example.com`;
+    await type('input[placeholder="name@example.com"]', optOut);
+    await click("button[type=submit]", "Add");
+    check("an address is added to the opt-out list", await waitText(optOut));
+    await p.eval(`(${find("li", optOut)})?.querySelector("button")?.click()`);
+    check("and removed again", await p.waitFor(`!document.body.innerText.includes(${JSON.stringify(optOut)})`));
+  } else if (part(4)) {
+    console.log("SKIP  Settings (it writes data): only runs against localhost");
+  }
+
+  // 5. A conversation with a test lead (writes, so only locally).
+  let convoId = null;
+  const convoName = `UI check convo ${stamp}`;
+  if (part(5) && LOCAL) {
+    await p.viewport(1280);
+    await open("/leads");
+    await click("button", "Add lead");
+    await p.waitFor(`!!document.querySelector('#lead-name')`);
+    await type("#lead-name", convoName);
+    await type("#lead-email", `ui-check-convo-${stamp}@example.com`);
+    await type("#lead-phone", `(646) 555-${String(1000 + Math.floor(Math.random() * 8999))}`);
+    await click("button[type=submit]", "Add lead");
+    await p.waitFor(`/^\\/leads\\/[0-9a-f-]{36}$/.test(location.pathname)`, 20000);
+    convoId = (await p.eval("location.pathname")).split("/")[2];
+    await open(`/leads/${convoId}`);
+    check("the lead's page has the conversation and the composer", await p.eval(`!!document.querySelector('form[aria-label^="Write to"]') && document.body.innerText.includes("No emails or texts yet")`));
+    check("the composer says sending is switched off here", await p.eval(`document.body.innerText.includes("Sending texts is switched off for now")`));
+
+    await type('textarea[id^="body-"]', "Hi {{first_name}}, do you have 10 minutes today?");
+    check("the composer counts the text's length", await p.eval(`document.body.innerText.includes("characters, 1 text")`));
+    await click('form[aria-label^="Write to"] button[type=submit]', "Send");
+    check("a text is kept, marked Not sent, with the reason", await waitText("Sending texts is switched off, so nothing was sent."));
+    check("merge fields are filled in", await waitText("Hi UI, do you have 10 minutes today?"));
+
+    await click('form[aria-label^="Write to"] button', "Templates");
+    await click("[data-slot=popover-content] button", templateName);
+    check("a template fills the message", await p.waitFor(`document.querySelector('textarea[id^="body-"]')?.value.startsWith("Hi {{first_name|there}}")`));
+    await click("button", "Send later");
+    await click("[data-slot=popover-content] button", "9:00 AM");
+    await click('form[aria-label^="Write to"] button[type=submit]', "Schedule");
+    check("a scheduled text shows when it will go", await waitText("Scheduled for"));
+    await click("li button", "Cancel");
+    check("and can be canceled before it goes", await waitText("before it went out."));
+
+    await click('form[aria-label^="Write to"] button', "Email");
+    await type('input[id^="subject-"]', "Your Spiral NY application");
+    await type('textarea[id^="body-"]', "Hi {{first_name}},\n\nThanks for starting your application.");
+    await click('form[aria-label^="Write to"] button[type=submit]', "Send");
+    check("an email is kept with its subject", await p.waitFor(`[...document.querySelectorAll("main li")].some((li) => li.innerText.includes("Your Spiral NY application") && li.innerText.includes("Not sent"))`));
+
+    await click("button", "Add a tag");
+    await type(`#tag-${convoId}`, `UI check tag ${stamp}`);
+    await p.press("Enter", "Enter");
+    check("a tag is added and written in the history", await p.waitFor(`document.body.innerText.includes("tagged them “UI check tag ${stamp}”")`));
+    await click("button", `Remove the tag UI check tag ${stamp}`);
+    check("and taken off again", await p.waitFor(`document.body.innerText.includes("took off the tag “UI check tag ${stamp}”")`));
+
+    if (part(4)) {
+      await click("button", "Edit ui check field");
+      await type(`#field-ui_check_field-${convoId}`, "Met at the open house");
+      await click(`form button[type=submit]`, "Save");
+      check("a lead field is filled in on the lead and written in the history", await p.waitFor(`document.body.innerText.includes("set UI check field to “Met at the open house”")`));
+    }
+
+    await click("button", "Stop texts");
+    await click('form[aria-label^="Write to"] button', "Text");
+    check("stopping texts blocks the composer and says why", await waitText("They opted out of texts"));
+    await click("button", "Allow texts again");
+    check("allowing them again opens it", await p.waitFor(`!document.body.innerText.includes("They opted out of texts")`));
+  } else if (part(5)) {
+    console.log("SKIP  a conversation (it writes data): only runs against localhost");
+  }
+
+  // 6. The Inbox (writes, so only locally): a text comes in from the test lead.
+  if (part(6) && LOCAL && convoId) {
+    await p.viewport(1280);
+    await open(`/leads/${convoId}`);
+    const digits = await p.eval(`(document.body.innerText.match(/\\(646\\) 555-\\d{4}/) ?? [""])[0].replace(/\\D/g, "")`);
+    const payload = JSON.stringify({ kind: "sms", from: `+1${digits}`, body: "Yes! After 4pm works." });
+    const sent = await p.eval(`fetch("/api/dev/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(payload)} }).then((r) => r.json())`);
+    check("a text comes in from the lead (dev-only simulator)", sent?.status === "stored", JSON.stringify(sent));
+    await open("/inbox");
+    check("it waits under Needs reply, unread", await p.eval(`(${find('main a[href^="/inbox/"]', convoName)})?.innerText.includes("Yes! After 4pm works.") ?? false`));
+    check("the sidebar's Inbox shows the unread count", await p.eval(`/Inbox\\D{0,12}\\d+/.test(document.querySelector('nav[aria-label="Spiral OS tools"]')?.innerText ?? "")`));
+    await click('main a[href^="/inbox/"]', convoName);
+    await p.waitFor(`location.pathname === "/inbox/${convoId}"`);
+    check("opening it shows the conversation beside the list", await waitText("Yes! After 4pm works."));
+    await sleep(1500);
+    await open("/inbox?f=unread");
+    check("opening it marked it read", !(await p.eval(`document.querySelector('main')?.innerText.includes(${JSON.stringify(convoName)})`)));
+    await open(`/inbox/${convoId}`);
+    await click("button", "Mark done");
+    await waitText("Marked done");
+    await open("/inbox?f=done");
+    check("Mark done moves it to Done", await p.eval(`document.querySelector('main')?.innerText.includes(${JSON.stringify(convoName)})`));
+    await p.viewport(390);
+    await open(`/inbox/${convoId}`);
+    check("phone: a conversation is its own page with a way back", await p.eval(`!!${find("a", "All conversations")} && !document.querySelector('main input[type=search]')?.getBoundingClientRect().width`));
+    await p.viewport(1280);
+  }
+
+  // Cleanup: the test lead and the test template.
+  if (LOCAL && convoId && (part(5) || part(6))) {
+    await open(`/leads/${convoId}`);
+    await click("button", "More actions");
+    await click('[role="menuitem"]', "Remove from Leads");
+    await waitText("was removed from Leads.");
+  }
+  if (LOCAL && part(4)) {
+    await open("/settings");
+    if (await p.eval(`!!${find("button", templateName)}`)) {
+      await click("button", templateName);
+      await click("button", "Delete template");
+      await click("button", "Delete");
+      await p.waitFor(`!document.body.innerText.includes(${JSON.stringify(templateName)})`);
+    }
+    if (await p.eval(`!!${find("button", "Hide UI check field from leads")}`)) {
+      await click("button", "Hide UI check field from leads");
+      await waitText("is hidden");
+    }
+    await p.eval(`(() => { const el = document.querySelector('#my-signature'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, ""); el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await sleep(200);
+    if (await p.eval(`!!${find("button", "Save changes")}`)) await click("button", "Save changes");
   }
 
   const problems = p.problems.filter((x) => !/favicon/.test(x));

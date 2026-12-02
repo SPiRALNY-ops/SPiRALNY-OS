@@ -32,15 +32,24 @@ const ICONS: Record<ToolIcon, LucideIcon> = {
 };
 
 /** The ten tools, with the current one marked (reads the address, so it sits inside Suspense). */
-export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
-  return <NavList pathname={usePathname()} onNavigate={onNavigate} />;
+export function NavLinks({ onNavigate, counts }: { onNavigate?: () => void; counts?: Partial<Record<string, number>> }) {
+  return <NavList pathname={usePathname()} onNavigate={onNavigate} counts={counts} />;
 }
 
 /**
  * The ten tools on the charcoal sidebar. Live tools first, then the plan's later steps. With no
  * pathname (the prerendered shell, before the address is known) nothing is marked yet.
  */
-export function NavList({ pathname, onNavigate }: { pathname: string | null; onNavigate?: () => void }) {
+export function NavList({
+  pathname,
+  onNavigate,
+  counts,
+}: {
+  pathname: string | null;
+  onNavigate?: () => void;
+  /** Something waiting in a tool (the Inbox's unread conversations). */
+  counts?: Partial<Record<string, number>>;
+}) {
   const live = TOOLS.filter((t) => t.live);
   const later = TOOLS.filter((t) => !t.live);
 
@@ -67,6 +76,12 @@ export function NavList({ pathname, onNavigate }: { pathname: string | null; onN
         {active && <span aria-hidden className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-brand" />}
         <Icon aria-hidden className={cn("size-[18px] shrink-0", active && "text-brand")} />
         <span className="truncate">{tool.name}</span>
+        {tool.live && (counts?.[tool.slug] ?? 0) > 0 && (
+          <span className="ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-sidebar-foreground px-1.5 text-xs font-bold text-sidebar tabular">
+            <span className="sr-only">, unread: </span>
+            {counts![tool.slug]}
+          </span>
+        )}
         {!tool.live && (
           <span className="ml-auto shrink-0 rounded-full border border-sidebar-border px-2 py-px text-[11px] font-medium text-sidebar-muted">
             Step {tool.step}

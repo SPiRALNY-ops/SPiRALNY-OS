@@ -13,7 +13,7 @@ import type { Plan } from "@/lib/plans";
 type Tx = Pick<Db, "query">;
 
 export type Stage = "new" | "contacted" | "thinking" | "getting_license" | "signed" | "not_interested";
-export type Origin = "website" | "lead_sheet" | "manual" | "highlevel";
+export type Origin = "website" | "lead_sheet" | "manual" | "highlevel" | "phone";
 
 export type PersonMatch = {
   id: string;

@@ -25,6 +25,8 @@ import { cn } from "@/lib/utils";
 import { describeLead } from "@/lib/leads/format";
 import { STAGE_COLORS } from "../stage-series";
 import { actionFailed, useLeadAction } from "../use-lead-action";
+import { openComposer } from "../conversation/compose-bus";
+import { TagsRow } from "./tags-row";
 
 const ORIGIN: Record<string, string> = {
   website: "through a form on the website",
@@ -36,7 +38,15 @@ const pill =
   "inline-flex h-9 items-center gap-1.5 rounded-full border bg-card px-3.5 text-sm font-semibold shadow-xs transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring";
 
 /** Who they are, where they stand (change it here), and one tap to call, text or email them. */
-export function RecordHeader({ rec, variant }: { rec: LeadRecord; variant: "sheet" | "page" }) {
+export function RecordHeader({
+  rec,
+  variant,
+  tagChoices,
+}: {
+  rec: LeadRecord;
+  variant: "sheet" | "page";
+  tagChoices: { id: string; name: string; people: number }[];
+}) {
   const card = rec.card;
   // The page's h1 is "Leads" (the layout), so the lead's name is an h2 in both places.
   return (
@@ -49,6 +59,7 @@ export function RecordHeader({ rec, variant }: { rec: LeadRecord; variant: "shee
           </p>
         </div>
       </div>
+      <TagsRow personId={card.id} tags={rec.tags} choices={tagChoices} />
       <div className="flex flex-wrap items-center gap-2">
         <StageSelect id={card.id} stage={card.stage} />
         <MoreMenu id={card.id} name={card.name} />
@@ -132,7 +143,6 @@ function MoreMenu({ id, name }: { id: string; name: string }) {
   );
 }
 
-const ICONS: Record<ContactChannel, typeof Phone> = { call: Phone, text: MessageSquareText, email: Mail };
 const QUESTION: Record<ContactChannel, string> = {
   call: "How did the call go?",
   text: "Did the text go out?",
@@ -140,8 +150,9 @@ const QUESTION: Record<ContactChannel, string> = {
 };
 
 /**
- * Call, Text and Email open the phone's own app (tel:, sms:, mailto:), then ask how it went, so the
- * history and "how fast leads hear back" stay right. "Log" records a contact made some other way.
+ * Call opens the phone's own app (tel:) and then asks how it went, so the history and "how fast
+ * leads hear back" stay right. Text and Email write from Spiral OS (the composer, below). "Log a
+ * contact" records a call, text or email made some other way.
  */
 function ContactActions({ id, phone, email }: { id: string; phone: string | null; email: string | null }) {
   const [asking, setAsking] = useState<ContactChannel | null>(null);
@@ -163,17 +174,24 @@ function ContactActions({ id, phone, email }: { id: string; phone: string | null
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        {CONTACT_CHANNELS.map((c) => {
-          const link = href[c.key];
-          const Icon = ICONS[c.key];
-          if (!link) return null;
-          return (
-            <a key={c.key} href={link} onClick={() => setAsking(c.key)} className={pill}>
-              <Icon aria-hidden className="size-4" />
-              {c.label}
-            </a>
-          );
-        })}
+        {href.call && (
+          <a href={href.call} onClick={() => setAsking("call")} className={pill}>
+            <Phone aria-hidden className="size-4" />
+            Call
+          </a>
+        )}
+        {phone && (
+          <button type="button" onClick={() => openComposer(id, "sms")} className={pill}>
+            <MessageSquareText aria-hidden className="size-4" />
+            Text
+          </button>
+        )}
+        {email && (
+          <button type="button" onClick={() => openComposer(id, "email")} className={pill}>
+            <Mail aria-hidden className="size-4" />
+            Email
+          </button>
+        )}
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <button type="button" className={cn(pill, "font-medium text-muted-foreground")}>

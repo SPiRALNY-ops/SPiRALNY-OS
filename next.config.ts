@@ -27,6 +27,21 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [{ source: "/", destination: "/analytics", permanent: false }];
   },
+  // No page of Spiral OS may be shown inside another site's frame (clickjacking), browsers must
+  // not guess file types, and links out don't carry the full address of the page they came from.
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        ],
+      },
+    ];
+  },
   turbopack: {
     rules: {
       "*.css": {

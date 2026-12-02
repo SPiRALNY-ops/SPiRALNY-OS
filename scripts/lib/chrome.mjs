@@ -145,12 +145,15 @@ export async function launchChrome(port = 9555) {
       return false;
     },
     async press(key, code = key) {
+      const keyCode = key === "Tab" ? 9 : key === "Escape" ? 27 : key === "Enter" ? 13 : 0;
       for (const type of ["keyDown", "keyUp"])
         await send("Input.dispatchKeyEvent", {
           type,
           key,
           code,
-          windowsVirtualKeyCode: key === "Tab" ? 9 : key === "Escape" ? 27 : 0,
+          windowsVirtualKeyCode: keyCode,
+          // Enter needs its character too, or a form doesn't submit.
+          ...(key === "Enter" && type === "keyDown" ? { text: "\r" } : {}),
         });
     },
     async tap(selector) {

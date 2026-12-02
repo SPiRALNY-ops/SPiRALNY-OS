@@ -44,6 +44,26 @@ const schema = z.object({
 
   // Instantly API v2 key (scope all:read).
   INSTANTLY_API_KEY: optionalString,
+
+  // Sending (Leads). The most each channel may do here; Settings can only lower it, and anything
+  // but production is held to "allowlist" at most. outbox = nothing leaves Spiral OS; allowlist =
+  // only to SENDING_ALLOWLIST, the team's own addresses and Settings' test list; live = anyone.
+  SENDING_MODE_EMAIL: z.enum(["outbox", "allowlist", "live"]).default("outbox"),
+  SENDING_MODE_SMS: z.enum(["outbox", "allowlist", "live"]).default("outbox"),
+  SENDING_ALLOWLIST: optionalString,
+
+  // Email goes out through Spiral NY's Google Workspace as this mailbox (domain-wide delegation
+  // to a service account; scopes gmail.send + gmail.readonly, nothing else).
+  MAIL_SENDER: z.string().trim().toLowerCase().default("info@spiralny.com"),
+  // The service account's JSON key, as downloaded (or base64 of it).
+  MAIL_SERVICE_ACCOUNT_KEY: optionalString,
+
+  // Twilio: the account, an API key to send with, and the Auth Token that signs Twilio's webhooks.
+  TWILIO_ACCOUNT_SID: optionalString,
+  TWILIO_API_KEY_SID: optionalString,
+  TWILIO_API_KEY_SECRET: optionalString,
+  TWILIO_AUTH_TOKEN: optionalString,
+  TWILIO_MESSAGING_SERVICE_SID: optionalString,
 });
 
 export type Env = z.infer<typeof schema>;

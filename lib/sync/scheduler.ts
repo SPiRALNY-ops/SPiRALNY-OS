@@ -4,13 +4,16 @@ import { callSelf } from "./self";
 const CHECK_EVERY_MS = 10 * 60 * 1000;
 /** How often it looks for new form entries, so a new lead reaches Leads within about a minute. */
 const FORMS_EVERY_MS = 60 * 1000;
+/** How often it sends what's due and reads new email (Leads' conversations). */
+const MESSAGES_EVERY_MS = 20 * 1000;
 
 /**
  * The daily schedule, run inside the web server (started from instrumentation.ts):
  *  - once the server answers, build every Analytics range into the cache;
  *  - then every 10 minutes ask /api/cron/sync?when=due, which starts the day's
  *    sync once it's past 6 AM in New York and today's hasn't run;
- *  - and every minute ask /api/cron/sync?only=forms, which stores new form entries (new leads).
+ *  - every minute ask /api/cron/sync?only=forms, which stores new form entries (new leads);
+ *  - and every 20 seconds ask /api/cron/messages, which sends what's due and reads new email.
  * Asking repeatedly (instead of firing at one fixed minute) means a restart or
  * deploy at the wrong moment never skips a day.
  */
@@ -45,6 +48,24 @@ export function startScheduler(): void {
     }
   };
 
+  let messagesBusy = false;
+  let lastMessagesError = 0;
+  const checkMessages = async () => {
+    if (messagesBusy) return;
+    messagesBusy = true;
+    try {
+      const res = await callSelf("/api/cron/messages", 60_000);
+      if (res && !res.ok && Date.now() - lastMessagesError > 15 * 60_000) {
+        lastMessagesError = Date.now();
+        log(`messages tick: HTTP ${res.status}`);
+      }
+    } catch {
+      // Tried again in 20 seconds; the route logs real failures itself.
+    } finally {
+      messagesBusy = false;
+    }
+  };
+
   const boot = async (attempt = 1): Promise<void> => {
     try {
       const res = await callSelf("/api/cron/warm");
@@ -58,6 +79,7 @@ export function startScheduler(): void {
     await checkDue();
     setInterval(() => void checkDue(), CHECK_EVERY_MS).unref();
     setInterval(() => void checkForms(), FORMS_EVERY_MS).unref();
+    setInterval(() => void checkMessages(), MESSAGES_EVERY_MS).unref();
   };
   setTimeout(() => void boot(), 1500).unref();
 }

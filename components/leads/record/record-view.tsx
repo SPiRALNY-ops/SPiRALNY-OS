@@ -1,4 +1,5 @@
-import { leadRecord, teamMembers } from "@/lib/leads/queries";
+import { customFieldsFor, leadConversation, leadRecord, tagChoices, teamMembers } from "@/lib/leads/queries";
+import { ConversationPanel } from "../conversation/conversation-panel";
 import type { HistoryItem, LeadRecord } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
 import { DetailsPanel } from "./details-panel";
@@ -13,7 +14,13 @@ import { TasksPanel } from "./tasks-panel";
  * page (a shared link or a refresh).
  */
 export async function LeadRecordView({ id, viewerId, variant }: { id: string; viewerId: string; variant: "sheet" | "page" }) {
-  const [rec, team] = await Promise.all([leadRecord(id, viewerId), teamMembers()]);
+  const [rec, team, conversation, tags, fields] = await Promise.all([
+    leadRecord(id, viewerId),
+    teamMembers(),
+    leadConversation(id, viewerId),
+    tagChoices(),
+    customFieldsFor(id),
+  ]);
   if (!rec) return <NotInLeads />;
   if (rec.status === "removed") {
     return (
@@ -26,10 +33,13 @@ export async function LeadRecordView({ id, viewerId, variant }: { id: string; vi
   }
   return (
     <div className="flex flex-col gap-6">
-      <RecordHeader rec={rec} variant={variant} />
+      <RecordHeader rec={rec} variant={variant} tagChoices={tags} />
+      {conversation && <ConversationPanel personId={rec.card.id} conversation={conversation} />}
       <TasksPanel id={rec.card.id} tasks={rec.tasks} team={team} viewerId={viewerId} />
       <NotesPanel id={rec.card.id} notes={rec.notes} />
-      <DetailsPanel rec={rec} team={team} viewerId={viewerId} />
+      <DetailsPanel rec={rec} team={team} viewerId={viewerId} reach={conversation ? { email: conversation.composer.email, sms: conversation.composer.sms } : undefined}
+        fields={fields}
+      />
       <History rec={rec} />
     </div>
   );

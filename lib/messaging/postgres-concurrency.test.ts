@@ -1,7 +1,8 @@
 /**
  * What embedded Postgres can't show (it runs one transaction at a time): several servers sending
- * at once never send a message twice (FOR UPDATE SKIP LOCKED), and two texts from a new number
- * arriving together make one lead (the advisory lock). Runs only against a real, throwaway Postgres:
+ * at once never send a message twice (FOR UPDATE SKIP LOCKED), two texts from a new number
+ * arriving together make one lead (the advisory lock), and two servers starting a HighLevel
+ * import together start one (a unique index on running runs). Runs only against a real, throwaway Postgres:
  *
  *   TEST_DATABASE_URL=postgres://localhost:5499/spiral_test npm test
  *
@@ -11,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openPostgres } from "@/lib/db/drivers";
 import { runMigrations } from "@/lib/db/migrate";
 import type { Db } from "@/lib/db/types";
+import { startRun } from "@/lib/highlevel/run";
 import { receiveSms } from "./inbound";
 import { dispatch, queueMessage, type DispatchDeps } from "./outbox";
 import type { EmailProvider, OutgoingEmail } from "./providers";
@@ -83,6 +85,16 @@ describe.skipIf(!safe)("on a real Postgres", () => {
     expect(results.map((r) => r.status)).toEqual(["stored", "stored"]);
     expect(await a.query("select count(*)::int as n from spiral.people where phone = '9175550177'")).toEqual([{ n: 1 }]);
     expect(results[0].personId).toBe(results[1].personId);
+  });
+
+  it("two servers starting a HighLevel import at once start one", async () => {
+    const results = await Promise.all([startRun(a, "preview", null), startRun(b, "preview", null), startRun(c, "preview", null)]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok).map((r) => (r.ok ? "" : r.error))).toEqual([
+      "HighLevel is being read right now. Wait for it to finish.",
+      "HighLevel is being read right now. Wait for it to finish.",
+    ]);
+    expect(await a.query("select count(*)::int as n from spiral.highlevel_runs where status = 'running'")).toEqual([{ n: 1 }]);
   });
 
   it("the same webhook delivered twice at once is stored once", async () => {

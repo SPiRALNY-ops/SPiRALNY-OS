@@ -1,0 +1,48 @@
+/**
+ * How the conversation reads, worked out apart from the components so it's tested on its own:
+ * runs of automated messages fold into one line, and calls are worded by how they went.
+ */
+import type { ConversationMessage } from "./view";
+
+/** This many automated emails or texts in a row fold into one line ("8 automated emails"). */
+const FOLD_AT = 3;
+
+/** Runs of automated messages in a row, folded; everything else on its own. */
+export function groupAutomated(list: ConversationMessage[]): ConversationMessage[][] {
+  const out: ConversationMessage[][] = [];
+  for (const m of list) {
+    const last = out.at(-1);
+    if (m.automated && last?.[0].automated) last.push(m);
+    else out.push([m]);
+  }
+  return out.flatMap((g) => (g[0].automated && g.length < FOLD_AT ? g.map((m) => [m]) : [g]));
+}
+
+/** "2 min 5 s", "45 s". */
+export function callLength(seconds: number | null): string | null {
+  if (seconds === null || seconds <= 0) return null;
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return m ? `${m} min${s ? ` ${s} s` : ""}` : `${s} s`;
+}
+
+/** How a call went, in words: "Call, 2 min 5 s", "Missed call", "No answer". */
+export function callLabel(m: Pick<ConversationMessage, "direction" | "call">): string {
+  const len = callLength(m.call?.seconds ?? null);
+  switch (m.call?.result) {
+    case "answered":
+      return len ? `Call, ${len}` : "Call";
+    case "no_answer":
+      return m.direction === "in" ? "Missed call" : "No answer";
+    case "busy":
+      return m.direction === "in" ? "Missed call (busy)" : "Busy";
+    case "voicemail":
+      return m.direction === "in" ? "Missed call, went to voicemail" : "Left a voicemail";
+    case "failed":
+      return "Call didn't go through";
+    case "canceled":
+      return m.direction === "in" ? "Missed call (they hung up)" : "Call canceled";
+    default:
+      return len ? `Call, ${len}` : "Call";
+  }
+}

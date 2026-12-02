@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { FieldsSection } from "@/components/settings/fields-section";
+import { HighLevelSection } from "@/components/settings/highlevel-section";
 import { OptOutsSection } from "@/components/settings/opt-outs-section";
 import { ProfileSection } from "@/components/settings/profile-section";
 import { SendingSection } from "@/components/settings/sending-section";
@@ -13,6 +14,10 @@ import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { allTags } from "@/lib/leads/messaging";
 import { listFieldDefs } from "@/lib/leads/custom-fields";
+import { highLevelConfig } from "@/lib/highlevel/server";
+import { highLevelStatus, type HighLevelStatus } from "@/lib/highlevel/status";
+import { momentIn } from "@/lib/leads/moment";
+import { storageFromEnv } from "@/lib/storage";
 import { listOptOuts, listTemplates, readProfile } from "@/lib/messaging/admin";
 import { connections } from "@/lib/messaging/server";
 import { ceilingFrom, readSettings } from "@/lib/messaging/settings";
@@ -41,13 +46,14 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
   const optQ = (Array.isArray(sp.optq) ? sp.optq[0] : sp.optq) ?? "";
   const db = await getDb();
   const e = env();
-  const [settings, profile, templates, tags, fieldDefs, optOuts] = await Promise.all([
+  const [settings, profile, templates, tags, fieldDefs, optOuts, highLevel] = await Promise.all([
     readSettings(db),
     readProfile(db, user.id),
     listTemplates(db),
     allTags(db),
     listFieldDefs(db, { archived: true }),
     listOptOuts(db, { q: optQ, limit: 100 }),
+    highLevelStatus(db, { configured: Boolean(highLevelConfig()), storageReady: Boolean(storageFromEnv()) }),
   ]);
   const manager = user.role === "owner" || user.role === "opslabs";
   return (
@@ -60,6 +66,7 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
         canEdit={manager}
         production={e.NODE_ENV === "production"}
       />
+      <HighLevelSection status={highLevel} canEdit={manager} labels={timeLabels(highLevel, e.TIMEZONE)} />
       <ProfileSection profile={profile} email={user.email} />
       <TemplatesSection templates={templates} />
       <TagsSection tags={tags} canEdit={manager} />
@@ -67,6 +74,18 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
       <OptOutsSection data={optOuts} q={optQ} canRemove={manager} />
     </div>
   );
+}
+
+/** Every moment the HighLevel section names, worded on the server in New York time ("Today, 3:42 PM"). */
+function timeLabels(s: HighLevelStatus, timeZone: string): { at: Record<string, string>; day: Record<string, string> } {
+  const now = new Date();
+  const runs = [s.current, s.lastPreview, s.lastImport, s.lastChanges, s.failed];
+  const moments = [...runs.flatMap((r) => (r ? [r.startedAt, r.finishedAt, r.resumeAfter] : [])), s.firstImportAt].filter((x): x is string => Boolean(x));
+  const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone });
+  return {
+    at: Object.fromEntries(moments.map((m) => [m, momentIn(new Date(m), timeZone, now)])),
+    day: Object.fromEntries(moments.map((m) => [m, day.format(new Date(m))])),
+  };
 }
 
 function SettingsSkeleton() {

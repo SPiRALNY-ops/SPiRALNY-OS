@@ -130,7 +130,8 @@ function Note({ note }: { note: NoteItem }) {
       )}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span>
-          <span className="font-semibold text-foreground">{note.author}</span>, {note.when}
+          <span className="font-semibold text-foreground">{note.author}</span>
+          {note.from ? ` in ${note.from}` : ""}, {note.when}
           {note.edited ? " (edited)" : ""}
         </span>
         {note.mine && !saving && !editing && (

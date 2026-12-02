@@ -32,6 +32,7 @@ const ORIGIN: Record<string, string> = {
   website: "through a form on the website",
   manual: "added by hand",
   highlevel: "imported from HighLevel",
+  phone: "by texting Spiral NY",
 };
 
 const pill =

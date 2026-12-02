@@ -2,14 +2,14 @@
 
 import { startTransition, useEffect, useRef, useState } from "react";
 import { markConversationRead } from "@/app/(os)/leads/message-actions";
+import { groupAutomated } from "@/lib/messaging/conversation-format";
 import type { Conversation } from "@/lib/messaging/view";
 import type { Channel } from "@/lib/messaging/types";
 import { Composer } from "./composer";
-import { MessageItem } from "./message-item";
+import { AutomatedRun, MessageItem } from "./message-item";
 
 /** How many of the latest messages show before "Show earlier messages". */
 const RECENT = 12;
-
 /**
  * Every email and text with this lead, oldest at the top, newest just above the composer. Opening
  * it marks what they sent as read.
@@ -34,9 +34,9 @@ export function ConversationPanel({ personId, conversation }: { personId: string
   }, [conversation.unread, personId]);
 
   // Answer on the channel they last wrote on; otherwise texts when they can get them.
-  const lastTheirs = [...messages].reverse().find((m) => m.direction === "in" && !m.isAutoReply);
+  const lastTheirs = [...messages].reverse().find((m) => m.direction === "in" && !m.isAutoReply && m.channel !== "call");
   const c = conversation.composer;
-  const defaultChannel: Channel = lastTheirs?.channel ?? (c.sms.address && !c.sms.blocked ? "sms" : "email");
+  const defaultChannel: Channel = (lastTheirs?.channel as Channel | undefined) ?? (c.sms.address && !c.sms.blocked ? "sms" : "email");
 
   return (
     <section aria-labelledby={`conversation-${personId}`} className="flex flex-col gap-3">
@@ -57,9 +57,7 @@ export function ConversationPanel({ personId, conversation }: { personId: string
             </button>
           )}
           <ol aria-label="Messages, oldest first" className="flex flex-col gap-4">
-            {shown.map((m) => (
-              <MessageItem key={m.id} m={m} />
-            ))}
+            {groupAutomated(shown).map((g) => (g.length === 1 ? <MessageItem key={g[0].id} m={g[0]} /> : <AutomatedRun key={g[0].id} messages={g} />))}
           </ol>
         </>
       )}

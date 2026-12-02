@@ -33,6 +33,15 @@ export function leadSource(stored: string): LeadSourceKey {
 }
 export const sourceLabel = (stored: string) => LEAD_SOURCES.find((s) => s.key === leadSource(stored))!.label;
 
+/** How a lead came into Spiral OS (people.origin), for the board's "Came in through" filter. */
+export const ORIGINS = [
+  { key: "website", label: "The website", chip: "From the website" },
+  { key: "highlevel", label: "HighLevel", chip: "From HighLevel" },
+  { key: "phone", label: "A text to Spiral NY", chip: "Texted Spiral NY" },
+  { key: "manual", label: "Added by hand", chip: "Added by hand" },
+] as const;
+export type OriginKey = (typeof ORIGINS)[number]["key"];
+
 export const STATES = ["NY", "GA"] as const;
 export type UsState = (typeof STATES)[number];
 export const STATE_LABELS: Record<UsState, string> = { NY: "New York", GA: "Georgia" };
@@ -105,6 +114,7 @@ export type Filters = {
   plan: Plan | null;
   source: LeadSourceKey | null;
   state: UsState | null;
+  origin: OriginKey | null;
   /** A user id, "me" or "none". */
   assigned: string | null;
 };
@@ -147,7 +157,17 @@ export type TaskItem = {
   done: { at: string; by: string; label: string } | null;
 };
 
-export type NoteItem = { id: string; body: string; author: string; mine: boolean; at: string; when: string; edited: boolean };
+export type NoteItem = {
+  id: string;
+  body: string;
+  author: string;
+  mine: boolean;
+  at: string;
+  when: string;
+  edited: boolean;
+  /** Written somewhere else and copied in ("HighLevel"). */
+  from?: string;
+};
 
 export type HistoryItem = {
   key: string;
@@ -157,10 +177,29 @@ export type HistoryItem = {
   /** Who did it: a person's name, "You", or "Spiral OS" for anything automatic. */
   actor: string;
   text: string;
-  /** Where it came from when it isn't Spiral OS itself (the website form, Instantly). */
+  /** Where it came from when it isn't Spiral OS itself (the website form, Instantly, HighLevel). */
   from?: string;
+  /** A form's answers, shown under the line on request. */
+  answers?: { label: string; value?: string; file?: { id: string; name: string } }[];
   kind: "stage" | "contact" | "note" | "task" | "edit" | "form" | "email" | "other";
 };
+
+export type AppointmentItem = {
+  id: string;
+  title: string;
+  calendar: string | null;
+  /** "Thu, Dec 3, 2:00 PM", worded on the server. */
+  when: string;
+  at: string;
+  minutes: number | null;
+  status: "booked" | "confirmed" | "showed" | "no_show" | "canceled";
+  upcoming: boolean;
+  location: string | null;
+  notes: string | null;
+  from: string | null;
+};
+
+export type FileItem = { id: string; name: string; contentType: string; size: number; label: string | null; image: boolean; when: string };
 
 export type LeadRecord = {
   status: "ok" | "removed";
@@ -175,6 +214,8 @@ export type LeadRecord = {
   notes: NoteItem[];
   tags: { id: string; name: string }[];
   history: HistoryItem[];
+  appointments: AppointmentItem[];
+  files: FileItem[];
 };
 
 export type ActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; id?: string; code?: string };

@@ -2,10 +2,11 @@ import { getSession, canSee } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
 import { attachmentSource, downloadHeaders } from "@/lib/leads/message-files";
 import { mailbox, twilioConfig } from "@/lib/messaging/server";
+import { storageFromEnv } from "@/lib/storage";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** One attachment, read from where it lives (Gmail for incoming email, Twilio for texted pictures). */
+/** One attachment, read from where it lives (Gmail for incoming email, Twilio for texted pictures, or Spiral OS's own copy). */
 export async function GET(_request: Request, ctx: RouteContext<"/api/leads/messages/[id]/attachments/[attachmentId]">) {
   const session = await getSession();
   if (session.status !== "signed-in" || !canSee(session.user, "leads")) return Response.json({ error: "Sign in to see this." }, { status: 401 });
@@ -30,5 +31,8 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/leads/messa
     if (!res.ok || !res.body) return Response.json({ error: "Twilio didn't send the picture." }, { status: 502 });
     return new Response(res.body, { headers: downloadHeaders(source.filename, res.headers.get("content-type") ?? source.contentType) });
   }
-  return Response.json({ error: "Stored files aren't readable on this server yet." }, { status: 501 });
+  const storage = storageFromEnv();
+  const bytes = storage ? await storage.get(source.path) : null;
+  if (!bytes) return Response.json({ error: storage ? "That file is missing." : "Stored files aren't readable on this server yet." }, { status: storage ? 404 : 501 });
+  return new Response(bytes, { headers: downloadHeaders(source.filename, source.contentType) });
 }

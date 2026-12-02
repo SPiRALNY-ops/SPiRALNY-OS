@@ -3,7 +3,7 @@
  * survives a refresh. Read on the server (the page) and built in the browser (the toolbar), always
  * from /leads itself: while a lead is open over the board the address is /leads/<id>.
  */
-import { LEAD_SOURCES, LIST_SORTS, PLANS, STAGE_KEYS, STATES, type Filters, type ListSort } from "./types";
+import { LEAD_SOURCES, LIST_SORTS, ORIGINS, PLANS, STAGE_KEYS, STATES, type Filters, type ListSort } from "./types";
 
 export type LeadsView = {
   view: "board" | "list";
@@ -31,6 +31,7 @@ export function parseLeadsParams(sp: Record<string, string | string[] | undefine
       plan: pick(one(sp.plan), PLANS),
       source: pick(one(sp.source), LEAD_SOURCES.map((s) => s.key)),
       state: pick(one(sp.state), STATES),
+      origin: pick(one(sp.from), ORIGINS.map((o) => o.key)),
       assigned: assigned === "me" || assigned === "none" || (assigned && UUID.test(assigned)) ? assigned : null,
     },
     sort: pick(one(sp.sort), LIST_SORTS.map((s) => s.key)) ?? "newest",
@@ -49,6 +50,7 @@ export function leadsHref(v: LeadsView, change: Partial<Omit<LeadsView, "filters
   if (f.plan) p.set("plan", f.plan);
   if (f.source) p.set("source", f.source);
   if (f.state) p.set("state", f.state);
+  if (f.origin) p.set("from", f.origin);
   if (f.assigned) p.set("assigned", f.assigned);
   if (next.view === "list" && next.sort !== "newest") p.set("sort", next.sort);
   if (next.limit > PAGE_SIZE) p.set("limit", String(next.limit));
@@ -56,7 +58,7 @@ export function leadsHref(v: LeadsView, change: Partial<Omit<LeadsView, "filters
   return qs ? `/leads?${qs}` : "/leads";
 }
 
-export const hasFilters = (f: Filters) => Boolean(f.q.trim() || f.plan || f.source || f.state || f.assigned);
+export const hasFilters = (f: Filters) => Boolean(f.q.trim() || f.plan || f.source || f.state || f.origin || f.assigned);
 
 /**
  * A lead's id from the /leads/<id> segment, or null if it isn't one. Next 16.4 can hand an

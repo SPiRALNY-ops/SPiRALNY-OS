@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { AlertCircle, Ban, Check, CheckCheck, Clock, Mail, MessageSquareText, Paperclip } from "lucide-react";
+import { AlertCircle, Ban, Bot, Check, CheckCheck, ChevronDown, Clock, Mail, MessageSquareText, Paperclip, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing } from "lucide-react";
 import { toast } from "sonner";
 import { cancelMessage, resendMessage } from "@/app/(os)/leads/message-actions";
+import { callLabel } from "@/lib/messaging/conversation-format";
+import type { Channel } from "@/lib/messaging/types";
 import type { ConversationMessage, StatusTone } from "@/lib/messaging/view";
 import { cn } from "@/lib/utils";
 import { useLeadAction } from "../use-lead-action";
@@ -34,21 +36,32 @@ export function MessageItem({ m }: { m: ConversationMessage }) {
   const mine = m.direction === "out";
   const notSent = m.status === "held" || m.status === "canceled";
   const [full, setFull] = useState(false);
+  // An automated email (a drip, a reminder) shows its first lines; the rest opens on request.
+  const long = m.automated && m.channel === "email" && !m.hasFullEmail && (m.text.length > 280 || m.text.split("\n").length > 4);
+  const [all, setAll] = useState(false);
   // An unconfirmed message may have gone out: "Send again" asks first, in place.
   const [confirming, setConfirming] = useState(false);
   const { pending, run } = useLeadAction();
-  const ChannelIcon = m.channel === "email" ? Mail : MessageSquareText;
+  const ChannelIcon = m.channel === "email" ? Mail : m.channel === "call" ? Phone : MessageSquareText;
+  const channelName = m.channel === "email" ? "Email" : m.channel === "call" ? "Call" : "Text";
 
   const resend = () => {
     if (m.status === "unknown" && !confirming) return setConfirming(true);
     setConfirming(false);
-    run(() => resendMessage({ messageId: m.id }), { onOk: (r) => reportSend(r, m.channel) });
+    run(() => resendMessage({ messageId: m.id }), { onOk: (r) => reportSend(r, m.channel as Channel) });
   };
+  const missed = m.channel === "call" && m.call?.result !== "answered" && m.call?.result !== null && m.call?.result !== undefined;
+  const CallIcon = missed ? PhoneMissed : m.direction === "in" ? PhoneIncoming : PhoneOutgoing;
   const cancel = () => run(() => cancelMessage({ messageId: m.id }), { onOk: () => toast("Canceled. It won't be sent.") });
 
   return (
     <li className={cn("flex flex-col gap-1", mine ? "items-end" : "items-start")}>
-      {m.isAutoReply ? (
+      {m.channel === "call" ? (
+        <p className={cn("inline-flex max-w-[90%] items-center gap-2 rounded-full border bg-card px-3.5 py-1.5 text-sm", missed && "border-dashed")}>
+          <CallIcon aria-hidden className={cn("size-4 shrink-0", missed ? "text-muted-foreground" : "text-foreground")} />
+          <span className="font-semibold">{callLabel(m)}</span>
+        </p>
+      ) : m.isAutoReply ? (
         <p className="max-w-[90%] rounded-xl border border-dashed px-3 py-2 text-sm text-muted-foreground">
           <span className="font-semibold">Automatic reply</span>
           {m.subject ? `: ${m.subject}` : ""}
@@ -66,7 +79,17 @@ export function MessageItem({ m }: { m: ConversationMessage }) {
       ) : (
         <div className={cn("w-full max-w-[92%] rounded-xl border p-3.5 text-sm", mine ? "bg-secondary" : "bg-card", notSent && "border-dashed")}>
           {m.subject && <p className="mb-1.5 font-semibold break-words">{m.subject}</p>}
-          <p className="break-words whitespace-pre-wrap">{m.text}</p>
+          <p className={cn("break-words whitespace-pre-wrap", long && !all && "line-clamp-4")}>{m.text}</p>
+          {long && (
+            <button
+              type="button"
+              aria-expanded={all}
+              onClick={() => setAll((v) => !v)}
+              className="mt-1 inline-flex min-h-6 items-center text-xs font-semibold text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              {all ? "Show less" : "Show all"}
+            </button>
+          )}
           {m.hasFullEmail && (
             <div className="mt-2">
               <button
@@ -89,7 +112,15 @@ export function MessageItem({ m }: { m: ConversationMessage }) {
 
       {m.attachments.length > 0 && (
         <ul className={cn("flex max-w-[92%] flex-wrap gap-1.5", mine && "justify-end")}>
-          {m.attachments.map((a) => (
+          {m.attachments.map((a) =>
+            a.contentType.startsWith("audio/") ? (
+              <li key={a.id} className="w-full max-w-sm">
+                {/* A call's recording plays in place. */}
+                <audio controls preload="none" src={`/api/leads/messages/${m.id}/attachments/${a.id}`} className="h-10 w-full" aria-label={a.filename}>
+                  <a href={`/api/leads/messages/${m.id}/attachments/${a.id}`}>{a.filename}</a>
+                </audio>
+              </li>
+            ) : (
             <li key={a.id}>
               <a
                 href={`/api/leads/messages/${m.id}/attachments/${a.id}`}
@@ -100,21 +131,22 @@ export function MessageItem({ m }: { m: ConversationMessage }) {
                 {kb(a.size) && <span className="shrink-0 font-normal text-muted-foreground">{kb(a.size)}</span>}
               </a>
             </li>
-          ))}
+            ),
+          )}
         </ul>
       )}
 
       <p className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-0.5 px-1 text-xs text-muted-foreground", mine && "justify-end")}>
         <span className="inline-flex items-center gap-1">
           <ChannelIcon aria-hidden className="size-3.5" />
-          <span className="sr-only">{m.channel === "email" ? "Email" : "Text"} </span>
+          <span className="sr-only">{channelName} </span>
           {m.unread && <span aria-label="New" className="size-2 rounded-full bg-brand" />}
           <span>
             {m.who}
-            {m.via === "gmail" ? " (in Gmail)" : ""}, {m.when}
+            {m.via === "gmail" ? " (in Gmail)" : m.via === "highlevel" && m.who !== "HighLevel" ? " (in HighLevel)" : ""}, {m.when}
           </span>
         </span>
-        <StatusLine m={m} />
+        {m.channel !== "call" && <StatusLine m={m} />}
       </p>
 
       {(m.note || m.canResend || m.canCancel) && (
@@ -142,6 +174,47 @@ export function MessageItem({ m }: { m: ConversationMessage }) {
             </button>
           )}
         </div>
+      )}
+    </li>
+  );
+}
+
+/**
+ * Several automated emails or texts in a row (a HighLevel drip, reminders) as one line that opens
+ * to show them, so the people writing to each other stay easy to follow.
+ */
+export function AutomatedRun({ messages }: { messages: ConversationMessage[] }) {
+  const [open, setOpen] = useState(false);
+  const emails = messages.filter((m) => m.channel === "email").length;
+  const what = emails === messages.length ? "automated emails" : emails === 0 ? "automated texts" : "automated messages";
+  const fromHl = messages.every((m) => m.via === "highlevel");
+  const first = messages[0].when;
+  const last = messages.at(-1)!.when;
+  return (
+    <li className="flex flex-col items-end gap-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex min-h-8 max-w-[92%] items-center gap-2 rounded-full border border-dashed bg-card px-3.5 py-1 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <Bot aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <span>
+          <span className="font-semibold">
+            {messages.length} {what}
+          </span>
+          <span className="text-muted-foreground">
+            {fromHl ? " from HighLevel" : ""}, {first} to {last}
+          </span>
+        </span>
+        <ChevronDown aria-hidden className={cn("size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-180")} />
+      </button>
+      {open && (
+        <ol aria-label={`${messages.length} ${what}`} className="flex w-full flex-col gap-4">
+          {messages.map((m) => (
+            <MessageItem key={m.id} m={m} />
+          ))}
+        </ol>
       )}
     </li>
   );

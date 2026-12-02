@@ -6,6 +6,8 @@ const CHECK_EVERY_MS = 10 * 60 * 1000;
 const FORMS_EVERY_MS = 60 * 1000;
 /** How often it sends what's due and reads new email (Leads' conversations). */
 const MESSAGES_EVERY_MS = 20 * 1000;
+/** How often it carries the HighLevel import forward (and, every 10 minutes, checks for changes). */
+const HIGHLEVEL_EVERY_MS = 60 * 1000;
 
 /**
  * The daily schedule, run inside the web server (started from instrumentation.ts):
@@ -13,7 +15,9 @@ const MESSAGES_EVERY_MS = 20 * 1000;
  *  - then every 10 minutes ask /api/cron/sync?when=due, which starts the day's
  *    sync once it's past 6 AM in New York and today's hasn't run;
  *  - every minute ask /api/cron/sync?only=forms, which stores new form entries (new leads);
- *  - and every 20 seconds ask /api/cron/messages, which sends what's due and reads new email.
+ *  - every 20 seconds ask /api/cron/messages, which sends what's due and reads new email;
+ *  - and every minute ask /api/cron/highlevel, which carries the HighLevel import forward and
+ *    checks HighLevel for changes every 10 minutes (read-only) until Spiral NY cancels it.
  * Asking repeatedly (instead of firing at one fixed minute) means a restart or
  * deploy at the wrong moment never skips a day.
  */
@@ -66,6 +70,19 @@ export function startScheduler(): void {
     }
   };
 
+  let highLevelBusy = false;
+  const checkHighLevel = async () => {
+    if (highLevelBusy) return;
+    highLevelBusy = true;
+    try {
+      await callSelf("/api/cron/highlevel", 90_000);
+    } catch {
+      // Tried again in a minute; the route logs real failures itself.
+    } finally {
+      highLevelBusy = false;
+    }
+  };
+
   const boot = async (attempt = 1): Promise<void> => {
     try {
       const res = await callSelf("/api/cron/warm");
@@ -80,6 +97,7 @@ export function startScheduler(): void {
     setInterval(() => void checkDue(), CHECK_EVERY_MS).unref();
     setInterval(() => void checkForms(), FORMS_EVERY_MS).unref();
     setInterval(() => void checkMessages(), MESSAGES_EVERY_MS).unref();
+    setInterval(() => void checkHighLevel(), HIGHLEVEL_EVERY_MS).unref();
   };
   setTimeout(() => void boot(), 1500).unref();
 }

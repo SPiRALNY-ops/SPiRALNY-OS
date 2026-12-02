@@ -7,7 +7,7 @@ import { LoaderCircle, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { hasFilters, leadsHref, type LeadsView } from "@/lib/leads/params";
-import { LEAD_SOURCES, PLAN_LABELS, PLANS, STATE_LABELS, STATES, type Filters, type Person } from "@/lib/leads/types";
+import { LEAD_SOURCES, ORIGINS, PLAN_LABELS, PLANS, STATE_LABELS, STATES, type Filters, type Person } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
 import { AddLeadDialog } from "./add-lead-dialog";
 import { AutoRefresh } from "./auto-refresh";
@@ -138,17 +138,19 @@ const assignedLabel = (value: string, team: Person[], viewerId: string) =>
 /** Plan, source, state and who it's assigned to; each choice applies at once. */
 function FilterMenu({ view, team, onChange }: { view: LeadsView; team: Person[]; onChange: (href: string) => void }) {
   const f = view.filters;
-  const count = [f.plan, f.source, f.state, f.assigned].filter(Boolean).length;
+  const count = [f.plan, f.source, f.state, f.origin, f.assigned].filter(Boolean).length;
   const set = (change: Partial<Filters>) => onChange(leadsHref(view, { filters: change, limit: 0 }));
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="outline" className="relative shrink-0 max-sm:size-9 max-sm:px-0" aria-label={count ? `Filters, ${count} on` : "Filters"}>
+        <Button variant="outline" className="relative shrink-0 max-sm:size-9 max-sm:px-0">
           <SlidersHorizontal aria-hidden />
           <span className="max-sm:sr-only">Filters</span>
+          {/* The spoken name is what's shown ("Filters 2"), plus " on". */}
           {count > 0 && (
-            <span aria-hidden className="rounded-full bg-primary px-1.5 text-xs text-primary-foreground max-sm:absolute max-sm:-top-1 max-sm:-right-1">
+            <span className="rounded-full bg-primary px-1.5 text-xs text-primary-foreground max-sm:absolute max-sm:-top-1 max-sm:-right-1">
               {count}
+              <span className="sr-only"> on</span>
             </span>
           )}
         </Button>
@@ -176,6 +178,14 @@ function FilterMenu({ view, team, onChange }: { view: LeadsView; team: Person[];
             {STATES.map((s) => (
               <option key={s} value={s}>
                 {STATE_LABELS[s]}
+              </option>
+            ))}
+          </FilterSelect>
+          <FilterSelect label="Came in through" value={f.origin ?? ""} onChange={(v) => set({ origin: (v || null) as Filters["origin"] })}>
+            <option value="">Any way</option>
+            {ORIGINS.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
               </option>
             ))}
           </FilterSelect>
@@ -219,6 +229,7 @@ function ActiveFilters({ view, team, viewerId, onChange }: { view: LeadsView; te
   if (f.plan) chips.push({ key: "plan", label: PLAN_LABELS[f.plan] });
   if (f.source) chips.push({ key: "source", label: LEAD_SOURCES.find((s) => s.key === f.source)!.label });
   if (f.state) chips.push({ key: "state", label: STATE_LABELS[f.state] });
+  if (f.origin) chips.push({ key: "origin", label: ORIGINS.find((o) => o.key === f.origin)!.chip });
   if (f.assigned) chips.push({ key: "assigned", label: assignedLabel(f.assigned, team, viewerId) });
   const clear = (key: keyof Filters) => onChange(leadsHref(view, { filters: { [key]: key === "q" ? "" : null }, limit: 0 }));
   return (
@@ -239,7 +250,7 @@ function ActiveFilters({ view, team, viewerId, onChange }: { view: LeadsView; te
       <li>
         <button
           type="button"
-          onClick={() => onChange(leadsHref(view, { filters: { q: "", plan: null, source: null, state: null, assigned: null }, limit: 0 }))}
+          onClick={() => onChange(leadsHref(view, { filters: { q: "", plan: null, source: null, state: null, origin: null, assigned: null }, limit: 0 }))}
           className="rounded-full px-2 py-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
         >
           Clear all

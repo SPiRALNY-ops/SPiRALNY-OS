@@ -58,6 +58,10 @@ export function DetailsPanel({
   const [problem, setProblem] = useState<{ error: string; id?: string } | null>(
     null,
   );
+  // Fields with nothing in them wait behind "Show empty fields", so what's known reads at a glance.
+  const [showEmpty, setShowEmpty] = useState(false);
+  const filled = fields.filter((f) => f.value);
+  const empty = fields.filter((f) => !f.value);
   return (
     <section
       aria-labelledby={`details-${c.id}`}
@@ -170,12 +174,28 @@ export function DetailsPanel({
             <span className="text-muted-foreground">Not yet</span>
           )}
         </Row>
-        {fields.map((f) => (
-          <CustomFieldRow key={f.key} id={c.id} field={f} />
-        ))}
         {reach && c.email && <OptOutRow id={c.id} channel="email" info={reach.email} />}
         {reach && c.phone && <OptOutRow id={c.id} channel="sms" info={reach.sms} />}
+        {filled.map((f) => (
+          <CustomFieldRow key={f.key} id={c.id} field={f} />
+        ))}
+        {showEmpty &&
+          empty.map((f) => (
+            <CustomFieldRow key={f.key} id={c.id} field={f} />
+          ))}
       </dl>
+      {empty.length > 0 && (
+        <button
+          type="button"
+          aria-expanded={showEmpty}
+          onClick={() => setShowEmpty((v) => !v)}
+          className="inline-flex min-h-6 items-center self-start text-sm font-semibold text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {showEmpty
+            ? "Hide empty fields"
+            : `Show ${empty.length} empty ${empty.length === 1 ? "field" : "fields"}`}
+        </button>
+      )}
     </section>
   );
 }

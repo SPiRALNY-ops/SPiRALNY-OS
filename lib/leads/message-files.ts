@@ -54,12 +54,19 @@ export async function attachmentSource(db: Tx, messageId: string, attachmentId: 
   return null;
 }
 
-/** Headers for a file download: its name, its type, and a sandbox so it never runs as a page. */
-export function downloadHeaders(filename: string, contentType: string): Record<string, string> {
+/** Pictures a browser can show safely in an <img> (never SVG, which can carry script). */
+const INLINE_IMAGES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+
+/**
+ * Headers for a file download: its name, its type, and a sandbox so it never runs as a page. A
+ * picture can be shown in place (`inline`, for a thumbnail); anything else always downloads.
+ */
+export function downloadHeaders(filename: string, contentType: string, opts: { inline?: boolean } = {}): Record<string, string> {
   const safe = filename.replace(/[\r\n"\\]/g, "_");
+  const inline = opts.inline && INLINE_IMAGES.has(contentType);
   return {
     "content-type": contentType || "application/octet-stream",
-    "content-disposition": `attachment; filename="${safe.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    "content-disposition": `${inline ? "inline" : "attachment"}; filename="${safe.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
     "content-security-policy": "sandbox",
     "x-content-type-options": "nosniff",
     "cache-control": "private, no-store",

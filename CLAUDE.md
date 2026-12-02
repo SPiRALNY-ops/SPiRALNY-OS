@@ -118,6 +118,39 @@ With Cache Components: anything that reads cookies, search params or the databas
   remote images off), `/inbox` (`components/inbox/`, list + conversation; sidebar unread count), `/settings`
   (`components/settings/`: sending switches, your alert cell and signature, templates, tags, lead fields,
   opt-outs). Imports and syncs must never send: anything they do is emitted with `replay: false` (R3).
+- HighLevel import (Leads v2 R2): read-only. `lib/sources/highlevel.ts` sends only GET plus POST `/contacts/search`
+  (anything else throws `HighLevelRefused`), paces 8 a second (each parallel request takes its own slot), waits out a
+  429, stops at 20,000 requests left today (`HighLevelBudgetError` → the run pauses until the window resets), and
+  downloads files only from HighLevel's own hosts and paths (the token only to its API host; a call's recording via
+  `recordingUrl`, GET `.../messages/{id}/locations/{loc}/recording`, never the carrier's api.twilio.com address). Env: `GHL_PRIVATE_TOKEN`,
+  `GHL_LOCATION_ID`. `lib/highlevel/`: `rules.ts` (client-safe: key tags, reasons), `map.ts` (pure rules: secrets
+  never kept, field targets, opt-out channels, plan, facts → reasons → placement, messages, appointments), `store.ts`
+  (idempotent writes keyed by HighLevel ids), `run.ts` (runs in resumable slices, one at a time: a lease plus a unique
+  index; phases reference → contacts → signals (forms, opps, events, texts, a year of email) → reasons → people (6
+  contacts read side by side) → messages → records → files → finish; a save never overwrites a Stop), `server.ts`
+  (in-process worker via `after()`, `highLevelTick` for `/api/cron/highlevel`, every minute from the scheduler: carries
+  a run on and starts a change check every 10 minutes once `highlevel_changes_since` exists), `status.ts` (Settings),
+  `archive.ts` (CSV, formula-safe cells). Who comes across: an email or phone and a form, appointment (or HighLevel's
+  appointment-confirmation email), opportunity, key tag, a text or call to Spiral NY (not a STOP alone) or a message
+  sent by hand; HighLevel's "last activity" alone never counts (vendors and spam email info@), and Spiral NY's own
+  addresses never come across (`isOwnAddress`: the team, HighLevel users, info@/support@-style inboxes on its
+  domains; an agent's name@spiralny.com does). Placement: agents →
+  Signed; opted out of email and texts, lost, or nothing in 182 days → Not interested; met → Thinking it over; in
+  touch or booked → Contacted; else New. People already in Leads keep their stage (an agent moves to Signed) and their
+  hand-edited fields. Imported messages arrive read with the conversation marked done; HighLevel threadIds are never
+  stored as `thread_key` (replies start a new Gmail thread); automated emails keep text only. Opt-outs: a channel newly
+  blocked in HighLevel is added (reason `imported`); one HighLevel lifts is removed only if it was `imported`. Data:
+  `0012_highlevel.sql` (highlevel_contacts = archive + facts + reasons, highlevel_runs, highlevel_file_queue,
+  highlevel_submissions, appointments, files; lead_notes source/external_id/author_name; messages call_seconds,
+  call_result, imported_at; lead_events `imported`). UI: Settings → "Moving off HighLevel" (preview → "Bring them
+  over" → keeping up; Stop, Carry on, "Read everything again" = a full import that adds only what's missing and
+  refreshes texts/statuses; totals counted from the records, files from the queue), board filter `?from=highlevel`,
+  record Appointments and Files panels, calls (recordings play in place) and folded automated runs (3+ in a row, in the
+  conversation and the history; long automated emails clamp to 4 lines), form answers under history lines, empty
+  custom fields behind "Show N empty fields". Files are queued for every message that carries them, new or copied
+  before; a refused address fails at once (no retries).
+  `lib/storage` = file bytes (`.data/files` locally; production returns null until Supabase Storage is added, and
+  copies wait). Never stored: "Create your Password" or any field/answer named like a password, PIN or SSN.
 - `app/sign-in/` — Supabase email + password sign-in (team logins land on Leads, Marcel and OpsLabs on
   Analytics). `proxy.ts` refreshes the session (`getClaims`) and lets Server Action POSTs through when signed
   out (the action's own `requireUser()` redirects; a proxy redirect would hand the page HTML).
@@ -174,6 +207,6 @@ With Cache Components: anything that reads cookies, search params or the databas
 - `npm run typecheck`, `npm run build`
 - `npm run ui:check` (Analytics) and `npm run ui:leads` (Leads, Inbox, Settings: every width and theme; the team's
   day end to end, Settings, a conversation and the Inbox, which write "UI check …" data, so only against
-  localhost) — real headless Chrome, no packages
+  localhost; part 7 checks what HighLevel brought over, read-only) — real headless Chrome, no packages
 - `DATABASE_URL=… npm run db:migrate` — apply migrations to Supabase
 - `DATABASE_URL=… npm run grant -- <email> <owner|team|opslabs> ["Name"]` — give a Supabase Auth user access

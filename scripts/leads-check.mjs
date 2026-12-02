@@ -18,6 +18,9 @@
  *     a template, scheduling and canceling, tags, stopping and allowing texts.
  *  6. The Inbox (only against localhost): a text comes in (the dev-only simulator), it waits under
  *     Needs reply with the sidebar's count, opening it marks it read, Mark done, and the phone layout.
+ *  7. HighLevel (read-only; needs people already brought over): Settings says what came across, the
+ *     "Came in through: HighLevel" filter, and an imported lead's record (its history line, folded
+ *     automated emails, calls, appointments, form answers) at every width. Never starts an import.
  * And the browser saw no console errors, exceptions or failed requests. Exits 1 if anything fails.
  * PARTS=2 runs only some parts.
  */
@@ -26,7 +29,7 @@ import { launchChrome, sleep } from "./lib/chrome.mjs";
 const BASE = (process.env.BASE ?? "http://localhost:3000").replace(/\/$/, "");
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE);
 const WIDTHS = [360, 390, 768, 1024, 1280, 1440];
-const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6").split(",").map((s) => s.trim()));
+const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7").split(",").map((s) => s.trim()));
 const part = (n) => PARTS.has(String(n));
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -118,10 +121,13 @@ try {
     someLead = await p.eval(`document.querySelector('main a[href^="/leads/"]')?.getAttribute("href") ?? null`);
     await open("/inbox?f=all");
     const someConversation = await p.eval(`document.querySelector('main a[href^="/inbox/"]')?.getAttribute("href") ?? null`);
+    await open("/leads?view=list&from=highlevel&sort=name");
+    const imported = await p.eval(`document.querySelector('main a[href^="/leads/"]')?.getAttribute("href") ?? null`);
     const pages = [
       { path: "/leads", view: "Board" },
       { path: "/leads?view=list", view: "List" },
       ...(someLead ? [{ path: someLead, view: null }] : []),
+      ...(imported ? [{ path: imported, view: null }] : []),
       { path: "/inbox?f=all", view: null },
       ...(someConversation ? [{ path: someConversation, view: null }] : []),
       { path: "/settings", view: null },
@@ -363,6 +369,11 @@ try {
     await type('textarea[id^="body-"]', "Hi {{first_name}}, do you have 10 minutes today?");
     check("the composer counts the text's length", await p.eval(`document.body.innerText.includes("characters, 1 text")`));
     await click('form[aria-label^="Write to"] button[type=submit]', "Send");
+    // After 8 PM or before 9 AM in New York the composer asks first (quiet hours for texts).
+    if (await p.waitFor(`!!${find("button", "Send now anyway")}`, 4000)) {
+      check("in quiet hours, the composer asks before texting (send in the morning, or now anyway)", await p.eval(`!!${find("button", "Send at ")}`));
+      await click("button", "Send now anyway");
+    }
     check("a text is kept, marked Not sent, with the reason", await waitText("Sending texts is switched off, so nothing was sent."));
     check("merge fields are filled in", await waitText("Hi UI, do you have 10 minutes today?"));
 
@@ -390,6 +401,8 @@ try {
     check("and taken off again", await p.waitFor(`document.body.innerText.includes("took off the tag “UI check tag ${stamp}”")`));
 
     if (part(4)) {
+      // An empty field waits behind "Show … empty fields".
+      if (!(await p.eval(`!!${find("button", "Edit ui check field")}`))) await click("button", "empty field");
       await click("button", "Edit ui check field");
       await type(`#field-ui_check_field-${convoId}`, "Met at the open house");
       await click(`form button[type=submit]`, "Save");
@@ -431,6 +444,57 @@ try {
     await open(`/inbox/${convoId}`);
     check("phone: a conversation is its own page with a way back", await p.eval(`!!${find("a", "All conversations")} && !document.querySelector('main input[type=search]')?.getBoundingClientRect().width`));
     await p.viewport(1280);
+  }
+
+  // 7. HighLevel: what came across, read-only.
+  if (part(7)) {
+    await p.viewport(1440);
+    await open("/settings");
+    const section = await p.eval(`document.getElementById("highlevel")?.closest("section")?.innerText ?? ""`);
+    check("Settings has the HighLevel section", section.includes("Moving off HighLevel"));
+    await click("summary", "How it decides");
+    const rules = await p.eval(`document.getElementById("highlevel")?.closest("section")?.innerText ?? ""`);
+    check("its rules say who comes across and that passwords are never copied", rules.includes("Who comes across") && rules.includes("passwords, which are never copied") && !/password:/i.test(rules));
+    const running = /Step \d+ of \d+|Paused/.test(section);
+    if (!running && /brought over on/.test(section)) {
+      check("it says when people were brought over, and that it keeps checking", section.includes("Keeping up until HighLevel is cancelled"));
+      check("the archive download is there", await p.eval(`!!document.querySelector('a[href="/api/leads/highlevel-archive"]')`));
+    }
+    await open("/leads?view=list&from=highlevel");
+    const brought = await p.eval(`!!document.querySelector('main a[href^="/leads/"]')`);
+    if (!brought) {
+      check("HighLevel people on the board (skipped: none yet; bring them over in Settings first)", true);
+    } else {
+      check("the filter shows its chip", await p.eval(`[...document.querySelectorAll('ul[aria-label="Filters on"] button')].some((b) => b.innerText.includes("From HighLevel"))`));
+      // The record of someone with a history in HighLevel: their texts and calls.
+      const href = await p.eval(`(async () => {
+        const links = [...new Set([...document.querySelectorAll('main a[href^="/leads/"]')].map((a) => a.getAttribute("href")))].slice(0, 40);
+        return links;
+      })()`);
+      let rich = null;
+      for (const h of href) {
+        await open(h);
+        const t = await p.eval(`document.querySelector("main")?.innerText ?? ""`);
+        if (t.includes("brought them over from HighLevel") && /automated emails from HighLevel|Call|Missed call/.test(t)) {
+          rich = h;
+          break;
+        }
+      }
+      check("an imported lead shows where it came from and its HighLevel conversation", Boolean(rich));
+      if (rich) {
+        const folded = await p.eval(`!!${find("button", "automated")}`);
+        if (folded) {
+          await click("button", "automated");
+          check("a run of automated emails opens to show them", await p.waitFor(`document.querySelector('ol[aria-label*="automated"]')?.children.length > 2`));
+        }
+        for (const width of [360, 1024]) {
+          await p.viewport(width);
+          await open(rich);
+          const o = await p.eval(OVERFLOW);
+          check(`the imported lead at ${width}px: no sideways scroll`, o.sideways <= 0 && !o.bad.length, o.bad.join(","));
+        }
+      }
+    }
   }
 
   // Cleanup: the test lead and the test template.

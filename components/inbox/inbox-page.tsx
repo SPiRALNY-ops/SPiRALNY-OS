@@ -48,9 +48,10 @@ async function InboxContent({ searchParams, params }: { searchParams: SP; params
   const back = `/inbox${inboxQuery(view)}`;
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)] lg:items-start">
+    // One column below lg that can't grow past the screen: the filter chips scroll inside it instead.
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)] lg:items-start">
       <AutoRefresh />
-      <div className={selected ? "hidden lg:block" : undefined}>
+      <div className={selected ? "hidden min-w-0 lg:block" : "min-w-0"}>
         <InboxList data={data} view={view} selected={selected} />
       </div>
       <section aria-label="Conversation" className={selected ? undefined : "hidden lg:block"}>
@@ -101,7 +102,7 @@ async function InboxContent({ searchParams, params }: { searchParams: SP; params
 
 function InboxSkeleton() {
   return (
-    <div aria-busy="true" aria-label="Loading the Inbox" className="grid gap-6 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)]">
+    <div aria-busy="true" aria-label="Loading the Inbox" className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)]">
       <div className="flex flex-col gap-2">
         <Skeleton className="h-9 w-full rounded-full" />
         {Array.from({ length: 6 }, (_, i) => (

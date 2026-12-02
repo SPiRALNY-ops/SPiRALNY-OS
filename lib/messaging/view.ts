@@ -7,9 +7,12 @@ export type StatusTone = "ok" | "pending" | "bad" | "muted";
 
 export type ConversationAttachment = { id: string; filename: string; contentType: string; size: number };
 
+export type CallResult = "answered" | "no_answer" | "busy" | "voicemail" | "failed" | "canceled";
+
 export type ConversationMessage = {
   id: string;
-  channel: Channel;
+  /** Calls appear too (copied from HighLevel; Twilio Voice later). */
+  channel: Channel | "call";
   direction: "in" | "out";
   status: MessageStatus;
   /** "Delivered", "Scheduled for Thu, Dec 3, 9:00 AM", "Not sent"; empty for incoming. */
@@ -21,8 +24,12 @@ export type ConversationMessage = {
   when: string;
   /** "You", "Marcel Bellucci", "Spiral OS" (an automation), or the lead's name. */
   who: string;
-  /** For email sent from Gmail itself rather than Spiral OS. */
-  via: "gmail" | null;
+  /** Where it was written when that wasn't Spiral OS: Gmail itself, or HighLevel (copied over). */
+  via: "gmail" | "highlevel" | null;
+  /** Sent by an automation or as a newsletter (several in a row fold into one line). */
+  automated: boolean;
+  /** A call's length and how it went. */
+  call: { seconds: number | null; result: CallResult | null } | null;
   subject: string | null;
   text: string;
   hasFullEmail: boolean;

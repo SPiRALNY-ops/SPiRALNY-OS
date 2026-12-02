@@ -13,11 +13,13 @@ import { leadFields, type LeadField } from "./custom-fields";
 import { readInbox, unreadConversations, type InboxData } from "./inbox";
 import type { InboxView } from "@/lib/messaging/inbox-params";
 import { daysBetween, dayLabel, displayName, dueLabel, momentLabel } from "./format";
-import { buildHistory, type EventRow, type FormRow, type InstantlyRow, type MessageRow } from "./history";
+import { buildHistory, type EventRow, type FormRow, type HighLevelFormRow, type InstantlyRow, type MessageRow } from "./history";
 import {
   leadSource,
   STAGES,
+  type AppointmentItem,
   type BoardData,
+  type FileItem,
   type Filters,
   type Headline,
   type LeadCard,
@@ -136,6 +138,7 @@ function filterSql(f: Filters, viewerId: string, start = 1): { where: string; pa
     else add((n) => `p.source = ${n}`, f.source);
   }
   if (f.state) add((n) => `p.state = ${n}`, f.state);
+  if (f.origin) add((n) => `p.origin = ${n}`, f.origin);
   if (f.assigned === "none") parts.push("p.assigned_to is null");
   else if (f.assigned === "me") add((n) => `p.assigned_to = ${n}::uuid`, viewerId);
   else if (f.assigned) add((n) => `p.assigned_to = ${n}::uuid`, f.assigned);
@@ -151,7 +154,7 @@ export async function stageCounts(filters: Filters, viewerId: string): Promise<R
   return countByStage(await getDb(), filters, viewerId);
 }
 
-async function countByStage(db: Db, filters: Filters, viewerId: string): Promise<Record<Stage, number>> {
+export async function countByStage(db: Db, filters: Filters, viewerId: string): Promise<Record<Stage, number>> {
   const { where, params } = filterSql({ ...filters, stage: null }, viewerId, 1);
   const rows = await db.query<{ stage: Stage; n: number }>(
     `select p.stage, count(*)::int as n from spiral.people p where ${where} group by p.stage`,
@@ -287,7 +290,7 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
   );
   if (!person) return null;
 
-  const [tasks, notes, events, forms, instantly, messages, tags] = await Promise.all([
+  const [tasks, notes, events, forms, instantly, messages, tags, hlForms, appointments, files] = await Promise.all([
     db.query<{
       id: string;
       title: string;
@@ -306,8 +309,17 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
         order by t.done_at is not null, t.due_on nulls last, t.created_at`,
       [id],
     ),
-    db.query<{ id: string; body: string; author_id: string | null; author: string | null; created_at: Date | string; updated_at: Date | string }>(
-      `select n.id, n.body, n.author_id, coalesce(a.full_name, a.email) as author, n.created_at, n.updated_at
+    db.query<{
+      id: string;
+      body: string;
+      author_id: string | null;
+      author: string | null;
+      author_name: string | null;
+      source: string | null;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>(
+      `select n.id, n.body, n.author_id, coalesce(a.full_name, a.email) as author, n.author_name, n.source, n.created_at, n.updated_at
          from spiral.lead_notes n left join spiral.profiles a on a.user_id = n.author_id
         where n.person_id = $1 and n.deleted_at is null
         order by n.created_at desc`,
@@ -335,9 +347,9 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
     // Messages that reached them or came from them (not ones held, canceled or still waiting).
     db.query<MessageRow>(
       `select m.id, m.channel, m.direction, coalesce(m.sent_at, m.created_at) as at, m.subject, m.sender_id,
-              coalesce(a.full_name, a.email) as sender_name, m.purpose, m.provider
+              coalesce(a.full_name, a.email) as sender_name, m.purpose, m.provider, m.from_name, m.call_seconds, m.call_result
          from spiral.messages m left join spiral.profiles a on a.user_id = m.sender_id
-        where m.person_id = $1 and m.purpose not in ('alert', 'test') and m.channel in ('email', 'sms')
+        where m.person_id = $1 and m.purpose not in ('alert', 'test')
           and m.status in ('sent', 'delivered', 'received') and not m.is_auto_reply
         order by coalesce(m.sent_at, m.created_at) desc limit 300`,
       [id],
@@ -346,7 +358,24 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
       "select t.id, t.name from spiral.person_tags pt join spiral.tags t on t.id = pt.tag_id where pt.person_id = $1 order by lower(t.name)",
       [id],
     ),
+    db.query<HighLevelFormRow>("select id, form_name, submitted_at, answers from spiral.highlevel_submissions where person_id = $1 order by submitted_at desc", [id]),
+    db.query<{
+      id: string;
+      title: string | null;
+      calendar: string | null;
+      starts_at: Date | string;
+      ends_at: Date | string | null;
+      status: AppointmentItem["status"];
+      location: string | null;
+      notes: string | null;
+      source: string;
+    }>("select id, title, calendar, starts_at, ends_at, status, location, notes, source from spiral.appointments where person_id = $1 order by starts_at desc limit 50", [id]),
+    db.query<{ id: string; filename: string; content_type: string; size_bytes: number; label: string | null; created_at: Date | string }>(
+      "select id, filename, content_type, size_bytes, label, created_at from spiral.files where person_id = $1 order by created_at desc",
+      [id],
+    ),
   ]);
+  const nowMs = Date.now();
 
   const actorName = (actorId: string | null, name: string | null) =>
     actorId === null ? "Spiral OS" : actorId === viewerId ? "You" : (name ?? "A former teammate");
@@ -363,11 +392,35 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
   const noteItems: NoteItem[] = notes.map((n) => ({
     id: n.id,
     body: n.body,
-    author: actorName(n.author_id, n.author),
+    // A note copied from HighLevel is by its HighLevel author (linked to their login when they have one).
+    author: n.author_id ? actorName(n.author_id, n.author) : n.source ? (n.author_name ?? "Someone in HighLevel") : actorName(null, null),
     mine: n.author_id === viewerId,
     at: iso(n.created_at)!,
     when: moment(n.created_at),
     edited: new Date(n.updated_at).getTime() - new Date(n.created_at).getTime() > 1000,
+    ...(n.source === "highlevel" ? { from: "HighLevel" } : {}),
+  }));
+  const appointmentItems: AppointmentItem[] = appointments.map((a) => ({
+    id: a.id,
+    title: a.title?.trim() || "Meeting",
+    calendar: a.calendar,
+    when: moment(a.starts_at),
+    at: iso(a.starts_at)!,
+    minutes: a.ends_at ? Math.round((new Date(a.ends_at).getTime() - new Date(a.starts_at).getTime()) / 60_000) || null : null,
+    status: a.status,
+    upcoming: new Date(a.starts_at).getTime() > nowMs && a.status !== "canceled",
+    location: a.location,
+    notes: a.notes,
+    from: a.source === "highlevel" ? "HighLevel" : a.source === "google" ? "Google Calendar" : null,
+  }));
+  const fileItems: FileItem[] = files.map((f) => ({
+    id: f.id,
+    name: f.filename,
+    contentType: f.content_type,
+    size: f.size_bytes,
+    label: f.label,
+    image: /^image\/(jpeg|png|gif|webp)$/.test(f.content_type),
+    when: moment(f.created_at),
   }));
 
   return {
@@ -383,7 +436,9 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
     tasks: taskItems,
     notes: noteItems,
     tags,
-    history: buildHistory({ events, forms, instantly, messages, actorName, moment }),
+    history: buildHistory({ events, forms, instantly, messages, highLevelForms: hlForms, appointments, actorName, moment, now: new Date(nowMs) }),
+    appointments: appointmentItems,
+    files: fileItems,
   };
 }
 

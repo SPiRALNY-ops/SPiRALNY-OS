@@ -1,0 +1,55 @@
+/** How the conversation reads: automated runs fold, calls are worded by how they went. */
+import { describe, expect, it } from "vitest";
+import { callLabel, callLength, groupAutomated } from "./conversation-format";
+import type { ConversationMessage } from "./view";
+
+const m = (id: string, automated: boolean): ConversationMessage => ({
+  id,
+  channel: "email",
+  direction: automated ? "out" : "in",
+  status: automated ? "delivered" : "received",
+  statusLabel: "",
+  tone: "ok",
+  note: null,
+  at: "",
+  when: "",
+  who: "",
+  via: "highlevel",
+  automated,
+  call: null,
+  subject: null,
+  text: "",
+  hasFullEmail: false,
+  attachments: [],
+  isAutoReply: false,
+  unread: false,
+  canResend: false,
+  canCancel: false,
+});
+
+describe("the conversation", () => {
+  it("folds three or more automated messages in a row, and leaves shorter runs and people's messages alone", () => {
+    const list = [m("a1", true), m("a2", true), m("p1", false), m("a3", true), m("a4", true), m("a5", true), m("p2", false), m("a6", true)];
+    expect(groupAutomated(list).map((g) => g.map((x) => x.id))).toEqual([["a1"], ["a2"], ["p1"], ["a3", "a4", "a5"], ["p2"], ["a6"]]);
+    expect(groupAutomated([])).toEqual([]);
+  });
+
+  it("words calls by how they went, from whichever side", () => {
+    expect(callLength(125)).toBe("2 min 5 s");
+    expect(callLength(120)).toBe("2 min");
+    expect(callLength(45)).toBe("45 s");
+    expect(callLength(0)).toBeNull();
+    const call = (direction: "in" | "out", result: NonNullable<ConversationMessage["call"]>["result"], seconds: number | null = null) =>
+      callLabel({ direction, call: { seconds, result } });
+    expect(call("in", "answered", 125)).toBe("Call, 2 min 5 s");
+    expect(call("out", "answered")).toBe("Call");
+    expect(call("in", "no_answer")).toBe("Missed call");
+    expect(call("out", "no_answer")).toBe("No answer");
+    expect(call("in", "voicemail")).toBe("Missed call, went to voicemail");
+    expect(call("out", "voicemail")).toBe("Left a voicemail");
+    expect(call("in", "busy")).toBe("Missed call (busy)");
+    expect(call("out", "failed")).toBe("Call didn't go through");
+    expect(call("in", "canceled")).toBe("Missed call (they hung up)");
+    expect(call("out", null, 30)).toBe("Call, 30 s");
+  });
+});

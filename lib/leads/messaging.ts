@@ -16,7 +16,7 @@ import { escapeHtml, htmlToText, merge, newPart, personalEmailHtml, personalEmai
 import { effectiveModes, readSettings, type Ceiling } from "@/lib/messaging/settings";
 import { SMS_MAX_CHARS } from "@/lib/messaging/sms";
 import { SUPPRESSION_LABELS, type Channel, type MessageStatus, type Purpose, type SuppressionReason } from "@/lib/messaging/types";
-import type { ChannelInfo, ComposerInfo, ComposerTemplate, Conversation, ConversationMessage, StatusTone } from "@/lib/messaging/view";
+import type { CallResult, ChannelInfo, ComposerInfo, ComposerTemplate, Conversation, ConversationMessage, StatusTone } from "@/lib/messaging/view";
 import { dayLabel } from "./format";
 import type { ActionResult, Plan } from "./types";
 import { todayIn } from "@/lib/analytics/range";
@@ -44,7 +44,7 @@ const SHOWN_AT = "case when m.status = 'queued' then greatest(m.send_after, m.cr
 
 type MessageRow = {
   id: string;
-  channel: Channel;
+  channel: Channel | "call";
   direction: "in" | "out";
   status: MessageStatus;
   purpose: Purpose;
@@ -62,6 +62,8 @@ type MessageRow = {
   error_code: string | null;
   is_auto_reply: boolean;
   read_at: Date | string | null;
+  call_seconds: number | null;
+  call_result: CallResult | null;
 };
 
 function statusOf(m: MessageRow, now: Date, timeZone: string): { label: string; tone: StatusTone; note: string | null } {
@@ -109,9 +111,10 @@ export async function readConversation(db: Tx, personId: string, viewerId: strin
     `select * from (
        select m.id, m.channel, m.direction, m.status, m.purpose, m.provider, m.from_name, m.subject, m.body_text,
               (m.body_html is not null) as has_html, m.sender_id, coalesce(pr.full_name, pr.email) as sender_name,
-              m.send_after, m.created_at, m.sent_at, m.error, m.error_code, m.is_auto_reply, m.read_at, ${SHOWN_AT} as shown_at
+              m.send_after, m.created_at, m.sent_at, m.error, m.error_code, m.is_auto_reply, m.read_at, m.call_seconds, m.call_result,
+              ${SHOWN_AT} as shown_at
          from spiral.messages m left join spiral.profiles pr on pr.user_id = m.sender_id
-        where m.person_id = $1 and m.purpose not in ('alert', 'test') and m.channel in ('email', 'sms')
+        where m.person_id = $1 and m.purpose not in ('alert', 'test')
         order by ${SHOWN_AT} desc, m.id desc
         limit 200
      ) x order by shown_at, id`,
@@ -132,6 +135,8 @@ export async function readConversation(db: Tx, personId: string, viewerId: strin
     const s = statusOf(m, ctx.now, ctx.timeZone);
     // Only the Gmail import writes a conversation message with no sender: the team wrote it in Gmail itself.
     const fromGmail = m.direction === "out" && m.provider === "gmail" && !m.sender_id && m.purpose === "conversation";
+    const fromHighLevel = m.provider === "highlevel";
+    const automated = m.direction === "out" && (m.purpose === "automated" || m.purpose === "marketing");
     const who =
       m.direction === "in"
         ? theirName
@@ -141,7 +146,11 @@ export async function readConversation(db: Tx, personId: string, viewerId: strin
             : (m.sender_name ?? "A former teammate")
           : fromGmail
             ? (m.from_name ?? "Spiral NY")
-            : "Spiral OS";
+            : fromHighLevel
+              ? automated
+                ? "HighLevel"
+                : (m.from_name ?? "Spiral NY")
+              : "Spiral OS";
     const text = m.direction === "in" && m.channel === "email" ? newPart(m.body_text ?? "") || (m.body_text ?? "") : (m.body_text ?? "");
     return {
       id: m.id,
@@ -154,7 +163,9 @@ export async function readConversation(db: Tx, personId: string, viewerId: strin
       at: at.toISOString(),
       when: momentIn(at, ctx.timeZone, ctx.now),
       who,
-      via: fromGmail ? "gmail" : null,
+      via: fromGmail ? "gmail" : fromHighLevel ? "highlevel" : null,
+      automated,
+      call: m.channel === "call" ? { seconds: m.call_seconds, result: m.call_result } : null,
       subject: m.subject,
       text,
       hasFullEmail: m.channel === "email" && m.has_html,
@@ -165,10 +176,12 @@ export async function readConversation(db: Tx, personId: string, viewerId: strin
       unread: m.direction === "in" && !m.read_at,
       canResend:
         m.direction === "out" &&
+        m.channel !== "call" &&
+        !fromHighLevel &&
         ["failed", "unknown", "held"].includes(m.status) &&
         m.error_code !== "bounced" &&
         m.error_code !== "resent" &&
-        !(m.status === "held" && modes[m.channel] !== "live"),
+        !(m.status === "held" && modes[m.channel as Channel] !== "live"),
       canCancel: m.direction === "out" && m.status === "queued",
     };
   });

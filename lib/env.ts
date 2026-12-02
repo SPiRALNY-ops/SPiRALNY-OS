@@ -64,6 +64,11 @@ const schema = z.object({
   TWILIO_API_KEY_SECRET: optionalString,
   TWILIO_AUTH_TOKEN: optionalString,
   TWILIO_MESSAGING_SERVICE_SID: optionalString,
+
+  // HighLevel, read-only, until Spiral NY cancels it: a Private Integration token of the SPiRALNY
+  // sub-account and that sub-account's id. Spiral OS only ever reads with it (lib/sources/highlevel.ts).
+  GHL_PRIVATE_TOKEN: optionalString,
+  GHL_LOCATION_ID: optionalString,
 });
 
 export type Env = z.infer<typeof schema>;

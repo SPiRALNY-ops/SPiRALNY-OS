@@ -2,7 +2,9 @@ import { customFieldsFor, leadConversation, leadRecord, tagChoices, teamMembers 
 import { ConversationPanel } from "../conversation/conversation-panel";
 import type { HistoryItem, LeadRecord } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
+import { AppointmentsPanel } from "./appointments-panel";
 import { DetailsPanel } from "./details-panel";
+import { FilesPanel } from "./files-panel";
 import { NotesPanel } from "./notes-panel";
 import { RecordHeader } from "./record-header";
 import { RestoreLead } from "./restore-lead";
@@ -36,12 +38,42 @@ export async function LeadRecordView({ id, viewerId, variant }: { id: string; vi
       <RecordHeader rec={rec} variant={variant} tagChoices={tags} />
       {conversation && <ConversationPanel personId={rec.card.id} conversation={conversation} />}
       <TasksPanel id={rec.card.id} tasks={rec.tasks} team={team} viewerId={viewerId} />
+      <AppointmentsPanel id={rec.card.id} appointments={rec.appointments} />
       <NotesPanel id={rec.card.id} notes={rec.notes} />
       <DetailsPanel rec={rec} team={team} viewerId={viewerId} reach={conversation ? { email: conversation.composer.email, sms: conversation.composer.sms } : undefined}
         fields={fields}
       />
+      <FilesPanel id={rec.card.id} files={rec.files} />
       <History rec={rec} />
     </div>
+  );
+}
+
+/** A form's answers, folded under its history line. */
+function Answers({ answers }: { answers: NonNullable<HistoryItem["answers"]> }) {
+  return (
+    <details className="group mt-1">
+      <summary className="inline-flex min-h-6 cursor-pointer list-none items-center text-xs font-semibold text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+        <span className="group-open:hidden">Show their answers</span>
+        <span className="hidden group-open:inline">Hide their answers</span>
+      </summary>
+      <dl className="mt-1.5 flex flex-col gap-1.5 rounded-lg border bg-card p-2.5 text-sm">
+        {answers.map((a, i) => (
+          <div key={i}>
+            <dt className="text-xs text-muted-foreground">{a.label}</dt>
+            <dd className="break-words whitespace-pre-wrap">
+              {a.file ? (
+                <a href={`/api/leads/files/${a.file.id}?view=1`} target="_blank" rel="noopener" className="font-semibold underline underline-offset-4">
+                  {a.file.name}
+                </a>
+              ) : (
+                a.value
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
   );
 }
 
@@ -88,6 +120,7 @@ function History({ rec }: { rec: LeadRecord }) {
                   {h.when}
                   {h.from ? `, from ${h.from === "Website form" ? "the website form" : h.from}` : ""}
                 </p>
+                {h.answers && h.answers.length > 0 && <Answers answers={h.answers} />}
               </div>
             </li>
           ))}

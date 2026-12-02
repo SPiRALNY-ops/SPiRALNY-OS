@@ -93,6 +93,9 @@ const schema = z.object({
   CLOUD_URL: z.string().trim().default("https://spiralny.com/spiralny-cloud/"),
   // Who gets the "New website profile" email (comma-separated); nobody when unset.
   ONBOARDING_NOTIFY: optionalString,
+  // Spiral NY's Zaps after the cutover (Webhooks by Zapier → /api/webhooks/zapier/contact), sent as
+  // the x-spiral-secret header. At least 24 characters (openssl rand -hex 24).
+  ZAPIER_SECRET: optionalString,
   // Marcel's calendar, read as him (domain-wide delegation, calendar.events.readonly) for appointments.
   CALENDAR_SERVICE_ACCOUNT_KEY: optionalString,
   CALENDAR_OWNER: optionalString,

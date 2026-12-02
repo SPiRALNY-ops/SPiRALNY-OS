@@ -292,7 +292,11 @@ async function handleEvent(tx: Tx, deps: EngineDeps, e: EventRow, autos: LiveAut
 
   // 3. Automations this event starts.
   if (!e.starts || e.depth >= MAX_DEPTH) return { started, stopped };
-  const candidates = autos.filter((a) => a.definition.trigger.event === e.type && new Date(e.at) >= new Date(a.mode_changed_at) && matches(e.data, a.definition.trigger.match));
+  // A catch-up event (meetings booked before an automation went live) is for that automation only.
+  const only = typeof e.data.forAutomation === "string" ? e.data.forAutomation : null;
+  const candidates = autos.filter(
+    (a) => a.definition.trigger.event === e.type && (!only || a.key === only) && new Date(e.at) >= new Date(a.mode_changed_at) && matches(e.data, a.definition.trigger.match),
+  );
   if (!candidates.length) return { started, stopped };
   const [cause] = e.cause_run_id ? await tx.query<{ automation_id: string }>("select automation_id from spiral.automation_runs where id = $1", [e.cause_run_id]) : [];
   const state = await leadState(tx, e.person_id);
@@ -708,3 +712,41 @@ export async function stopRunByHand(db: Db, runId: string, actorName: string): P
 }
 
 export type { LeadState };
+
+/** Meetings still to come that an automation started by a booking would have started for. */
+export async function bookedMeetings(db: Tx): Promise<number> {
+  const [r] = await db.query<{ n: number }>(
+    "select count(*)::int as n from spiral.appointments a join spiral.people p on p.id = a.person_id where a.status in ('booked', 'confirmed') and a.starts_at > now() and p.removed_at is null",
+  );
+  return r.n;
+}
+
+/**
+ * Going live (Test or On) with an automation that starts when a meeting is booked: the meetings
+ * booked before then are started too, as if just booked, for this automation only. Its own checks
+ * still apply (a lead, not an agent), and a meeting already in it isn't started twice.
+ */
+export async function catchUpMeetings(db: Db, key: string): Promise<{ ok: true; queued: number } | { ok: false; error: string }> {
+  return db.transaction(async (tx) => {
+    const [a] = await tx.query<{ mode: Mode; event: string }>(
+      `select a.mode, v.definition->'trigger'->>'event' as event from spiral.automations a
+         join lateral (select definition from spiral.automation_versions where automation_id = a.id order by number desc limit 1) v on true
+        where a.key = $1 and a.archived_at is null`,
+      [key],
+    );
+    if (!a) return { ok: false, error: "That automation doesn't exist." };
+    if (a.mode === "off") return { ok: false, error: "Switch it to Test or On first." };
+    if (a.event !== "appointment.booked") return { ok: false, error: "Only an automation started by a booked meeting can catch up on meetings." };
+    const rows = await tx.query<{ id: string; person_id: string; starts_at: Date | string; location: string | null }>(
+      `select a.id, a.person_id, a.starts_at, a.location from spiral.appointments a join spiral.people p on p.id = a.person_id
+        where a.status in ('booked', 'confirmed') and a.starts_at > now() and p.removed_at is null order by a.starts_at`,
+    );
+    for (const r of rows)
+      await emit(tx, {
+        type: "appointment.booked",
+        personId: r.person_id,
+        data: { appointmentId: r.id, startsAt: new Date(r.starts_at).toISOString(), ...(r.location ? { place: r.location } : {}), forAutomation: key },
+      });
+    return { ok: true, queued: rows.length };
+  });
+}

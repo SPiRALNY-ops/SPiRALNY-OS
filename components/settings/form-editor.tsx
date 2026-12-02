@@ -255,7 +255,7 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
           </h2>
           <p className={hint}>As people see it, with your unsaved changes. It checks answers but sends nothing.</p>
           <div className="force-light rounded-2xl border p-5 sm:p-6">
-            <PublicForm key={JSON.stringify(def)} slug={form.slug} definition={def} stamp="" token="" prefill={{}} embed={false} preview />
+            <PublicForm key={def.fields.map((f) => `${f.key}:${f.type}`).join("|")} slug={form.slug} definition={def} stamp="" token="" prefill={{}} embed={false} preview />
           </div>
         </section>
       </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { CircleAlert, Flag, Plus, Zap } from "lucide-react";
 import {
   DropdownMenu,
@@ -90,7 +91,7 @@ function List({
       <ol className="flex flex-col items-stretch">
       {steps.map((s, i) => (
         <li key={s.id} className="flex flex-col items-stretch">
-          <StepCard step={s} selected={selected === s.id} problem={problems.get(s.id)} onSelect={() => onSelect(s.id)} />
+          <StepCard step={s} selected={selected === s.id} problem={problems.get(s.id)} onSelect={onSelect} />
           {s.type === "if" && (
             <div className={cn("mt-2 grid gap-3", depth < 1 ? "lg:grid-cols-2" : "")}>
               {(["then", "else"] as const).map((side) => (
@@ -119,14 +120,15 @@ function List({
   );
 }
 
-function StepCard({ step: s, selected, problem, onSelect }: { step: Step; selected: boolean; problem?: string; onSelect: () => void }) {
+// Memoized: typing in the panel changes one step, so only that card draws again.
+const StepCard = memo(function StepCard({ step: s, selected, problem, onSelect }: { step: Step; selected: boolean; problem?: string; onSelect: (id: string) => void }) {
   const Icon = STEP_ICON[s.type];
   // The card's label already says "Email" or "Text": the line under it is what this one says.
   const words = describeStep(s).text.replace(/^(Email \(with unsubscribe\)|Email|Text) (?=“)/, "");
   return (
     <button
       type="button"
-      onClick={onSelect}
+      onClick={() => onSelect(s.id)}
       aria-pressed={selected}
       aria-describedby={problem ? `problem-${s.id}` : undefined}
       className={cn(
@@ -151,7 +153,7 @@ function StepCard({ step: s, selected, problem, onSelect }: { step: Step; select
       </span>
     </button>
   );
-}
+});
 
 function AddStep({ label, meeting, onPick }: { label: string; meeting: boolean; onPick: (t: Step["type"]) => void }) {
   return (

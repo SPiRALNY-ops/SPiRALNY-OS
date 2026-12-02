@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -259,7 +259,7 @@ function EmailFields({ s, set, ctx }: { s: Extract<Step, { type: "email" }>; set
         >
           {preview ? "Hide the preview" : "See it as a lead will"}
         </button>
-        {preview && <EmailPreview html={emailPreviewHtml(s.body, [], ctx.companyAddress)} />}
+        {preview && <LivePreview body={s.body} companyAddress={ctx.companyAddress} />}
       </div>
       <fieldset className="flex flex-col gap-1.5">
         <legend className={label}>Kind of email</legend>
@@ -279,6 +279,17 @@ function EmailFields({ s, set, ctx }: { s: Extract<Step, { type: "email" }>; set
       <Late id={`late-${s.id}`} value={s.maxLateMinutes} onChange={(m) => set({ maxLateMinutes: m })} />
     </>
   );
+}
+
+/** The preview catches up once typing pauses, so typing never waits on the email being redrawn. */
+function LivePreview({ body, companyAddress }: { body: string; companyAddress: string }) {
+  const [shown, setShown] = useState(body);
+  useEffect(() => {
+    const t = setTimeout(() => setShown(body), 350);
+    return () => clearTimeout(t);
+  }, [body]);
+  const html = useMemo(() => emailPreviewHtml(shown, [], companyAddress), [shown, companyAddress]);
+  return <EmailPreview html={html} />;
 }
 
 function TextFields({ s, set, ctx }: { s: Extract<Step, { type: "text" }>; set: (p: Partial<Step>) => void; ctx: Ctx }) {

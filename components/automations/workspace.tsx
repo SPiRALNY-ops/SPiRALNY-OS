@@ -45,6 +45,7 @@ export function AutomationWorkspace({
   timeZone,
   companyAddress,
   savedLabel,
+  meetingsBooked,
 }: {
   summary: AutomationSummary;
   published: Definition | null;
@@ -57,6 +58,7 @@ export function AutomationWorkspace({
   timeZone: string;
   companyAddress: string;
   savedLabel: string | null;
+  meetingsBooked: number;
 }) {
   const router = useRouter();
   // What's published, kept here so a publish on this page becomes the new "nothing to save" at once.
@@ -151,7 +153,13 @@ export function AutomationWorkspace({
         {summary.unpublished ? (
           <p className="max-w-56 rounded-xl border px-3 py-2 text-sm text-muted-foreground">Off. Publish it first; then it can be switched to Test or On.</p>
         ) : (
-          <ModeSwitch automationKey={summary.key} name={summary.name} mode={summary.mode} canEdit={canSwitch} />
+          <ModeSwitch
+            automationKey={summary.key}
+            name={summary.name}
+            mode={summary.mode}
+            canEdit={canSwitch}
+            meetingsBooked={published?.trigger.event === "appointment.booked" ? meetingsBooked : 0}
+          />
         )}
       </header>
 

@@ -248,6 +248,24 @@ With Cache Components: anything that reads cookies, search params or the databas
   the same check the browser shows; a new version, runs keep theirs; a library automation published here gets
   `customized_at` and `syncLibrary` never touches it again), `discardDraft`, `archiveAutomation` (custom only, Off,
   runs end)); `tree.ts` (pure step-tree edits); `queries.ts` lists never-published ones too. Data: `0017_automation_builder.sql`.
+- The cutover (Leads v2 R7): `/settings/cutover` (linked from the top of Settings; `lib/cutover/status.ts`,
+  `components/settings/cutover-checklist.tsx`): the charcoal band (steps done, a bar by stage), then four stages in order
+  (everything connected, side by side, switching over, before cancelling). Spiral OS ticks what it can see (each
+  connection, the sending modes, automations in Test/On, the contact form used, HighLevel's change check); the outside
+  steps (HighLevel's email workflows paused, Zaps repointed, numbers moved, toll-free and A2P, final import, archive, old
+  mail domains, HighLevel's Google access, cancelling) are ticked by Marcel or OpsLabs, kept with who and when in
+  `settings` key `cutover`, plus the date of HighLevel's last marketing email (cancel no earlier than 30 days after:
+  CAN-SPAM). "The last 7 days, side by side": HighLevel's automated messages beside Spiral OS's Test would-sends, per
+  lead. Zaps: `/api/webhooks/zapier/contact` (`lib/cutover/zapier.ts`; `ZAPIER_SECRET` ≥ 24 characters, header
+  `x-spiral-secret` or Bearer; JSON or form; HighLevel's "add or update a contact" fields in any spelling: the person
+  found or added with blanks filled, tags added once (starting their automations), notes kept once; a retry does nothing
+  twice; state only NY/GA). Going live with a meeting automation: the switch offers "Start it for them" for meetings
+  already booked (`catchUpMeetings`: `appointment.booked` events with `forAutomation`, so only that automation starts;
+  its own checks apply; a meeting isn't started twice). Data: `0019_cutover.sql` (lead_notes source `zapier`).
+- Speed: every page answers in well under half a second on the embedded database in dev; typing in the builder, form
+  editor and composer paints within two frames. Keep it so: indexes for anything a list or tick filters on
+  (`0018_speed.sql`), memoized cards where one change would redraw many (`flow.tsx` StepCard with stable handlers),
+  previews that catch up after typing pauses (the builder's email preview), and no remount keyed on text being typed.
 - `app/sign-in/` — Supabase email + password sign-in (team logins land on Leads, Marcel and OpsLabs on
   Analytics). `proxy.ts` refreshes the session (`getClaims`) and lets Server Action POSTs through when signed
   out (the action's own `requireUser()` redirects; a proxy redirect would hand the page HTML).
@@ -306,6 +324,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   day end to end, Settings, a conversation and the Inbox, which write "UI check …" data, so only against
   localhost; part 7 checks what HighLevel brought over, read-only; part 8 walks an automation in Test mode and puts
   it back; part 9 sends the contact form and a Welcome form and approves and declines on Onboarding; part 10 Calls
-  settings; part 11 builds, publishes, tries and archives an automation) — real headless Chrome, no packages
+  settings; part 11 builds, publishes, tries and archives an automation; part 12 the switch-over checklist) — real
+  headless Chrome, no packages
 - `DATABASE_URL=… npm run db:migrate` — apply migrations to Supabase
 - `DATABASE_URL=… npm run grant -- <email> <owner|team|opslabs> ["Name"]` — give a Supabase Auth user access

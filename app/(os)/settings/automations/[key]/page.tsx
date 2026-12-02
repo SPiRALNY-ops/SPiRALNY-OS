@@ -8,6 +8,7 @@ import { AutomationWorkspace } from "@/components/automations/workspace";
 import { Skeleton } from "@/components/ui/skeleton";
 import { requireUser } from "@/lib/auth/session";
 import { automationFolders, automationForBuilder, automationRuns } from "@/lib/automations/queries";
+import { bookedMeetings } from "@/lib/automations/engine";
 import { ensureLibrary } from "@/lib/automations/server";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
@@ -42,7 +43,14 @@ async function Content({ params }: { params: PageProps<"/settings/automations/[k
   if (!/^[a-z][a-z0-9_]{1,59}$/.test(key)) notFound();
   const db = await getDb();
   await ensureLibrary(db);
-  const [data, runs, settings, tags, folders] = await Promise.all([automationForBuilder(db, key), automationRuns(db, key), readSettings(db), allTags(db), automationFolders(db)]);
+  const [data, runs, settings, tags, folders, meetingsBooked] = await Promise.all([
+    automationForBuilder(db, key),
+    automationRuns(db, key),
+    readSettings(db),
+    allTags(db),
+    automationFolders(db),
+    bookedMeetings(db),
+  ]);
   if (!data) notFound();
   const tz = env().TIMEZONE;
   const now = new Date();
@@ -61,6 +69,7 @@ async function Content({ params }: { params: PageProps<"/settings/automations/[k
       timeZone={tz}
       companyAddress={settings.companyAddress}
       savedLabel={saved ? saved.charAt(0).toLowerCase() + saved.slice(1) : null}
+      meetingsBooked={meetingsBooked}
       runs={runs.map((r) => ({
         ...r,
         startedLabel: label(r.startedAt)!,

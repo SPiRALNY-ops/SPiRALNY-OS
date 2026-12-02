@@ -10,7 +10,7 @@ import { getDb } from "@/lib/db";
 import { archiveAutomation, createAutomation, discardDraft, publishDraft, saveDraft } from "@/lib/automations/builder";
 import { DefinitionSchema } from "@/lib/automations/definition";
 import { dryRun, type DryRun } from "@/lib/automations/dry-run";
-import { setMode } from "@/lib/automations/engine";
+import { catchUpMeetings, setMode } from "@/lib/automations/engine";
 import { definitionProblems } from "@/lib/automations/validate";
 import { env } from "@/lib/env";
 import { stageLabel, type Stage } from "@/lib/leads/types";
@@ -111,4 +111,15 @@ export async function tryItAction(input: unknown): Promise<ActionResult<{ run: D
   if (problems.length) return { ok: false, error: `Fix this first: ${problems[0]}` };
   const run = await dryRun(await getDb(), DefinitionSchema.parse(p.data.definition), p.data.personId, { now: new Date(), timeZone: env().TIMEZONE, appUrl: appUrl() });
   return { ok: true, run };
+}
+
+/** Going live with a meeting automation: start it for the meetings booked before it went live. */
+export async function catchUpMeetingsAction(input: unknown): Promise<ActionResult<{ queued: number }>> {
+  const user = await requireUser();
+  if (!isManager(user.role)) return { ok: false, error: "Only Marcel or OpsLabs can do this." };
+  const p = parse(z.object({ key: Key }), input);
+  if (!p.ok) return p;
+  const r = await catchUpMeetings(await getDb(), p.data.key);
+  if (r.ok) refresh();
+  return r;
 }

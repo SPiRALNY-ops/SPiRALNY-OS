@@ -33,6 +33,8 @@
  * 11. The automation builder (only against localhost: it writes): a new automation, what starts it,
  *     steps added at "+" (a wait, an if with a text under Yes), save, publish, try it on a lead,
  *     undo, remove a step, the phone outline, every width, and archiving it.
+ * 12. Switching over (only against localhost: it writes): the checklist's stages, ticking a step and
+ *     unticking it, the date of HighLevel's last marketing email, and every width.
  * And the browser saw no console errors, exceptions or failed requests. Exits 1 if anything fails.
  * PARTS=2 runs only some parts.
  */
@@ -42,7 +44,7 @@ import { launchChrome, sleep } from "./lib/chrome.mjs";
 const BASE = (process.env.BASE ?? "http://localhost:3000").replace(/\/$/, "");
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE);
 const WIDTHS = [360, 390, 768, 1024, 1280, 1440];
-const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7,8,9,10,11").split(",").map((s) => s.trim()));
+const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7,8,9,10,11,12").split(",").map((s) => s.trim()));
 const part = (n) => PARTS.has(String(n));
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -51,6 +53,8 @@ const check = (name, ok, detail = "") => {
 };
 
 const p = await launchChrome(9557);
+/** Set while part 8 has an automation in Test, so a failed run still puts it back. */
+let restoreMode = null;
 const READY = `!document.querySelector('[aria-busy="true"][aria-label^="Loading"]')`;
 
 async function open(path) {
@@ -526,6 +530,8 @@ try {
     await click('[role="group"] button', "Cancel");
     check("and Cancel leaves it as it was", await p.eval(`document.querySelector('${mode} input:checked')?.value === ${JSON.stringify(before)}`));
     if (before !== "test") {
+      // If the run dies before the end, the finally block below puts it back.
+      restoreMode = { key: KEY, mode: before ?? "off" };
       await click(`${mode} label`, "Test");
       check("Test switches it to testing", await waitText("“100% benefits” email is testing"));
     }
@@ -611,6 +617,7 @@ try {
       if (before === "on") await click('[role="group"] button', "Switch on");
       await waitText(`“100% benefits” email is ${before === "on" ? "on" : "off"}`);
     }
+    restoreMode = null;
     await open(`/leads/${autoId}`);
     await click("button", "More actions");
     await click('[role="menuitem"]', "Remove from Leads");
@@ -853,6 +860,46 @@ try {
     console.log("SKIP  The automation builder (it writes data): only runs against localhost");
   }
 
+  // 12. Switching over (writes, so only locally).
+  if (part(12) && LOCAL) {
+    await p.viewport(1280);
+    await open("/settings");
+    check("Settings links to the switch-over checklist", await p.eval(`!!document.querySelector('a[href="/settings/cutover"]')`));
+    await open("/settings/cutover");
+    check(
+      "the checklist shows how far along it is, in four stages",
+      await p.eval(`/\\d+ of \\d+ steps done/.test(document.querySelector("main").innerText) && ["Everything connected", "Side by side", "Switching over", "Before cancelling HighLevel"].every((t) => document.querySelector("main").innerText.includes(t))`),
+    );
+    const box = `document.querySelector('input[aria-label="Zaps repointed to Spiral OS: done"]')`;
+    const was = await p.eval(`${box}?.checked`);
+    await click('input[aria-label="Zaps repointed to Spiral OS: done"]');
+    check("a step done outside Spiral OS can be ticked, saying who and when", await p.waitFor(`${box}?.checked === ${!was} && (${!was} ? document.querySelector("main").innerText.includes("Ticked by") : true)`, 8000));
+    await click('input[aria-label="Zaps repointed to Spiral OS: done"]');
+    await p.waitFor(`${box}?.checked === ${was}`, 8000);
+    const date = new Date(Date.now() - 40 * 86_400_000).toISOString().slice(0, 10);
+    await p.eval(`(() => { const el = document.querySelector("#last-marketing"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "${date}"); el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await click("button", "Save");
+    check("the last marketing email's date says when HighLevel can be canceled", await p.waitFor(`document.querySelector("main").innerText.includes("cancel no earlier than")`, 8000));
+    await p.eval(`(() => { const el = document.querySelector("#last-marketing"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, ""); el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    await click("button", "Save");
+    await p.waitFor(`document.querySelector("main").innerText.includes("Enter the date of the last one below")`, 8000);
+    for (const theme of ["light", "dark"]) {
+      await p.colorScheme(theme);
+      const failures = [];
+      for (const width of WIDTHS) {
+        await p.viewport(width);
+        await open("/settings/cutover");
+        const o = await p.eval(OVERFLOW);
+        if (o.sideways > 0 || o.bad.length) failures.push(`${width}: sideways ${o.sideways}px ${o.bad.join(",")}`);
+        if (await p.eval(BROKEN)) failures.push(`${width}: broken values`);
+      }
+      check(`${theme}: the checklist at every width, no sideways scroll`, failures.length === 0, failures.join(" | "));
+    }
+    await p.colorScheme("light");
+  } else if (part(12)) {
+    console.log("SKIP  Switching over (it writes data): only runs against localhost");
+  }
+
   // Cleanup: the test lead and the test template.
   if (LOCAL && convoId && (part(5) || part(6))) {
     await open(`/leads/${convoId}`);
@@ -882,6 +929,14 @@ try {
 } catch (error) {
   check("the check ran to the end", false, error instanceof Error ? error.message : String(error));
 } finally {
+  // An automation the check switched to Test goes back to how it was, even after a failure.
+  if (restoreMode) {
+    try {
+      await p.goto(`${BASE}/settings`, 2000);
+      await p.eval(`[...document.querySelectorAll('fieldset:has(input[name="mode-${restoreMode.key}"]) label')].find((l) => l.innerText.trim() === ${JSON.stringify(restoreMode.mode === "on" ? "On" : restoreMode.mode === "test" ? "Test" : "Off")})?.click()`);
+      await sleep(2000);
+    } catch {}
+  }
   await p.close();
 }
 

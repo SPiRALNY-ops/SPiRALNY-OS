@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { createAutomationAction, setAutomationMode } from "@/app/(os)/settings/automation-actions";
+import { catchUpMeetingsAction, createAutomationAction, setAutomationMode } from "@/app/(os)/settings/automation-actions";
 import { EVENTS } from "@/components/automations/config";
 import { Input } from "@/components/ui/input";
 import { useLeadAction } from "@/components/leads/use-lead-action";
@@ -40,18 +40,34 @@ export function runCounts(a: Pick<AutomationSummary, "active" | "finished" | "st
  * Off, Test or On for one automation. On sends to real leads, so it asks first, in place.
  * Test runs beside HighLevel and records what it would send, sending nothing.
  */
-export function ModeSwitch({ automationKey, name, mode, canEdit }: { automationKey: string; name: string; mode: Mode; canEdit: boolean }) {
+export function ModeSwitch({
+  automationKey,
+  name,
+  mode,
+  canEdit,
+  meetingsBooked = 0,
+}: {
+  automationKey: string;
+  name: string;
+  mode: Mode;
+  canEdit: boolean;
+  /** For an automation started by a booked meeting: meetings already booked (offered on going live). */
+  meetingsBooked?: number;
+}) {
   const [asking, setAsking] = useState(false);
+  const [catchUp, setCatchUp] = useState(false);
   const { pending, run } = useLeadAction();
   const change = (m: Mode) => {
     if (m === mode) return;
     if (m === "on" && !asking) return setAsking(true);
     setAsking(false);
     run(() => setAutomationMode({ key: automationKey, mode: m }), {
-      onOk: (r) =>
+      onOk: (r) => {
         toast.success(m === "on" ? `${name} is on` : m === "test" ? `${name} is testing` : `${name} is off`, {
           description: r.canceled ? `${r.canceled} ${r.canceled === 1 ? "run" : "runs"} in progress ended.` : undefined,
-        }),
+        });
+        setCatchUp(m !== "off" && meetingsBooked > 0);
+      },
     });
   };
   return (
@@ -72,6 +88,33 @@ export function ModeSwitch({ automationKey, name, mode, canEdit }: { automationK
           </label>
         ))}
       </fieldset>
+      {catchUp && (
+        <div role="group" aria-label={`Start ${name} for meetings already booked`} className="flex max-w-xs flex-col gap-2 rounded-xl border bg-card p-3 text-sm sm:items-end sm:text-right">
+          <p>
+            {meetingsBooked === 1 ? "1 meeting is" : `${meetingsBooked} meetings are`} already booked. Start it for {meetingsBooked === 1 ? "it" : "them"} too?
+            {mode === "test" ? " (Test sends nothing.)" : " Reminders whose time has passed are skipped."}
+          </p>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              disabled={pending}
+              onClick={() =>
+                run(() => catchUpMeetingsAction({ key: automationKey }), {
+                  onOk: (r) => {
+                    setCatchUp(false);
+                    toast.success(`Starting it for ${r.queued} ${r.queued === 1 ? "meeting" : "meetings"}`, { description: "Within half a minute; each lead's record shows it." });
+                  },
+                })
+              }
+            >
+              Start it for them
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setCatchUp(false)}>
+              Not now
+            </Button>
+          </div>
+        </div>
+      )}
       {asking && (
         <div role="group" aria-label={`Switch ${name} on`} className="flex max-w-xs flex-col gap-2 rounded-xl border bg-card p-3 text-sm sm:items-end sm:text-right">
           <p>This sends real emails and texts to leads from now on (when sending is switched on). Switch it on?</p>
@@ -99,11 +142,13 @@ export function AutomationsSection({
   canEdit,
   sendingOff,
   folders,
+  meetingsBooked,
 }: {
   automations: AutomationSummary[];
   canEdit: boolean;
   sendingOff: boolean;
   folders: string[];
+  meetingsBooked: number;
 }) {
   const groups = new Map<string, AutomationSummary[]>();
   for (const a of automations) {
@@ -161,7 +206,13 @@ export function AutomationsSection({
                 {a.unpublished ? (
                   <p className={cn(hint, "max-w-48 sm:text-right")}>Off until it&apos;s published.</p>
                 ) : (
-                  <ModeSwitch automationKey={a.key} name={a.name} mode={a.mode} canEdit={canEdit} />
+                  <ModeSwitch
+                    automationKey={a.key}
+                    name={a.name}
+                    mode={a.mode}
+                    canEdit={canEdit}
+                    meetingsBooked={a.definition.trigger?.event === "appointment.booked" ? meetingsBooked : 0}
+                  />
                 )}
               </li>
             ))}

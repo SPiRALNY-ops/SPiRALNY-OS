@@ -12,10 +12,10 @@ export function FilesPanel({ id, files }: { id: string; files: FileItem[] }) {
   if (!files.length) return null;
   return (
     <section aria-labelledby={`files-${id}`} className="flex flex-col gap-3">
-      <h3 id={`files-${id}`} className="text-base font-bold">
+      <h3 id={`files-${id}`} className="sr-only">
         Files
       </h3>
-      <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <ul className="flex flex-col gap-2">
         {files.map((f) => (
           <li key={f.id}>
             <a

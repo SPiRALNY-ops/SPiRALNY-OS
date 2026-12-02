@@ -38,12 +38,8 @@ export function CallsSection({
     <Section
       id="calls"
       title="Calls"
-      intro={
-        <>
-          Calls to Spiral NY&apos;s number ring the team&apos;s cells, and Call on a lead rings your cell first, then connects you from Spiral NY&apos;s number. Both sides are
-          recorded and kept on the lead; a missed call leaves a voicemail and texts the team.
-        </>
-      }
+      intro="Who a call to Spiral NY's number rings, for how long, and what callers hear."
+      info="Calls to Spiral NY's number ring the team's cells, and Call on a lead rings your cell first, then connects you from Spiral NY's number. Both sides are recorded and kept on the lead; a missed call leaves a voicemail and texts the team."
     >
       <p className={cn("rounded-xl border px-4 py-3 text-sm", !status.ready && "text-muted-foreground")}>
         {status.ready ? (

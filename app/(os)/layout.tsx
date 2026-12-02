@@ -25,7 +25,7 @@ export default function OsLayout({ children }: { children: React.ReactNode }) {
         <div className="px-6 pt-7 pb-6">
           <BrandLogo />
         </div>
-        <div className="flex-1 overflow-y-auto px-3">
+        <div className="flex-1 overflow-y-auto px-3 pb-3">
           {/* The current tool is marked once the address is known (a lead's page has no prerendered address). */}
           <Suspense fallback={<NavList pathname={null} />}>
             <NavWithCounts />
@@ -52,15 +52,19 @@ export default function OsLayout({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** The tools, with how many conversations are unread beside the Inbox. */
+/** The tools, with how many leads have a reply nobody has opened beside Leads. */
 async function NavWithCounts() {
   await connection();
-  let inbox = 0;
+  let leads = 0;
+  let settingsHref = "/settings";
   try {
     const session = await getSession();
-    if (session.status === "signed-in" && canSee(session.user, "leads")) inbox = await unreadCount();
+    if (session.status === "signed-in") {
+      settingsHref = session.user.role === "team" ? "/settings/you" : "/settings/sending";
+      if (canSee(session.user, "leads")) leads = await unreadCount();
+    }
   } catch {
     // The menu must always show; the count comes back on the next page.
   }
-  return <NavLinks counts={{ inbox }} />;
+  return <NavLinks counts={{ leads }} settingsHref={settingsHref} />;
 }

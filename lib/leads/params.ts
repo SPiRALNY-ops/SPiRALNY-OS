@@ -3,6 +3,7 @@
  * survives a refresh. Read on the server (the page) and built in the browser (the toolbar), always
  * from /leads itself: while a lead is open over the board the address is /leads/<id>.
  */
+import { ATTENTION } from "./attention";
 import { LEAD_SOURCES, LIST_SORTS, ORIGINS, PLANS, STAGE_KEYS, STATES, type Filters, type ListSort } from "./types";
 
 export type LeadsView = {
@@ -33,6 +34,7 @@ export function parseLeadsParams(sp: Record<string, string | string[] | undefine
       state: pick(one(sp.state), STATES),
       origin: pick(one(sp.from), ORIGINS.map((o) => o.key)),
       assigned: assigned === "me" || assigned === "none" || (assigned && UUID.test(assigned)) ? assigned : null,
+      show: pick(one(sp.show), ATTENTION),
     },
     sort: pick(one(sp.sort), LIST_SORTS.map((s) => s.key)) ?? "newest",
     limit: Number.isFinite(limit) && limit > PAGE_SIZE ? Math.min(Math.floor(limit), MAX_LIMIT) : PAGE_SIZE,
@@ -52,18 +54,18 @@ export function leadsHref(v: LeadsView, change: Partial<Omit<LeadsView, "filters
   if (f.state) p.set("state", f.state);
   if (f.origin) p.set("from", f.origin);
   if (f.assigned) p.set("assigned", f.assigned);
+  if (f.show) p.set("show", f.show);
   if (next.view === "list" && next.sort !== "newest") p.set("sort", next.sort);
   if (next.limit > PAGE_SIZE) p.set("limit", String(next.limit));
   const qs = p.toString();
   return qs ? `/leads?${qs}` : "/leads";
 }
 
-export const hasFilters = (f: Filters) => Boolean(f.q.trim() || f.plan || f.source || f.state || f.origin || f.assigned);
+export const hasFilters = (f: Filters) => Boolean(f.q.trim() || f.plan || f.source || f.state || f.origin || f.assigned || f.show);
 
 /**
- * A lead's id from the /leads/<id> segment, or null if it isn't one. Next 16.4 can hand an
- * intercepted segment (@record/(.)[id]) its value with the "(.)" markers still in front
- * ("(.)(.)080bcd23-…"), so the id is the UUID at the end, checked as a whole.
+ * A lead's id from the /leads/<id> segment, or null if it isn't one (a typed or mangled
+ * address shows "not in Leads" instead of a database error). The UUID at the end, checked whole.
  */
 export function leadIdFrom(segment: string | undefined): string | null {
   const id = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.exec(decodeURIComponent(segment ?? ""))?.[0];

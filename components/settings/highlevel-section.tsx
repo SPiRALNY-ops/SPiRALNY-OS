@@ -64,13 +64,9 @@ export function HighLevelSection({ status, canEdit, labels }: { status: HighLeve
   return (
     <Section
       id="highlevel"
-      title="Moving off HighLevel"
-      intro={
-        <>
-          Spiral OS copies Spiral NY&apos;s leads and agents out of HighLevel, with their texts, emails, calls, notes, appointments and form answers, so HighLevel can
-          be cancelled. It only ever reads: nothing in HighLevel changes.{canEdit ? "" : " Only Marcel or OpsLabs can start it."}
-        </>
-      }
+      title="Bringing leads over"
+      intro={<>Spiral NY&apos;s leads and agents, copied out of HighLevel with their history. Nothing in HighLevel changes.{canEdit ? "" : " Only Marcel or OpsLabs can start it."}</>}
+      info="Spiral OS copies leads and agents out of HighLevel with their texts, emails, calls, notes, appointments and form answers, so HighLevel can be cancelled. It only ever reads."
     >
       {!status.configured ? (
         <Card>

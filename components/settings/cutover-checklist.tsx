@@ -18,9 +18,9 @@ export function CutoverChecklist({ stages, sideBySide: sbs, canTick, lastMarketi
   const all = stages.flatMap((s) => s.items);
   const done = all.filter((i) => i.done).length;
   return (
-    <div className="flex flex-col gap-10">
+    <div className="flex flex-col gap-8">
       <section aria-label="How far along" className="hero-band rounded-2xl bg-sidebar p-5 text-sidebar-foreground sm:p-7">
-        <p className="text-sm font-semibold">Switching over from HighLevel</p>
+        <p className="text-sm font-semibold">How far along</p>
         <p className="mt-1 text-5xl font-bold tracking-tight">
           {done} <span className="text-2xl font-semibold">of {all.length} steps done</span>
         </p>
@@ -33,7 +33,7 @@ export function CutoverChecklist({ stages, sideBySide: sbs, canTick, lastMarketi
             </div>
           ))}
         </div>
-        <ul className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2 xl:grid-cols-4">
+        <ul className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
           {stages.map((s) => (
             <li key={s.title}>
               <span className="font-semibold">{s.title}</span>: {s.items.filter((i) => i.done).length} of {s.items.length}
@@ -43,16 +43,16 @@ export function CutoverChecklist({ stages, sideBySide: sbs, canTick, lastMarketi
       </section>
 
       {stages.map((s, si) => (
-        <section key={s.title} aria-labelledby={`stage-${si}`} className="flex flex-col gap-4">
+        <section key={s.title} aria-labelledby={`stage-${si}`} className="flex flex-col gap-3">
           <div>
-            <h2 id={`stage-${si}`} className="brand-underline text-xl font-bold">
+            <h3 id={`stage-${si}`} className="text-base font-bold">
               {si + 1}. {s.title}
-            </h2>
-            <p className="mt-3 max-w-2xl text-sm text-muted-foreground">{s.intro}</p>
+            </h3>
+            <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{s.intro}</p>
           </div>
           <ol className="flex flex-col divide-y rounded-2xl border bg-card">
             {s.items.map((i) => (
-              <li key={i.id} className="flex items-start gap-3 p-4">
+              <li key={i.id} className="flex items-start gap-3 px-4 py-3.5">
                 {i.done ? <CircleCheck aria-hidden className="mt-0.5 size-5 shrink-0" /> : <CircleDashed aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />}
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold break-words">
@@ -77,12 +77,12 @@ export function CutoverChecklist({ stages, sideBySide: sbs, canTick, lastMarketi
         </section>
       ))}
 
-      <section aria-labelledby="sbs" className="flex flex-col gap-4">
+      <section aria-labelledby="sbs" className="flex flex-col gap-3">
         <div>
-          <h2 id="sbs" className="brand-underline text-xl font-bold">
+          <h3 id="sbs" className="text-base font-bold">
             The last 7 days, side by side
-          </h2>
-          <p className="mt-3 max-w-2xl text-sm text-muted-foreground">
+          </h3>
+          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
             {sbs.rows.length
               ? `HighLevel's workflows sent ${sbs.highLevelTotal} ${sbs.highLevelTotal === 1 ? "message" : "messages"}; Spiral OS's automations in Test would have sent ${sbs.spiralTotal}. Each lead below shows both, so differences stand out.`
               : "Nothing yet: once automations are in Test and HighLevel's changes come across, each lead's messages show here, both ways."}

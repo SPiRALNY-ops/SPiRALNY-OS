@@ -19,7 +19,7 @@ export function AutomationsPanel({ id, runs, earlier }: { id: string; runs: Run[
   if (!runs.length && !earlier) return null;
   return (
     <section aria-labelledby={`automations-${id}`} className="flex flex-col gap-3">
-      <h3 id={`automations-${id}`} className="text-base font-bold">
+      <h3 id={`automations-${id}`} className="sr-only">
         Automations
       </h3>
       {runs.length === 0 ? (
@@ -33,7 +33,7 @@ export function AutomationsPanel({ id, runs, earlier }: { id: string; runs: Run[
       )}
       {earlier > 0 && (
         <p className="text-xs text-muted-foreground">
-          {earlier} earlier {earlier === 1 ? "automation" : "automations"} finished or stopped; the history below says what they did.
+          {earlier} earlier {earlier === 1 ? "automation" : "automations"} finished or stopped; History says what they did.
         </p>
       )}
     </section>

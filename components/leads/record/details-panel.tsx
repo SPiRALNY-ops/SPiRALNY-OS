@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Pencil } from "lucide-react";
-import { assignLead, updateField } from "@/app/(os)/leads/actions";
+import { updateField } from "@/app/(os)/leads/actions";
 import { setLeadOptOut } from "@/app/(os)/leads/message-actions";
 import type { ChannelInfo } from "@/lib/messaging/view";
 import type { LeadField } from "@/lib/leads/custom-fields";
@@ -20,7 +20,6 @@ import {
   STATES,
   type EditableField,
   type LeadRecord,
-  type Person,
 } from "@/lib/leads/types";
 import { selectClass } from "../add-lead-dialog";
 import { holdRefresh, useLeadAction } from "../use-lead-action";
@@ -41,14 +40,10 @@ const choices: Partial<Record<EditableField, Choice[]>> = {
 /** Contact details and what we know about them. Each line edits in place and saves on its own. */
 export function DetailsPanel({
   rec,
-  team,
-  viewerId,
   reach,
   fields = [],
 }: {
   rec: LeadRecord;
-  team: Person[];
-  viewerId: string;
   /** Whether they may get emails and texts (from the conversation). */
   reach?: { email: ChannelInfo; sms: ChannelInfo };
   /** The custom fields defined in Settings, with this lead's values. */
@@ -63,35 +58,19 @@ export function DetailsPanel({
   const filled = fields.filter((f) => f.value);
   const empty = fields.filter((f) => !f.value);
   return (
-    <section
-      aria-labelledby={`details-${c.id}`}
-      className="flex flex-col gap-2"
-    >
-      <h3 id={`details-${c.id}`} className="text-base font-bold">
-        Details
-      </h3>
+    <div className="flex flex-col divide-y">
       {problem && (
-        <p role="alert" className="text-sm text-bad">
+        <p role="alert" className="px-4 py-3 text-sm text-bad">
           {problem.error}{" "}
           {problem.id && (
-            <Link
-              href={`/leads/${problem.id}`}
-              scroll={false}
-              className="inline-flex min-h-6 items-center font-semibold underline underline-offset-4"
-            >
+            <Link href={`/leads/${problem.id}`} className="inline-flex min-h-6 items-center font-semibold underline underline-offset-4">
               Open them
             </Link>
           )}
         </p>
       )}
-      <dl className="divide-y rounded-xl border bg-card">
-        <Editable
-          id={c.id}
-          field="full_name"
-          label="Name"
-          value={c.name === "No name yet" ? "" : c.name}
-          onProblem={setProblem}
-        />
+      <Group title="Contact" id={`contact-${c.id}`}>
+        <Editable id={c.id} field="full_name" label="Name" value={c.name === "No name yet" ? "" : c.name} onProblem={setProblem} />
         <Editable
           id={c.id}
           field="email"
@@ -100,10 +79,7 @@ export function DetailsPanel({
           type="email"
           onProblem={setProblem}
           show={(v) => (
-            <a
-              href={`mailto:${v}`}
-              className="break-all underline-offset-4 hover:underline"
-            >
+            <a href={`mailto:${v}`} className="break-all underline-offset-4 hover:underline">
               {v}
             </a>
           )}
@@ -116,35 +92,18 @@ export function DetailsPanel({
           type="tel"
           onProblem={setProblem}
           show={(v) => (
-            <a
-              href={`tel:${v.length === 10 ? `+1${v}` : v}`}
-              className="underline-offset-4 hover:underline"
-            >
+            <a href={`tel:${v.length === 10 ? `+1${v}` : v}`} className="underline-offset-4 hover:underline">
               {formatPhone(v)}
             </a>
           )}
         />
-        <Editable
-          id={c.id}
-          field="license_number"
-          label="License number"
-          value={rec.licenseNumber ?? ""}
-          onProblem={setProblem}
-        />
-        <Editable
-          id={c.id}
-          field="plan"
-          label="Plan"
-          value={c.plan ?? ""}
-          onProblem={setProblem}
-        />
-        <Editable
-          id={c.id}
-          field="state"
-          label="State"
-          value={c.state ?? ""}
-          onProblem={setProblem}
-        />
+        {reach && c.email && <OptOutRow id={c.id} channel="email" info={reach.email} />}
+        {reach && c.phone && <OptOutRow id={c.id} channel="sms" info={reach.sms} />}
+      </Group>
+      <Group title="Details" id={`details-${c.id}`}>
+        <Editable id={c.id} field="plan" label="Plan" value={c.plan ?? ""} onProblem={setProblem} />
+        <Editable id={c.id} field="state" label="State" value={c.state ?? ""} onProblem={setProblem} />
+        <Editable id={c.id} field="license_number" label="License number" value={rec.licenseNumber ?? ""} onProblem={setProblem} />
         <Editable
           id={c.id}
           field="source"
@@ -154,67 +113,58 @@ export function DetailsPanel({
           show={(v) => (
             <>
               {sourceLabel(v)}
-              {rec.sourceDetail && (
-                <span className="text-muted-foreground">
-                  {" "}
-                  ({rec.sourceDetail})
-                </span>
-              )}
+              {rec.sourceDetail && <span className="text-muted-foreground"> ({rec.sourceDetail})</span>}
             </>
           )}
         />
-        <AssignRow
-          id={c.id}
-          assigned={c.assigned}
-          team={team}
-          viewerId={viewerId}
-        />
-        <Row label="First contact">
-          {rec.firstContactedLabel ?? (
-            <span className="text-muted-foreground">Not yet</span>
-          )}
-        </Row>
-        {reach && c.email && <OptOutRow id={c.id} channel="email" info={reach.email} />}
-        {reach && c.phone && <OptOutRow id={c.id} channel="sms" info={reach.sms} />}
-        {filled.map((f) => (
-          <CustomFieldRow key={f.key} id={c.id} field={f} />
-        ))}
-        {showEmpty &&
-          empty.map((f) => (
+        <Row label="First contact">{rec.firstContactedLabel ?? <span className="text-muted-foreground">Not yet</span>}</Row>
+      </Group>
+      {fields.length > 0 && (
+        <Group title="Lead fields" id={`fields-${c.id}`}>
+          {filled.map((f) => (
             <CustomFieldRow key={f.key} id={c.id} field={f} />
           ))}
-      </dl>
-      {empty.length > 0 && (
-        <button
-          type="button"
-          aria-expanded={showEmpty}
-          onClick={() => setShowEmpty((v) => !v)}
-          className="inline-flex min-h-6 items-center self-start text-sm font-semibold text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          {showEmpty
-            ? "Hide empty fields"
-            : `Show ${empty.length} empty ${empty.length === 1 ? "field" : "fields"}`}
-        </button>
+          {showEmpty && empty.map((f) => <CustomFieldRow key={f.key} id={c.id} field={f} />)}
+          {empty.length > 0 && (
+            <div className="px-4 pt-1 pb-3">
+              <dt className="sr-only">More fields</dt>
+              <dd>
+                <button
+                  type="button"
+                  aria-expanded={showEmpty}
+                  onClick={() => setShowEmpty((v) => !v)}
+                  className="inline-flex min-h-6 items-center text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  {showEmpty ? "Hide empty fields" : `Show ${empty.length} empty ${empty.length === 1 ? "field" : "fields"}`}
+                </button>
+              </dd>
+            </div>
+          )}
+        </Group>
       )}
+    </div>
+  );
+}
+
+/** A titled group of label/value rows in the About column. */
+function Group({ title, id, children }: { title: string; id: string; children: React.ReactNode }) {
+  return (
+    <section aria-labelledby={id} className="py-2">
+      <h3 id={id} className="px-4 pt-2 pb-1 text-sm font-semibold">
+        {title}
+      </h3>
+      <dl className="flex flex-col">{children}</dl>
     </section>
   );
 }
 
-/** A label and its value (a definition list holds only these pairs; the edit button sits with the value). */
-export function Row({
-  label,
-  children,
-  action,
-}: {
-  label: string;
-  children: React.ReactNode;
-  action?: React.ReactNode;
-}) {
+/** A label over its value (a definition list holds only these pairs; the edit button sits with the value). */
+export function Row({ label, children, action }: { label: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
-    <div className="flex items-start gap-3 px-3 py-2.5 text-sm">
-      <dt className="w-28 shrink-0 pt-px text-muted-foreground">{label}</dt>
-      <dd className="flex min-w-0 flex-1 items-start gap-2">
-        <span className="min-w-0 flex-1 break-words">{children}</span>
+    <div className="group px-4 py-2">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 flex min-h-6 items-start gap-2 text-sm">
+        <span className="min-w-0 flex-1 pt-0.5 break-words">{children}</span>
         {action}
       </dd>
     </div>
@@ -233,7 +183,7 @@ export function EditButton({
       type="button"
       aria-label={`Edit ${label.toLowerCase()}`}
       onClick={onClick}
-      className="-my-1 inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+      className="-my-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,opacity] hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
     >
       <Pencil aria-hidden className="size-3.5" />
     </button>
@@ -283,11 +233,11 @@ function Editable({
     );
   }
   return (
-    <div className="px-3 py-2.5">
+    <div className="px-4 py-2.5">
       <dt className="sr-only">{label}</dt>
       <dd>
         <form
-          className="flex flex-col gap-2 sm:flex-row sm:items-center"
+          className="flex flex-col gap-2"
           action={(form) => {
             onProblem(null);
             run(() => updateField({ id, field, value: form.get("value") }), {
@@ -300,10 +250,7 @@ function Editable({
             });
           }}
         >
-          <label
-            htmlFor={inputId}
-            className="w-28 shrink-0 text-sm text-muted-foreground"
-          >
+          <label htmlFor={inputId} className="text-xs text-muted-foreground">
             {label}
           </label>
           {options ? (
@@ -346,50 +293,6 @@ function Editable({
             </Button>
           </div>
         </form>
-      </dd>
-    </div>
-  );
-}
-
-function AssignRow({
-  id,
-  assigned,
-  team,
-  viewerId,
-}: {
-  id: string;
-  assigned: Person | null;
-  team: Person[];
-  viewerId: string;
-}) {
-  const { pending, run } = useLeadAction();
-  const inputId = `assigned-${id}`;
-  return (
-    <div className="flex items-center gap-3 px-3 py-2 text-sm">
-      <dt className="w-28 shrink-0 text-muted-foreground">
-        <label htmlFor={inputId}>Assigned to</label>
-      </dt>
-      <dd className="min-w-0 flex-1">
-        <select
-          id={inputId}
-          value={assigned?.id ?? ""}
-          disabled={pending}
-          onChange={(e) =>
-            run(() => assignLead({ id, userId: e.target.value }))
-          }
-          className={selectClass}
-        >
-          <option value="">Nobody yet</option>
-          {/* Someone who no longer has a login keeps showing until it's changed. */}
-          {assigned && !team.some((t) => t.id === assigned.id) && (
-            <option value={assigned.id}>{assigned.name}</option>
-          )}
-          {team.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.id === viewerId ? `${t.name} (you)` : t.name}
-            </option>
-          ))}
-        </select>
       </dd>
     </div>
   );

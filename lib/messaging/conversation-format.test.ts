@@ -13,6 +13,8 @@ const m = (id: string, automated: boolean): ConversationMessage => ({
   note: null,
   at: "",
   when: "",
+  day: "",
+  time: "",
   who: "",
   via: "highlevel",
   automated,

@@ -59,7 +59,7 @@ export function OptOutsSection({ data, q, canRemove }: { data: { rows: OptOutRow
             Add
           </Button>
         </form>
-        <form action="/settings#opt-outs" className="relative max-w-md" role="search">
+        <form action="/settings/opt-outs" className="relative max-w-md" role="search">
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <label htmlFor="optq" className="sr-only">
             Search opt-outs

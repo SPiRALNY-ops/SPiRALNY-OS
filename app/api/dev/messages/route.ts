@@ -7,7 +7,7 @@ import { env } from "@/lib/env";
 import { unsubscribeToken, unsubscribeUrls } from "@/lib/messaging/unsubscribe";
 
 /**
- * Local development only (404 anywhere else): pretend a lead wrote in, to see the Inbox and the
+ * Local development only (404 anywhere else): pretend a lead wrote in, to see unread replies on Leads and the
  * conversation without Twilio or Gmail, or run the sending tick now instead of waiting for it.
  *   POST {"kind":"sms","from":"+19175550134","body":"Hi"}
  *   POST {"kind":"email","personId":"…","subject":"Re: Hi","body":"Hello"}

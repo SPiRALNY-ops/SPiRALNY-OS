@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { CalendarClock, EllipsisVertical, GripVertical, TriangleAlert } from "lucide-react";
+import { CalendarClock, EllipsisVertical, Mail, MessageSquare, Phone, TriangleAlert } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,9 +10,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { daysInLabel, describeLead, initials } from "@/lib/leads/format";
+import { daysInLabel, formatPhone, initials } from "@/lib/leads/format";
 import { STAGES, type LeadCard, type Stage } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
+import { markOpened } from "./board-memory";
 import { STAGE_COLORS } from "./stage-series";
 
 /** When the last drag ended: the click that follows a drop must not also open the lead. */
@@ -32,6 +33,27 @@ export function NextTaskLine({ task }: { task: NonNullable<LeadCard["nextTask"]>
   );
 }
 
+/** The newest message, one line: who wrote it (when it was us) and the words, or what happened on a call. */
+export function LastMessageLine({ card, className }: { card: LeadCard; className?: string }) {
+  const m = card.lastMessage;
+  if (!m) {
+    const contact = card.email && card.email !== card.name ? card.email : card.phone && formatPhone(card.phone) !== card.name ? formatPhone(card.phone) : null;
+    return contact ? <p className={cn("truncate text-[13px] text-muted-foreground", className)}>{contact}</p> : null;
+  }
+  const Icon = m.channel === "call" ? Phone : m.channel === "sms" ? MessageSquare : Mail;
+  const unread = card.unread > 0 && m.direction === "in";
+  return (
+    <p className={cn("flex min-w-0 items-center gap-1.5 text-[13px]", unread ? "text-foreground" : "text-muted-foreground", className)}>
+      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="sr-only">{m.channel === "call" ? "Call" : m.channel === "sms" ? "Text" : "Email"}:</span>
+      <span className={cn("min-w-0 truncate", unread && "font-medium")}>
+        {m.direction === "out" && m.channel !== "call" && "You: "}
+        {m.text}
+      </span>
+    </p>
+  );
+}
+
 /** "Move to…": the way to change a stage by keyboard, on a phone, or without dragging. */
 export function MoveMenu({ card, onMove, className }: { card: LeadCard; onMove: (to: Stage) => void; className?: string }) {
   return (
@@ -41,7 +63,7 @@ export function MoveMenu({ card, onMove, className }: { card: LeadCard; onMove: 
           type="button"
           aria-label={`Move ${card.name} to another stage`}
           className={cn(
-            "-m-1 inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-expanded:bg-muted",
+            "inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-expanded:bg-muted",
             className,
           )}
         >
@@ -62,10 +84,21 @@ export function MoveMenu({ card, onMove, className }: { card: LeadCard; onMove: 
   );
 }
 
+/** The assigned person's initials in a small circle (their name is said and shown on hover). */
+export function Assignee({ name, className }: { name: string; className?: string }) {
+  return (
+    <span title={`Assigned to ${name}`} className={cn("inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-[0.6875rem] font-semibold text-foreground", className)}>
+      <span aria-hidden>{initials(name)}</span>
+      <span className="sr-only">Assigned to {name}</span>
+    </span>
+  );
+}
+
 /**
- * One lead on the board or in a stage list. The name opens the lead; "Move to…" changes its stage.
- * On the board the whole card can also be dragged (`drag` carries dnd-kit's pointer listeners; the
- * card itself is not a control, so the link and the menu inside it stay separate, focusable things).
+ * One lead on the board: the name (it opens the lead), a dot when they wrote and nobody has read it,
+ * their last message, and a quiet footer (how long in this stage, the next task, who has them). On
+ * the board the whole card can be dragged (`drag` carries dnd-kit's pointer listeners; the card
+ * itself is not a control, so the link and the menu inside it stay separate, focusable things).
  */
 export function LeadCardView({
   card,
@@ -80,51 +113,65 @@ export function LeadCardView({
   dragging?: boolean;
   overlay?: boolean;
 }) {
+  const task = card.nextTask;
+  const late = task?.due === "overdue";
   return (
     <article
       ref={drag?.setNodeRef}
       {...(drag?.listeners ?? {})}
       aria-label={card.name}
       className={cn(
-        "group relative flex flex-col gap-2 rounded-lg border bg-card p-3 shadow-xs transition-shadow",
-        drag && "touch-manipulation hover:shadow-sm xl:cursor-grab",
+        "group relative flex flex-col gap-1.5 rounded-xl border bg-card px-3 py-2.5 transition-[border-color,box-shadow]",
+        "hover:border-foreground/25",
+        drag && "touch-manipulation xl:cursor-grab",
         dragging && "opacity-40",
         overlay && "rotate-1 cursor-grabbing shadow-lg ring-1 ring-ring/40",
       )}
     >
-      <div className="flex items-start gap-1.5">
-        {drag && <GripVertical aria-hidden className="mt-0.5 -ml-1 size-4 shrink-0 text-muted-foreground/60 group-hover:text-muted-foreground" />}
-        <div className="min-w-0 flex-1">
-          <Link
-            href={`/leads/${card.id}`}
-            scroll={false}
-            className="font-semibold break-words underline-offset-4 after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            draggable={false}
-            onClick={(e) => {
-              if (Date.now() - dragGuard.endedAt < 500) e.preventDefault();
-            }}
-          >
-            {card.name}
-          </Link>
-          <p className="mt-0.5 text-xs text-muted-foreground">{describeLead(card)}</p>
-        </div>
-        {/* Above the link's full-card tap area. */}
-        <MoveMenu card={card} onMove={onMove} className="relative z-10" />
-      </div>
-      {card.nextTask && <NextTaskLine task={card.nextTask} />}
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span>
-          {card.daysInStage <= 0 ? "In this stage since today" : `${daysInLabel(card.daysInStage)} in this stage`}
-        </span>
-        {card.assigned && (
-          <span
-            title={`Assigned to ${card.assigned.name}`}
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-[0.6875rem] font-semibold text-foreground"
-          >
-            <span aria-hidden>{initials(card.assigned.name)}</span>
-            <span className="sr-only">Assigned to {card.assigned.name}</span>
+      <div className="flex min-w-0 items-center gap-2">
+        <Link
+          href={`/leads/${card.id}`}
+          title={card.name}
+          className="min-w-0 truncate text-sm font-semibold after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-ring"
+          draggable={false}
+          onClick={(e) => {
+            if (Date.now() - dragGuard.endedAt < 500) e.preventDefault();
+            else markOpened(card.id);
+          }}
+        >
+          {card.name}
+        </Link>
+        {card.unread > 0 && (
+          <span className="size-2 shrink-0 rounded-full bg-brand">
+            <span className="sr-only">{card.unread === 1 ? "an unread reply" : `${card.unread} unread replies`}</span>
           </span>
         )}
+        {card.lastMessage && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{card.lastMessage.when}</span>}
+      </div>
+      <LastMessageLine card={card} />
+      <div className="flex min-h-6 items-center gap-2 text-xs text-muted-foreground">
+        <span title={`In ${STAGES.find((s) => s.key === card.stage)?.label} since ${card.stageChangedLabel}`}>
+          {card.daysInStage <= 0 ? "Today" : daysInLabel(card.daysInStage)}
+        </span>
+        {task && (
+          <span title={task.title} className={cn("inline-flex min-w-0 items-center gap-1", late ? "font-semibold text-bad" : task.due === "today" && "font-semibold text-foreground")}>
+            {late ? <TriangleAlert aria-hidden className="size-3.5 shrink-0" /> : <CalendarClock aria-hidden className="size-3.5 shrink-0" />}
+            <span className="truncate">
+              <span className="sr-only">Next task, </span>
+              {task.label}
+              <span className="sr-only">: {task.title}</span>
+            </span>
+          </span>
+        )}
+        <span className="ml-auto flex items-center gap-1">
+          {card.assigned && <Assignee name={card.assigned.name} />}
+          {/* Above the link's full-card tap area; shown on hover or focus where there's a mouse. */}
+          <MoveMenu
+            card={card}
+            onMove={onMove}
+            className="relative z-10 -mr-1.5 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100 aria-expanded:opacity-100"
+          />
+        </span>
       </div>
     </article>
   );

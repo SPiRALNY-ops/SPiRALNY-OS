@@ -3,9 +3,11 @@
 Spiral OS is the operating system OpsLabs is building for **Spiral NY** (owner: Marcel Bellucci), following the
 "Spiral OS Plan of Action" (19 Nov 2026): 10 tools, 20 integrations, one record per person. Build order: Step 1
 See everything → Step 2 Onboarding → Step 3 AI calls → Step 4 Georgia and documents. Live tools: **Analytics**
-(Marcel), **Leads** (the team's board) and **Onboarding** (new agents' set-up). Leads v2 replaces GoHighLevel so Spiral NY can cancel it: R1 sending,
-conversations and Inbox (email via Google Workspace as info@, texts via Twilio) · R2 HighLevel import (read-only) ·
+(Marcel), **Leads** (the team's board) and **Onboarding** (new agents' set-up). Leads v2 replaces GoHighLevel so Spiral NY can cancel it: R1 sending
+and conversations (email via Google Workspace as info@, texts via Twilio) · R2 HighLevel import (read-only) ·
 R3 automation engine · R4 calendar, forms, onboarding · R5 calls · R6 visual workflow builder · R7 cutover.
+Conversations live only on each lead's page. The Inbox tool (coming soon) is for a future Instantly inbox manager:
+don't build it until asked (user's call, 2026-12-03).
 
 @AGENTS.md
 
@@ -53,6 +55,18 @@ R3 automation engine · R4 calendar, forms, onboarding · R5 calls · R6 visual 
   cold-email people, so they never exceed the funnel.
 - Client hand-outs (user guide PDF, logins) live in gitignored `deliverables/`; the repo is public.
 
+## Design for the working tools (Leads, a lead, Settings, Onboarding; Analytics keeps its own look)
+- Calm and compact; the work itself is the bold thing (the board, the conversation). No hero band, no stat tiles.
+  Page title: `PageHeader` (`components/shell/page-header.tsx`: 24px bold with the orange rule, at most one plain
+  line under it, more behind its "?", actions on the right). The orange rule is on the page title only.
+- Orange is only an accent: the current nav item's marker, the chosen tab's underline (`UnderlineTabs`), the focus
+  ring, the unread dot and count. Buttons are charcoal or outlined pills. Choices of 2–3 (Board/List, Text/Email,
+  Off/Test/On) are `Segmented` (`components/ui/segmented.tsx`, a radiogroup).
+- One surface per area (`rounded-2xl border bg-card`) with dividers inside, never cards in cards; hairlines, not
+  shadows (shadows only on menus, dialogs and a floating save bar). Sentence case; explanations behind "?".
+- Sidebar: live tools first (Leads with its unread count), the plan's later tools folded under "Coming soon",
+  Settings at the bottom (straight to Sending for Marcel/OpsLabs, to "Your alerts and signature" for the team).
+
 ## Stack
 Next.js 16 (App Router, `cacheComponents` on) · React 19 · TypeScript · Tailwind v4 · shadcn/ui (Radix) ·
 recharts · zod · Supabase (Postgres + Auth) · vitest · Railway (Dockerfile; service settings live on Railway).
@@ -69,25 +83,33 @@ With Cache Components: anything that reads cookies, search params or the databas
   `RangeFrame` is the one sticky row: page tabs (period kept in `?range`) and the period picker; old `#search`-style
   hashes redirect to their tab. Detail panels open with `openItem()` (history.pushState `?item=page:/x/` or
   `search:…`; Back closes) and load from `/api/analytics/item` (zod-checked, 401 not redirect, `cachedItem`).
-- Leads: `app/(os)/leads/` — `page.tsx` (board or list, state in the address via `lib/leads/params.ts`; always
-  built from `/leads`, never read with client URL hooks: while a lead is open over the board the address is
-  the lead's), `[id]/page.tsx` (a lead's own page), `@record/(.)[id]` (the same record in a sheet over the board:
-  Next's intercepting-route modal; `@record/page.tsx` + `default.tsx` render nothing, and `RecordSheet` shows only
-  while the address is `/leads/<id>`, because after Back Next can bring the last lead back on a refresh). Read
-  ids with `leadIdFrom()` (Next 16.4 can pass `(.)(.)<uuid>`). Every Leads read awaits `connection()` first and
+- Leads: `app/(os)/leads/` — `page.tsx` (board or list, state in the address via `lib/leads/params.ts`: view,
+  filters, search, sort, and `?show=` waiting/unread/due) and `[id]/page.tsx` (a lead's own page; there is no sheet
+  over the board). Read ids with `leadIdFrom()`. Every Leads read awaits `connection()` first and
   is never cached (several people edit at once); `actions.ts` checks the user and zod-parses input in every
   action, runs `lib/leads/mutations.ts` (one transaction + one `lead_events` history line each), and ends with
   `refresh()`. Client wrappers (`components/leads/use-lead-action.ts`) show `{ ok: false, error }` as a toast,
   and "Spiral OS was just updated" when an action ID is from an older deploy (`deploymentId` in next.config.ts).
-  `components/leads/` — band (hero = new leads waiting for a first call, counted since `leads_live_at`), board
-  (`@dnd-kit/core` from `xl`; one stage at a time below; "Move to…" is the keyboard and phone way; optimistic
-  moves with Undo; `moveStage` refuses if someone moved the card first), list, add-lead dialog, record (header with
-  stage, tags, Call (tel:, then "how did it go?"), Text/Email open the composer, the conversation, tasks with New
-  York `due_on` days, notes editable only by their author, details and custom fields edited in place, opt-outs,
-  history). Auto-refresh every 30 s unless someone is dragging,
-  typing, or has a dialog open (`holdRefresh`). Stage colours: `stage-series.ts` (validated; violet never beside
-  blue). Data: `0010_leads.sql` (people.origin/plan/assigned_to/edited_fields/removed_at, lead_events,
-  lead_notes, lead_tasks; actor columns have no foreign key on purpose).
+  The board (`leads-frame.tsx`): compact header (search, Filters, Add lead), Board/List, and three attention chips
+  from `lib/leads/attention.ts` (waiting = New with no first contact since `leads_live_at`; unread = their messages
+  nobody opened; due = open tasks due today or earlier; a chip with nothing hides). Cards show the name, an unread
+  dot, the last message (`LAST_MESSAGE_JOINS`: emails, texts and calls, not alerts, tests, held or auto-replies;
+  calls in words like "Missed call") with its age, then days in stage, the next task and the assignee. The board
+  fills the screen and each column scrolls (`@dnd-kit/core` from `xl`; one stage at a time below; "Move to…" is the
+  keyboard and phone way; optimistic moves with Undo; `moveStage` refuses if someone moved the card first). The
+  query picks the shown ids first, then joins last message and unread for those only. The list (`lead-list.tsx`) is
+  a fixed-column table from `xl` (plan, source and state from `2xl`, only when any row has them), a list below.
+  A lead's page (`components/leads/record/`): `RecordLayout` = header (name, how they came in, stage, assignee,
+  tags; Call, Text, Email, and ⋯ for logging a contact or removing), then from `xl` three columns, each scrolling on
+  its own: About (`details-panel.tsx`, edited in place, opt-outs, custom fields with empty ones folded), the
+  conversation (chat-style, opens at the newest, day dividers, composer at the bottom), and `ActivityTabs` (Tasks,
+  Notes, History; Meetings, Automations and Files only when there are some). 1024–1279: the conversation beside one
+  column that switches About / Tasks and notes. Below: tabs (Conversation first). One DOM; CSS and a little state
+  choose what shows. "← Leads" goes back to the board as it was left (`board-memory.ts`, sessionStorage: a real Back
+  when opened from the board, else the last board address). Opening a lead marks their messages read. Auto-refresh
+  every 30 s unless someone is dragging, typing, or has a dialog open (`holdRefresh`). Stage colours:
+  `stage-series.ts` (validated; violet never beside blue). Data: `0010_leads.sql` (people.origin/plan/assigned_to/
+  edited_fields/removed_at, lead_events, lead_notes, lead_tasks; actor columns have no foreign key on purpose).
 - Sending and conversations (Leads v2 R1): `lib/messaging/` — every email and text goes through `outbox.ts`:
   queue (final words, merge fields filled) → claim (one transaction: `for update skip locked`, the send gate
   `gate.ts`, mark "sending", COMMIT) → provider call outside any transaction → record. Never re-sent on its own:
@@ -112,12 +134,17 @@ With Cache Components: anything that reads cookies, search params or the databas
   Data: `0011_messaging.sql` (tags, person_tags, custom_fields + people.fields, suppressions, messages,
   message_attachments, conversation_state, message_templates, settings; profiles.cell_phone/text_alerts/
   email_signature). Leads side: `lib/leads/messaging.ts` (conversation, composer rules, send/resend/cancel,
-  read/done, tags, opt-outs), `inbox.ts`, `custom-fields.ts` (value set by hand → `edited_fields` "fields.<key>").
+  read, tags, opt-outs), `attention.ts` (last message, unread, chips), `custom-fields.ts` (value set by hand →
+  `edited_fields` "fields.<key>"). Team alerts link to `/leads/<id>`.
   UI: `components/leads/conversation/` (panel, bubbles, composer with templates, merge fields, schedule, quiet-
   hours prompt, drafts kept per lead and channel in `draft-store.ts`; full email in a sandboxed iframe with
-  remote images off), `/inbox` (`components/inbox/`, list + conversation; sidebar unread count), `/settings`
-  (`components/settings/`: sending switches, your alert cell and signature, templates, tags, lead fields,
-  opt-outs). Imports and syncs must never start an automation: their events are emitted with `starts: false`.
+  remote images off). Settings (`app/(os)/settings/(pages)/`, a route group with `layout.tsx` = the title and
+  `SettingsNav` beside the page (a scrolling row on phones)): one page per area, each loading only its own data
+  (`settingsViewer()` in `components/settings/settings-page.tsx`): you, sending, templates, calls, automations,
+  forms, tags, fields, opt-outs, highlevel, cutover. `/settings` opens Sending for Marcel/OpsLabs and You for the
+  team; old `/settings#automations`-style links go to their page (`OLD_HASHES`). The builder
+  (`settings/automations/[key]`) and the form editor (`settings/forms/[slug]`) sit outside the group, full width.
+  Imports and syncs must never start an automation: their events are emitted with `starts: false`.
 - HighLevel import (Leads v2 R2): read-only. `lib/sources/highlevel.ts` sends only GET plus POST `/contacts/search`
   (anything else throws `HighLevelRefused`), paces 8 a second (each parallel request takes its own slot), waits out a
   429, stops at 20,000 requests left today (`HighLevelBudgetError` → the run pauses until the window resets), and
@@ -142,7 +169,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   blocked in HighLevel is added (reason `imported`); one HighLevel lifts is removed only if it was `imported`. Data:
   `0012_highlevel.sql` (highlevel_contacts = archive + facts + reasons, highlevel_runs, highlevel_file_queue,
   highlevel_submissions, appointments, files; lead_notes source/external_id/author_name; messages call_seconds,
-  call_result, imported_at; lead_events `imported`). UI: Settings → "Moving off HighLevel" (preview → "Bring them
+  call_result, imported_at; lead_events `imported`). UI: Settings → "Bringing leads over" (`/settings/highlevel`; preview → "Bring them
   over" → keeping up; Stop, Carry on, "Read everything again" = a full import that adds only what's missing and
   refreshes texts/statuses; totals counted from the records, files from the queue), board filter `?from=highlevel`,
   record Appointments and Files panels, calls (recordings play in place) and folded automated runs (3+ in a row, in the
@@ -248,7 +275,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   the same check the browser shows; a new version, runs keep theirs; a library automation published here gets
   `customized_at` and `syncLibrary` never touches it again), `discardDraft`, `archiveAutomation` (custom only, Off,
   runs end)); `tree.ts` (pure step-tree edits); `queries.ts` lists never-published ones too. Data: `0017_automation_builder.sql`.
-- The cutover (Leads v2 R7): `/settings/cutover` (linked from the top of Settings; `lib/cutover/status.ts`,
+- The cutover (Leads v2 R7): `/settings/cutover` ("Switching over" in the Settings list; `lib/cutover/status.ts`,
   `components/settings/cutover-checklist.tsx`): the charcoal band (steps done, a bar by stage), then four stages in order
   (everything connected, side by side, switching over, before cancelling). Spiral OS ticks what it can see (each
   connection, the sending modes, automations in Test/On, the contact form used, HighLevel's change check); the outside
@@ -320,8 +347,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   A throwaway server: `initdb -D <dir> -U postgres --auth=trust`, then
   `pg_ctl -D <dir> -o "-p 5499 -c unix_socket_directories='' -c listen_addresses=localhost" start`.
 - `npm run typecheck`, `npm run build`
-- `npm run ui:check` (Analytics) and `npm run ui:leads` (Leads, Inbox, Settings: every width and theme; the team's
-  day end to end, Settings, a conversation and the Inbox, which write "UI check …" data, so only against
+- `npm run ui:check` (Analytics) and `npm run ui:leads` (Leads, a lead's page, Settings: every width and theme; the
+  team's day end to end, Settings, a conversation and a reply on the board, which write "UI check …" data, so only against
   localhost; part 7 checks what HighLevel brought over, read-only; part 8 walks an automation in Test mode and puts
   it back; part 9 sends the contact form and a Welcome form and approves and declines on Onboarding; part 10 Calls
   settings; part 11 builds, publishes, tries and archives an automation; part 12 the switch-over checklist) — real

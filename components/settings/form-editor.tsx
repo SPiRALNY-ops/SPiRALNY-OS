@@ -9,6 +9,7 @@ import { useLeadAction } from "@/components/leads/use-lead-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { panelId, tabId, UnderlineTabs } from "@/components/ui/underline-tabs";
 import {
   DEFAULT_SMS_CONSENT,
   FIELD_TARGETS,
@@ -48,6 +49,8 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
   const [status, setStatus] = useState(form.status);
   const [def, setDef] = useState<FormDefinition>(form.definition);
   const [open, setOpen] = useState<string | null>(null);
+  const [tab, setTab] = useState<"edit" | "embed" | "sent">("edit");
+  const base = `form-${form.slug}`;
   const { pending, run } = useLeadAction();
   const dirty = name !== form.name || status !== form.status || JSON.stringify(def) !== JSON.stringify(form.definition);
   const problems = useMemo(() => {
@@ -83,10 +86,10 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
 <script>addEventListener("message",function(e){if(e.origin!=="${origin}"||!e.data||e.data.type!=="spiral-form:height")return;var f=document.getElementById("spiral-form-"+e.data.slug);if(f)f.style.height=e.data.height+"px"});</script>`;
 
   return (
-    <div className="flex flex-col gap-10">
-      <header className="flex flex-col gap-3">
-        <h1 className="brand-underline text-[1.75rem] leading-tight font-bold tracking-tight sm:text-[2rem]">{form.name}</h1>
-        <p className="max-w-2xl text-muted-foreground">
+    <div className="flex flex-col gap-6">
+      <header className="flex flex-col items-start gap-3">
+        <h1 className="brand-underline text-2xl leading-tight font-bold tracking-tight">{form.name}</h1>
+        <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
           {form.kind === "welcome"
             ? "It opens from the single-use link in a new agent's welcome email, so only they can send it."
             : "Anyone can send it: put it on spiralny.com with the code below."}
@@ -106,7 +109,19 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
         )}
       </header>
 
-      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <UnderlineTabs
+        label="This form"
+        base={base}
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "edit", label: "Questions and wording" },
+          { key: "embed", label: "Put it on spiralny.com", hidden: form.kind === "welcome" },
+          { key: "sent", label: "What was sent", count: entries.length || undefined },
+        ]}
+      />
+
+      <div role="tabpanel" id={panelId(base, "edit")} aria-labelledby={tabId(base, "edit")} hidden={tab !== "edit"} className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <fieldset disabled={!canEdit} className="flex min-w-0 flex-col gap-8">
           <legend className="sr-only">Change the form</legend>
 
@@ -286,11 +301,9 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
         </div>
       )}
 
-      {form.kind !== "welcome" ? (
-        <section aria-labelledby="embed" className="flex flex-col gap-3">
-          <h2 id="embed" className="text-lg font-bold">
-            Put it on spiralny.com
-          </h2>
+      {form.kind !== "welcome" && tab === "embed" ? (
+        <section role="tabpanel" id={panelId(base, "embed")} aria-labelledby={tabId(base, "embed")} className="flex flex-col gap-3">
+          <h2 className="sr-only">Put it on spiralny.com</h2>
           <p className="max-w-2xl text-sm text-muted-foreground">
             Paste this into a Custom HTML block where the form should go. The frame grows with the form, so it never scrolls on its own. It only works on spiralny.com.
           </p>
@@ -298,10 +311,9 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
         </section>
       ) : null}
 
-      <section aria-labelledby="sent" className="flex flex-col gap-3">
-        <h2 id="sent" className="text-lg font-bold">
-          What was sent
-        </h2>
+      {tab === "sent" && (
+      <section role="tabpanel" id={panelId(base, "sent")} aria-labelledby={tabId(base, "sent")} className="flex flex-col gap-3">
+        <h2 className="sr-only">What was sent</h2>
         {entries.length === 0 ? (
           <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">Nothing yet.</p>
         ) : (
@@ -337,6 +349,7 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
           </ul>
         )}
       </section>
+      )}
     </div>
   );
 }

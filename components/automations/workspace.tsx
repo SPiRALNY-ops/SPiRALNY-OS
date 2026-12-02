@@ -2,15 +2,14 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CircleAlert, Laptop, Lightbulb, Loader2 } from "lucide-react";
+import { CircleAlert, Laptop, Loader2, MousePointerClick } from "lucide-react";
 import { toast } from "sonner";
 import { archiveAction, discardDraftAction, publishAction, saveDraftAction } from "@/app/(os)/settings/automation-actions";
-import { useEdgeFade } from "@/components/analytics/scroll-row";
 import { ModeSwitch, runCounts } from "@/components/settings/automations-section";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { panelId, tabId, UnderlineTabs } from "@/components/ui/underline-tabs";
 import type { Draft } from "@/lib/automations/builder";
 import { EXITS, type Definition, type Exit, type Step } from "@/lib/automations/definition";
 import { describeStep, describeTrigger } from "@/lib/automations/describe";
@@ -66,10 +65,9 @@ export function AutomationWorkspace({
   const [saved, setSaved] = useState<Doc | null>(draft ? (draft as Doc) : null);
   const [doc, setDoc] = useState<Doc>((draft as Doc) ?? live!);
   const [selected, setSelected] = useState<Selection>(null);
-  const [tab, setTab] = useState("builder");
+  const [tab, setTab] = useState<TabKey>("builder");
   const [savedAt, setSavedAt] = useState(savedLabel);
   const [busy, start] = useTransition();
-  const [tabsRef, tabsFade] = useEdgeFade<HTMLDivElement>();
   const baseline = saved ?? live;
   const dirty = !same(doc, baseline);
   const hasDraft = Boolean(saved) || dirty;
@@ -139,7 +137,7 @@ export function AutomationWorkspace({
     <div className="flex flex-col gap-6">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <h1 className="brand-underline text-[1.75rem] leading-tight font-bold tracking-tight break-words sm:text-[2rem]">{doc.name || "Untitled automation"}</h1>
+          <h1 className="brand-underline w-fit text-2xl leading-tight font-bold tracking-tight break-words">{doc.name || "Untitled automation"}</h1>
           <p className="mt-3 flex flex-wrap items-center gap-2 text-sm">
             {doc.folder && <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">{doc.folder}</span>}
             <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">
@@ -148,10 +146,10 @@ export function AutomationWorkspace({
             </span>
             <span className="text-muted-foreground">{runCounts(summary)}</span>
           </p>
-          {doc.description && <p className="mt-2 max-w-2xl text-muted-foreground">{doc.description}</p>}
+          {doc.description && <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{doc.description}</p>}
         </div>
         {summary.unpublished ? (
-          <p className="max-w-56 rounded-xl border px-3 py-2 text-sm text-muted-foreground">Off. Publish it first; then it can be switched to Test or On.</p>
+          <p className="max-w-56 text-sm text-muted-foreground sm:text-right">Off. Publish it first; then it can be switched to Test or On.</p>
         ) : (
           <ModeSwitch
             automationKey={summary.key}
@@ -208,17 +206,23 @@ export function AutomationWorkspace({
         </div>
       )}
 
-      <Tabs value={tab} onValueChange={setTab} className="gap-6">
-        {/* One row; on a phone it scrolls sideways and fades at the hidden edge. */}
-        <TabsList ref={tabsRef} className={cn("h-auto w-full justify-start overflow-x-auto sm:w-fit", tabsFade)}>
-          <TabsTrigger value="builder">Builder</TabsTrigger>
-          <TabsTrigger value="settings">Settings</TabsTrigger>
-          <TabsTrigger value="try">Try it on a lead</TabsTrigger>
-          <TabsTrigger value="people">Who&apos;s been through it{runs.length ? ` (${runs.length})` : ""}</TabsTrigger>
-          <TabsTrigger value="log">Every step taken</TabsTrigger>
-        </TabsList>
+      <div className="flex flex-col gap-6">
+        <UnderlineTabs
+          label="This automation"
+          base={`automation-${summary.key}`}
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { key: "builder", label: "Builder" },
+            { key: "settings", label: "Settings" },
+            { key: "try", label: "Try it on a lead" },
+            { key: "people", label: "Who's been through it", count: runs.length || undefined },
+            { key: "log", label: "Every step taken" },
+          ]}
+        />
 
-        <TabsContent value="builder">
+        {tab === "builder" && (
+          <Panel base={`automation-${summary.key}`} tab="builder">
           <div className="hidden gap-8 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
             <Flow
               definition={d}
@@ -260,38 +264,58 @@ export function AutomationWorkspace({
             </aside>
           </div>
           <Outline definition={d} />
-        </TabsContent>
-
-        <TabsContent value="settings">
-          <SettingsTab doc={doc} setDoc={setDoc} tags={tags} folders={folders} summary={summary} canArchive={canPublish && summary.source === "custom"} />
-        </TabsContent>
-        <TabsContent value="try">
-          <TryIt definition={d} timeZone={timeZone} />
-        </TabsContent>
-        <TabsContent value="people">
-          <RunList runs={runs} />
-        </TabsContent>
-        <TabsContent value="log">
-          <StepLog runs={runs} />
-        </TabsContent>
-      </Tabs>
+          </Panel>
+        )}
+        {tab === "settings" && (
+          <Panel base={`automation-${summary.key}`} tab="settings">
+            <SettingsTab doc={doc} setDoc={setDoc} tags={tags} folders={folders} summary={summary} canArchive={canPublish && summary.source === "custom"} />
+          </Panel>
+        )}
+        {tab === "try" && (
+          <Panel base={`automation-${summary.key}`} tab="try">
+            <TryIt definition={d} timeZone={timeZone} />
+          </Panel>
+        )}
+        {tab === "people" && (
+          <Panel base={`automation-${summary.key}`} tab="people">
+            <RunList runs={runs} />
+          </Panel>
+        )}
+        {tab === "log" && (
+          <Panel base={`automation-${summary.key}`} tab="log">
+            <StepLog runs={runs} />
+          </Panel>
+        )}
+      </div>
     </div>
   );
 }
 
+type TabKey = "builder" | "settings" | "try" | "people" | "log";
+
+/** One tab's content (only the chosen one is on the page). */
+function Panel({ base, tab, children }: { base: string; tab: TabKey; children: React.ReactNode }) {
+  return (
+    <div role="tabpanel" id={panelId(base, tab)} aria-labelledby={tabId(base, tab)}>
+      {children}
+    </div>
+  );
+}
+
+/** Beside the flow when no step is chosen. */
 function Help() {
   return (
-    <section aria-labelledby="help-title" className="flex flex-col gap-3 text-sm">
-      <h2 id="help-title" className="flex items-center gap-2 text-lg font-bold">
-        <Lightbulb aria-hidden className="size-5 text-brand" />
-        How it works
+    <section aria-labelledby="help-title" className="flex flex-col items-center gap-2 px-2 py-10 text-center">
+      <span aria-hidden className="mb-1 flex size-10 items-center justify-center rounded-full bg-muted">
+        <MousePointerClick className="size-5 text-muted-foreground" />
+      </span>
+      <h2 id="help-title" className="font-bold">
+        Choose a step to change it
       </h2>
-      <ul className="flex list-disc flex-col gap-2 pl-5 text-muted-foreground">
-        <li>Choose a card to change it: what starts it is at the top.</li>
-        <li>Use a + to add a step there: an email, a text, a wait, a check with two paths, a tag or a task.</li>
-        <li>Save draft keeps your changes without changing what runs. Publish makes them live; leads already in it finish on the version they started on.</li>
-        <li>Try it on a lead shows exactly what it would send them, and when, without sending anything.</li>
-      </ul>
+      <p className="max-w-xs text-sm text-muted-foreground">
+        What starts it is at the top. A + between steps adds an email, a text, a wait, a check with two paths, a tag or a task.
+      </p>
+      <p className="max-w-xs text-sm text-muted-foreground">Nothing changes for leads until it&apos;s published. Try it on a lead first to see what it would send.</p>
     </section>
   );
 }
@@ -415,7 +439,7 @@ function SettingsTab({
                       const r = await archiveAction({ key: summary.key });
                       if (!r.ok) return void toast.error(r.error);
                       toast("Archived");
-                      router.push("/settings#automations");
+                      router.push("/settings/automations");
                     })
                   }
                 >

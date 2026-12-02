@@ -445,7 +445,7 @@ export function factsFromMessage(m: ImportedMessage, stopReply: boolean): Facts 
   return m.purpose === "conversation" ? { firstOut: at, lastOut: at } : {};
 }
 
-/** Whether an inbound HighLevel email counts as their reply (for "last contact" and the Inbox). */
+/** Whether an inbound HighLevel email counts as their reply (for "last contact" and unread replies). */
 export const isTheirReply = (m: ImportedMessage) => m.direction === "in" && !m.isAutoReply;
 
 /** A stored phone for a people row from HighLevel's E.164 (re-exported for the store). */

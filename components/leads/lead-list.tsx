@@ -2,129 +2,160 @@ import Link from "next/link";
 import { leadsHref, PAGE_SIZE, type LeadsView } from "@/lib/leads/params";
 import { formatPhone } from "@/lib/leads/format";
 import { LIST_SORTS, PLAN_LABELS, sourceLabel, stageLabel, type LeadCard, type ListData } from "@/lib/leads/types";
-import { describeLead } from "@/lib/leads/format";
-import { NextTaskLine } from "./lead-card";
+import { Assignee, LastMessageLine, NextTaskLine } from "./lead-card";
+import { LeadLink } from "./lead-link";
 import { ListControls } from "./list-controls";
 import { STAGE_COLORS } from "./stage-series";
 
 const dash = <span className="text-muted-foreground">—</span>;
 
+/** The way to reach them, unless it's already their name. */
+const contactOf = (card: LeadCard) => {
+  const c = card.email ?? (card.phone ? formatPhone(card.phone) : null);
+  return c && c !== card.name ? c : null;
+};
+
 /** The figure each sort is about, for the right side of a phone row. */
-function sortFigure(card: LeadCard, sort: LeadsView["sort"]): { value: string; unit: string } {
-  if (sort === "contact") return card.lastContactedLabel ? { value: card.lastContactedLabel, unit: "last contact" } : { value: "Never", unit: "contacted" };
-  if (sort === "moved") return { value: card.stageChangedLabel, unit: "moved" };
-  return { value: card.firstSeenLabel, unit: "came in" };
+function sortFigure(card: LeadCard, sort: LeadsView["sort"]): string {
+  if (sort === "contact") return card.lastContactedLabel ? `Contacted ${card.lastContactedLabel}` : "Never contacted";
+  if (sort === "moved") return `Moved ${card.stageChangedLabel}`;
+  if (sort === "name") return card.lastMessage?.when ?? card.firstSeenLabel;
+  return card.firstSeenLabel;
 }
 
-/** Every lead that matches, as rows: a table where all columns fit (xl), a list below that. */
+/**
+ * Every lead that matches, as rows: a table from `xl` (where every column fits), a list below that.
+ * Plan, source and state only get a column when some lead on the page has one.
+ */
 export function LeadList({ data, view, stageCounts }: { data: ListData; view: LeadsView; stageCounts: Record<string, number> }) {
   const shown = data.rows.length;
   const sortLabel = LIST_SORTS.find((s) => s.key === view.sort)!.label.toLowerCase();
+  const has = {
+    plan: data.rows.some((r) => r.plan),
+    source: data.rows.some((r) => r.source !== "unknown"),
+    state: data.rows.some((r) => r.state),
+  };
   return (
-    <section aria-labelledby="list-title" className="rounded-xl border bg-card p-4 shadow-xs sm:p-5">
-      <header className="mb-3 flex flex-col gap-3">
-        <h2 id="list-title" className="text-base font-bold">
-          {data.total === 0 ? "No leads match" : `${data.total} ${data.total === 1 ? "lead" : "leads"}`}
-          {view.filters.stage ? ` in ${stageLabel(view.filters.stage)}` : ""}
-          <span className="font-normal text-muted-foreground">, {sortLabel}</span>
-        </h2>
-        <ListControls view={view} stageCounts={stageCounts} />
-      </header>
+    <section aria-labelledby="list-title" className="flex flex-col gap-3">
+      <h2 id="list-title" className="sr-only">
+        {data.total === 0 ? "No leads match" : `${data.total} ${data.total === 1 ? "lead" : "leads"}`}
+        {view.filters.stage ? ` in ${stageLabel(view.filters.stage)}` : ""}, {sortLabel}
+      </h2>
+      <ListControls view={view} stageCounts={stageCounts} />
 
       {data.total === 0 ? (
-        <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-          Nothing here. Try another stage, or clear the search and filters.
-        </p>
+        <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">Nobody matches. Try another stage, or clear the search and filters.</p>
       ) : (
-        <>
-          {/* Phones to laptops: a list, sorted figure on the right, the rest on one plain line. */}
+        <div className="overflow-hidden rounded-2xl border bg-card">
+          {/* Phones to laptops: a list; the figure it's sorted by on the right. */}
           <ul className="divide-y xl:hidden">
-            {data.rows.map((card) => {
-              const fig = sortFigure(card, view.sort);
-              return (
-                <li key={card.id} className="relative flex flex-col gap-1 py-3">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <Link
-                      href={`/leads/${card.id}`}
-                      scroll={false}
-                      className="min-w-0 font-semibold break-words underline-offset-4 after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      {card.name}
-                    </Link>
-                    <span className="shrink-0 text-right text-sm whitespace-nowrap">
-                      <span className="font-semibold">{fig.value}</span> <span className="text-muted-foreground">{fig.unit}</span>
+            {data.rows.map((card) => (
+              <li key={card.id} className="relative flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-muted/40">
+                <div className="flex items-center gap-2">
+                  <StageDot stage={card.stage} />
+                  <LeadLink
+                    id={card.id}
+                    className="min-w-0 truncate font-semibold after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
+                  >
+                    {card.name}
+                  </LeadLink>
+                  {card.unread > 0 && (
+                    <span className="size-2 shrink-0 rounded-full bg-brand">
+                      <span className="sr-only">Unread reply</span>
                     </span>
+                  )}
+                  <span className="ml-auto shrink-0 text-xs text-muted-foreground">{sortFigure(card, view.sort)}</span>
+                </div>
+                <LastMessageLine card={card} className="pl-4" />
+                <p className="pl-4 text-xs text-muted-foreground">
+                  {stageLabel(card.stage)}
+                  {card.plan ? `, ${PLAN_LABELS[card.plan]}` : ""}
+                  {card.assigned ? `, assigned to ${card.assigned.name}` : ""}
+                </p>
+                {card.nextTask && (
+                  <div className="pl-4">
+                    <NextTaskLine task={card.nextTask} />
                   </div>
-                  <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <StageDot stage={card.stage} />
-                    <span>
-                      {stageLabel(card.stage)}. {describeLead(card)}
-                      {card.assigned ? `. Assigned to ${card.assigned.name}` : ""}
-                    </span>
-                  </p>
-                  {card.nextTask && <NextTaskLine task={card.nextTask} />}
-                </li>
-              );
-            })}
+                )}
+              </li>
+            ))}
           </ul>
 
-          {/* Wide screens: every column fits. */}
-          <table className="hidden w-full text-sm xl:table">
+          {/* Wide screens: fixed columns, so long names and messages are cut short instead of widening the
+              table; plan, source and state join from 1536 wide, where they fit. */}
+          <table className="hidden w-full table-fixed text-sm xl:table">
             <caption className="sr-only">Leads, {sortLabel}</caption>
-            <thead className="border-b text-left text-xs text-muted-foreground">
+            <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
-                <th scope="col" className="py-2 pr-3 font-medium">Name</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Stage</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Plan</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Source</th>
-                <th scope="col" className="py-2 pr-3 font-medium">State</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Assigned</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Next task</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Came in</th>
-                <th scope="col" className="py-2 font-medium">Last contact</th>
+                <th scope="col" className="w-[20%] py-2.5 pr-3 pl-4 font-medium">Name</th>
+                <th scope="col" className="w-44 py-2.5 pr-3 font-medium">Stage</th>
+                <th scope="col" className="py-2.5 pr-3 font-medium">Last message</th>
+                {has.plan && <th scope="col" className="hidden w-28 py-2.5 pr-3 font-medium 2xl:table-cell">Plan</th>}
+                {has.source && <th scope="col" className="hidden w-24 py-2.5 pr-3 font-medium 2xl:table-cell">Source</th>}
+                {has.state && <th scope="col" className="hidden w-14 py-2.5 pr-3 font-medium 2xl:table-cell">State</th>}
+                <th scope="col" className="w-48 py-2.5 pr-3 font-medium whitespace-nowrap">Next task</th>
+                <th scope="col" className="w-28 py-2.5 pr-3 font-medium">Came in</th>
+                <th scope="col" className="w-14 py-2.5 pr-4 font-medium">
+                  <span className="sr-only">Assigned to</span>
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y">
               {data.rows.map((card) => (
-                <tr key={card.id} className="relative align-top hover:bg-muted/40">
-                  <td className="py-2.5 pr-3">
-                    <Link
-                      href={`/leads/${card.id}`}
-                      scroll={false}
-                      className="font-semibold underline-offset-4 after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      {card.name}
-                    </Link>
-                    <div className="text-xs text-muted-foreground">{card.email ?? (card.phone ? formatPhone(card.phone) : null)}</div>
+                <tr key={card.id} className="relative align-middle transition-colors hover:bg-muted/40">
+                  <td className="py-2.5 pr-3 pl-4">
+                    <div className="flex items-center gap-2">
+                      <LeadLink
+                        id={card.id}
+                        className="min-w-0 truncate font-semibold after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
+                      >
+                        {card.name}
+                      </LeadLink>
+                      {card.unread > 0 && (
+                        <span className="size-2 shrink-0 rounded-full bg-brand">
+                          <span className="sr-only">Unread reply</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="truncate text-xs text-muted-foreground">{contactOf(card)}</div>
                   </td>
                   <td className="py-2.5 pr-3 whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="flex min-w-0 items-center gap-1.5">
                       <StageDot stage={card.stage} />
-                      {stageLabel(card.stage)}
+                      <span className="truncate">{stageLabel(card.stage)}</span>
                     </span>
                   </td>
-                  <td className="py-2.5 pr-3 whitespace-nowrap">{card.plan ? PLAN_LABELS[card.plan] : dash}</td>
-                  <td className="py-2.5 pr-3 whitespace-nowrap">{card.source === "unknown" ? dash : sourceLabel(card.source)}</td>
-                  <td className="py-2.5 pr-3">{card.state ?? dash}</td>
-                  <td className="py-2.5 pr-3">{card.assigned?.name ?? dash}</td>
-                  <td className="max-w-56 py-2.5 pr-3">{card.nextTask ? <NextTaskLine task={card.nextTask} /> : dash}</td>
-                  <td className="py-2.5 pr-3 whitespace-nowrap">{card.firstSeenLabel}</td>
-                  <td className="py-2.5 whitespace-nowrap">{card.lastContactedLabel ?? <span className="text-muted-foreground">Never</span>}</td>
+                  <td className="py-2.5 pr-3">
+                    {card.lastMessage ? (
+                      <div className="flex min-w-0 items-center gap-2">
+                        <LastMessageLine card={card} className="min-w-0 flex-1" />
+                        <span className="shrink-0 text-xs text-muted-foreground">{card.lastMessage.when}</span>
+                      </div>
+                    ) : (
+                      <span className="text-muted-foreground">Nothing yet</span>
+                    )}
+                  </td>
+                  {has.plan && <td className="hidden truncate py-2.5 pr-3 2xl:table-cell">{card.plan ? PLAN_LABELS[card.plan] : dash}</td>}
+                  {has.source && <td className="hidden truncate py-2.5 pr-3 2xl:table-cell">{card.source === "unknown" ? dash : sourceLabel(card.source)}</td>}
+                  {has.state && <td className="hidden py-2.5 pr-3 2xl:table-cell">{card.state ?? dash}</td>}
+                  <td className="py-2.5 pr-3">{card.nextTask ? <NextTaskLine task={card.nextTask} /> : dash}</td>
+                  <td className="truncate py-2.5 pr-3 text-muted-foreground">{card.firstSeenLabel}</td>
+                  <td className="py-2.5 pr-4 text-right">{card.assigned ? <Assignee name={card.assigned.name} /> : null}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+      )}
 
-          {data.total > shown && (
-            <Link
-              href={leadsHref(view, { limit: view.limit + PAGE_SIZE })}
-              scroll={false}
-              className="mt-3 inline-block rounded-full border px-3.5 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              Show {Math.min(data.total - shown, PAGE_SIZE)} more
-            </Link>
-          )}
-        </>
+      {data.total > shown && (
+        <Link
+          href={leadsHref(view, { limit: view.limit + PAGE_SIZE })}
+          scroll={false}
+          className="self-start rounded-full border bg-card px-3.5 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          Show {Math.min(data.total - shown, PAGE_SIZE)} more of {data.total}
+        </Link>
       )}
     </section>
   );
@@ -132,5 +163,5 @@ export function LeadList({ data, view, stageCounts }: { data: ListData; view: Le
 
 function StageDot({ stage }: { stage: LeadCard["stage"] }) {
   const color = STAGE_COLORS[stage];
-  return <span aria-hidden className="size-2 shrink-0 rounded-[3px] border" style={{ background: color ?? "transparent" }} />;
+  return <span aria-hidden className="size-2 shrink-0 rounded-full border border-foreground/20" style={{ background: color ?? "transparent" }} />;
 }

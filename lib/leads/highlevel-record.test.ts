@@ -13,6 +13,7 @@ import { leadsHref, parseLeadsParams } from "./params";
 import { countByStage, readRecord } from "./queries";
 
 const ME = "11111111-1111-4111-8111-111111111111";
+const CTX = { liveAt: "2026-01-01T00:00:00Z", today: "2026-12-02" };
 const CLOCK = { today: "2026-12-02", tz: "America/New_York" };
 const moment = (at: Date | string) => new Date(at).toISOString().slice(0, 10);
 const actorName = (id: string | null, name: string | null) => (id === null ? "Spiral OS" : id === ME ? "You" : (name ?? "A former teammate"));
@@ -200,9 +201,9 @@ describe("the record and the board", () => {
     expect(view.filters.origin).toBe("highlevel");
     expect(leadsHref(view)).toBe("/leads?from=highlevel");
     expect(parseLeadsParams({ from: "somewhere" }).filters.origin).toBeNull();
-    const counts = await countByStage(db, view.filters, ME);
+    const counts = await countByStage(db, view.filters, ME, CTX);
     expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(1);
     expect(counts.signed).toBe(1);
-    expect(Object.values(await countByStage(db, parseLeadsParams({ from: "website" }).filters, ME)).reduce((a, b) => a + b, 0)).toBe(1);
+    expect(Object.values(await countByStage(db, parseLeadsParams({ from: "website" }).filters, ME, CTX)).reduce((a, b) => a + b, 0)).toBe(1);
   });
 });

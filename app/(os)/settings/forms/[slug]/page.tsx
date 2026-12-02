@@ -19,13 +19,13 @@ export const metadata: Metadata = { title: "Form" };
 /** One form: its questions and wording (with a live preview), where it lives, and what was sent. */
 export default function Page({ params }: PageProps<"/settings/forms/[slug]">) {
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
+    <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <Link
-        href="/settings#forms"
+        href="/settings/forms"
         className="mb-4 inline-flex min-h-6 items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
       >
         <ArrowLeft aria-hidden className="size-4" />
-        Settings
+        Forms
       </Link>
       <Suspense fallback={<Skeleton aria-busy="true" aria-label="Loading the form" className="h-96 w-full rounded-2xl" />}>
         <Content params={params} />

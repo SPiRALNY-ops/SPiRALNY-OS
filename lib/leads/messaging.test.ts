@@ -1,7 +1,7 @@
 /**
  * Leads' conversations on embedded Postgres: what the composer allows and refuses, how a message
  * is written (merge fields, signature, threading), scheduling, quiet hours, resending, canceling,
- * reading, tags, opt-outs, and the Inbox.
+ * reading, tags, opt-outs, and unread replies on the board.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openPglite } from "@/lib/db/drivers";
@@ -10,7 +10,10 @@ import type { Db } from "@/lib/db/types";
 import { suppress } from "@/lib/messaging/outbox";
 import { DEFAULT_SETTINGS, writeSettings } from "@/lib/messaging/settings";
 import { smsSegments } from "@/lib/messaging/sms";
-import { readInbox, unreadConversations } from "./inbox";
+import { writeMarker } from "@/lib/sync/lease";
+import { unreadConversations } from "./attention";
+import { readBoard, readList } from "./queries";
+import type { Filters } from "./types";
 import {
   addTag,
   allTags,
@@ -23,7 +26,6 @@ import {
   queueResend,
   readConversation,
   removeTag,
-  setDone,
   setOptOut,
   type SendContext,
   type SendInput,
@@ -357,8 +359,16 @@ describe("tags and opt-outs", () => {
   });
 });
 
-describe("the Inbox", () => {
+describe("replies on the board (there's no separate Inbox)", () => {
   let sam: string;
+  const clock = { today: "2026-12-02", tz: NY, now: AFTERNOON };
+  const filters = (over: Partial<Filters> = {}): Filters => ({ q: "", stage: null, plan: null, source: null, state: null, origin: null, assigned: null, show: null, ...over });
+  const card = async (id: string) => {
+    const board = await readBoard(db, filters(), ME, 50, clock);
+    return Object.values(board.cards).flat().find((c) => c.id === id)!;
+  };
+  const listed = async (over: Partial<Filters>) => (await readList(db, filters(over), ME, "name", 50, clock)).rows.map((r) => r.name);
+
   beforeEach(async () => {
     [{ id: sam }] = await db.query<{ id: string }>("insert into spiral.people (full_name, email, origin, assigned_to) values ('Sam Agent', 's@x.com', 'website', $1) returning id", [ME]);
     await db.query(
@@ -368,51 +378,49 @@ describe("the Inbox", () => {
       [jane, sam],
     );
   });
-  const inbox = (filter: "open" | "unread" | "all" | "done", over: { mine?: boolean; q?: string } = {}) =>
-    readInbox(db, ME, { filter, mine: false, q: "", limit: 50, timeZone: NY, now: AFTERNOON, ...over });
 
-  it("lists conversations newest first, with counts for each filter", async () => {
-    const r = await inbox("open");
-    expect(r.rows.map((x) => [x.name, x.channel, x.unread, x.needsReply])).toEqual([
-      ["Sam Agent", "email", 1, true],
-      ["Jane Doe", "sms", 1, true],
-    ]);
-    expect(r.counts).toEqual({ open: 2, unread: 2, all: 2, done: 0 });
+  it("each card shows their last message and that it's unread; the sidebar counts those leads", async () => {
+    expect(await card(sam)).toMatchObject({ unread: 1, lastMessage: { channel: "email", direction: "in", text: "Hello" } });
+    expect(await card(jane)).toMatchObject({ unread: 1, lastMessage: { channel: "sms", direction: "in", text: "Hi" } });
     expect(await unreadConversations(db)).toBe(2);
   });
 
-  it("a reply from the team clears 'needs reply'; done hides it until they write again", async () => {
+  it("a reply from the team becomes the last message, and opening it clears unread", async () => {
     const mine = await queueFromComposer(db, ME, input(), ctx());
     await db.query("update spiral.messages set status = 'sent', sent_at = now() - interval '1 hour' where id = $1", [(mine as { messageId: string }).messageId]);
-    await setDone(db, ME, { id: sam, done: true });
-    expect((await inbox("open")).rows).toEqual([]);
-    expect((await inbox("done")).rows.map((r) => r.name)).toEqual(["Sam Agent"]);
-    await db.query(
-      "insert into spiral.messages (person_id, channel, direction, status, body_text, provider, provider_id, sent_at, created_at) values ($1, 'email', 'in', 'received', 'One more', 'gmail', 'c', now() + interval '1 minute', now() + interval '1 minute')",
-      [sam],
-    );
-    expect((await inbox("open")).rows.map((r) => r.name)).toEqual(["Sam Agent"]);
+    expect((await card(jane)).lastMessage).toMatchObject({ direction: "out", channel: "sms" });
+    await markRead(db, ME, { id: jane });
+    expect((await card(jane)).unread).toBe(0);
+    expect(await unreadConversations(db)).toBe(1);
   });
 
-  it("filters to mine and searches names, addresses and words", async () => {
-    expect((await inbox("all", { mine: true })).rows.map((r) => r.name)).toEqual(["Sam Agent"]);
-    expect((await inbox("all", { q: "hello" })).rows.map((r) => r.name)).toEqual(["Sam Agent"]);
-    expect((await inbox("all", { q: "555-0134" })).rows.map((r) => r.name)).toEqual(["Jane Doe"]);
-    expect((await inbox("all", { q: "50%_" })).rows).toEqual([]);
+  it("the chips: unread replies, new leads nobody has contacted, tasks due", async () => {
+    expect(await listed({ show: "unread" })).toEqual(["Jane Doe", "Sam Agent"]);
+    await markRead(db, ME, { id: sam });
+    expect(await listed({ show: "unread" })).toEqual(["Jane Doe"]);
+
+    // Waiting = New, never contacted, and came in after Leads went live.
+    await writeMarker(db, "leads_live_at", "2026-01-01T00:00:00Z");
+    expect(await listed({ show: "waiting" })).toEqual(["Jane Doe", "Sam Agent"]);
+    await db.query("update spiral.people set first_contacted_at = now() where id = $1", [jane]);
+    expect(await listed({ show: "waiting" })).toEqual(["Sam Agent"]);
+
+    await db.query("insert into spiral.lead_tasks (person_id, title, due_on) values ($1, 'Call back', '2026-12-02'), ($2, 'Later', '2026-12-09')", [jane, sam]);
+    expect(await listed({ show: "due" })).toEqual(["Jane Doe"]);
+    // The board's columns count what the chip shows.
+    expect((await readBoard(db, filters({ show: "due" }), ME, 50, clock)).total).toBe(1);
   });
 
-  it("leaves out removed leads, held messages and out-of-office replies", async () => {
-    await db.query("update spiral.people set removed_at = now() where id = $1", [sam]);
+  it("a call is worded, and held messages and out-of-office replies are never the last message", async () => {
+    await db.query("insert into spiral.messages (person_id, channel, direction, status, call_result, provider, provider_id, read_at, created_at) values ($1, 'call', 'in', 'received', 'no_answer', 'twilio', 'CA1', now(), now())", [sam]);
+    expect((await card(sam)).lastMessage).toMatchObject({ channel: "call", text: "Missed call" });
     const [x] = await db.query<{ id: string }>("insert into spiral.people (email, origin) values ('x@x.com', 'website') returning id");
+    await db.query(`insert into spiral.messages (person_id, channel, direction, status, body_text, error) values ($1, 'sms', 'out', 'held', 'held', 'off')`, [x.id]);
     await db.query(
-      `insert into spiral.messages (person_id, channel, direction, status, body_text, error) values ($1, 'sms', 'out', 'held', 'held', 'off')`,
+      "insert into spiral.messages (person_id, channel, direction, status, body_text, is_auto_reply, provider, provider_id, read_at) values ($1, 'email', 'in', 'received', 'Away', true, 'gmail', 'oo', now())",
       [x.id],
     );
-    await db.query(
-      "insert into spiral.messages (person_id, channel, direction, status, body_text, is_auto_reply, provider, provider_id) values ($1, 'email', 'in', 'received', 'Away', true, 'gmail', 'oo')",
-      [x.id],
-    );
-    expect((await inbox("all")).rows.map((r) => r.name)).toEqual(["Jane Doe"]);
+    expect(await card(x.id)).toMatchObject({ lastMessage: null, unread: 0 });
   });
 });
 

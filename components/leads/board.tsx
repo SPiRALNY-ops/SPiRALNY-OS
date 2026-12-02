@@ -23,6 +23,7 @@ import { FilterChips } from "@/components/analytics/table-tools";
 import { leadsHref, PAGE_SIZE, type LeadsView } from "@/lib/leads/params";
 import { OPEN_STAGES, STAGES, stageLabel, type BoardData, type LeadCard, type Stage } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
+import { markOpened } from "./board-memory";
 import { dragGuard, LeadCardView } from "./lead-card";
 import { STAGE_COLORS } from "./stage-series";
 import { actionFailed, holdRefresh } from "./use-lead-action";
@@ -100,8 +101,8 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
 
   return (
     <>
-      {/* Wide screens: the board. */}
-      <div className="hidden xl:block">
+      {/* Wide screens: the board, as tall as the window; each column scrolls on its own. */}
+      <div className="hidden min-h-0 flex-1 xl:flex xl:flex-col">
         <DndContext
           id="leads-board"
           sensors={sensors}
@@ -122,9 +123,9 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
             },
           }}
         >
-          <div className="grid grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,0.85fr)] items-start gap-3">
+          <div className="grid min-h-0 flex-1 grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,0.85fr)] gap-3">
             {OPEN_STAGES.map((stage) => (
-              <Column key={stage} stage={stage} count={board.counts[stage]}>
+              <Column key={stage} stage={stage} count={board.counts[stage]} fill>
                 {board.cards[stage].map((card) => (
                   <DraggableCard key={card.id} card={card} onMove={(to) => move(card, to)} />
                 ))}
@@ -135,7 +136,7 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
                 )}
               </Column>
             ))}
-            <div className="flex flex-col gap-3">
+            <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
               {(["signed", "not_interested"] as const).map((stage) => (
                 <Column key={stage} stage={stage} count={board.counts[stage]} compact>
                   {board.cards[stage].map((card) => (
@@ -162,7 +163,7 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
           onChange={setPhoneStage}
           options={STAGES.map((s) => ({ key: s.key, label: s.label, count: board.counts[s.key] }))}
         />
-        <section aria-label={stageLabel(phoneStage)} className="flex flex-col gap-2">
+        <section aria-label={stageLabel(phoneStage)} className="grid grid-cols-1 gap-2 md:grid-cols-2">
           {board.cards[phoneStage].length === 0 ? (
             <Empty stage={phoneStage} />
           ) : (
@@ -185,9 +186,13 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
 }
 
 const moreLink =
-  "self-start rounded-full border bg-card px-3.5 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring";
+  "self-start rounded-full px-2.5 py-1 text-xs font-semibold text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring";
 
-function Column({ stage, count, compact = false, children }: { stage: Stage; count: number; compact?: boolean; children: React.ReactNode }) {
+/**
+ * A stage: its name and count stay at the top while its cards scroll (`fill`: an open stage, as
+ * tall as the board). The whole column is where a dragged card drops.
+ */
+function Column({ stage, count, compact = false, fill = false, children }: { stage: Stage; count: number; compact?: boolean; fill?: boolean; children: React.ReactNode }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage });
   const color = STAGE_COLORS[stage];
   return (
@@ -195,17 +200,23 @@ function Column({ stage, count, compact = false, children }: { stage: Stage; cou
       ref={setNodeRef}
       aria-labelledby={`col-${stage}`}
       className={cn(
-        "flex min-h-40 flex-col gap-2 rounded-xl border border-transparent bg-muted/60 p-2 transition-colors",
-        compact && "min-h-24",
-        isOver && "border-ring bg-brand-soft",
+        "flex flex-col rounded-2xl border border-transparent bg-muted/70 transition-colors dark:bg-muted/40",
+        fill && "min-h-0",
+        isOver && "border-ring bg-brand-soft dark:bg-brand-soft/10",
       )}
     >
-      <h2 id={`col-${stage}`} className="flex items-center gap-2 px-1 pt-1 text-sm font-bold">
-        {color && <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: color }} />}
+      <h2 id={`col-${stage}`} className="flex items-center gap-2 px-3.5 pt-3 pb-2 text-sm font-semibold">
+        {color && <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: color }} />}
         <span className="min-w-0 truncate">{stageLabel(stage)}</span>
-        <span className="ml-auto font-semibold text-muted-foreground tabular">{count}</span>
+        <span className="ml-auto text-muted-foreground tabular">{count}</span>
       </h2>
-      {count === 0 && !compact ? <p className="px-1 pb-2 text-xs text-muted-foreground">Drop a lead here.</p> : children}
+      <div className={cn("flex flex-col gap-2 px-2 pb-2", fill && "min-h-0 flex-1 overflow-y-auto overscroll-contain", compact && "gap-1")}>
+        {count === 0 && !compact ? (
+          <p className="m-1 rounded-xl border border-dashed border-foreground/15 p-4 text-center text-xs text-muted-foreground">Drop a lead here</p>
+        ) : (
+          children
+        )}
+      </div>
     </section>
   );
 }
@@ -220,8 +231,8 @@ function ClosedRow({ card }: { card: LeadCard }) {
   return (
     <Link
       href={`/leads/${card.id}`}
-      scroll={false}
-      className="flex items-baseline justify-between gap-2 rounded-lg bg-card px-2.5 py-2 text-sm shadow-xs transition-colors hover:bg-background focus-visible:outline-2 focus-visible:outline-ring"
+      onClick={() => markOpened(card.id)}
+      className="flex items-baseline justify-between gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-card focus-visible:outline-2 focus-visible:outline-ring"
     >
       <span className="min-w-0 truncate font-medium">{card.name}</span>
       <span className="shrink-0 text-xs text-muted-foreground">{card.stageChangedLabel}</span>
@@ -238,5 +249,5 @@ function Empty({ stage }: { stage: Stage }) {
     signed: "No sign-ups yet.",
     not_interested: "Nobody here.",
   };
-  return <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{text[stage]}</p>;
+  return <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground md:col-span-2">{text[stage]}</p>;
 }

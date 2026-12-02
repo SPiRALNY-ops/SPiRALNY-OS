@@ -143,7 +143,8 @@ export function MessageItem({ m }: { m: ConversationMessage }) {
           {m.unread && <span aria-label="New" className="size-2 rounded-full bg-brand" />}
           <span>
             {m.who}
-            {m.via === "gmail" ? " (in Gmail)" : m.via === "highlevel" && m.who !== "HighLevel" ? " (in HighLevel)" : ""}, {m.when}
+            {m.via === "gmail" ? " (in Gmail)" : m.via === "highlevel" && m.who !== "HighLevel" ? " (in HighLevel)" : ""}, <span className="sr-only">{m.day}, </span>
+            {m.time}
           </span>
         </span>
         {m.channel !== "call" && <StatusLine m={m} />}

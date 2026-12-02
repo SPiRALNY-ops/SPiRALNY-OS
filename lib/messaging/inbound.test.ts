@@ -137,8 +137,8 @@ describe("incoming texts", () => {
     it("texts everyone with alerts on when nobody is assigned, with a link to the conversation", async () => {
       const r = await receiveSms(db, sms({ body: "Hi" }), { appUrl: "https://os.spiralny.com/" });
       expect(await alerts()).toEqual([
-        { to_address: "+19175550188", body_text: `Spiral OS: +19175550134 texted: "Hi" https://os.spiralny.com/inbox/${r.personId}`, quiet_hours: "ignore" },
-        { to_address: "+19175550199", body_text: `Spiral OS: +19175550134 texted: "Hi" https://os.spiralny.com/inbox/${r.personId}`, quiet_hours: "ignore" },
+        { to_address: "+19175550188", body_text: `Spiral OS: +19175550134 texted: "Hi" https://os.spiralny.com/leads/${r.personId}`, quiet_hours: "ignore" },
+        { to_address: "+19175550199", body_text: `Spiral OS: +19175550134 texted: "Hi" https://os.spiralny.com/leads/${r.personId}`, quiet_hours: "ignore" },
       ]);
     });
 

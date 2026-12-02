@@ -23,7 +23,7 @@ export function AppointmentsPanel({ id, appointments }: { id: string; appointmen
   const sources = [...new Set(appointments.map((a) => a.from).filter(Boolean))];
   return (
     <section aria-labelledby={`appointments-${id}`} className="flex flex-col gap-3">
-      <h3 id={`appointments-${id}`} className="text-base font-bold">
+      <h3 id={`appointments-${id}`} className="sr-only">
         Appointments
       </h3>
       {upcoming.length > 0 ? (

@@ -1,30 +1,36 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { LoaderCircle, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { CalendarClock, LoaderCircle, PhoneCall, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { useEdgeFade } from "@/components/analytics/scroll-row";
+import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Segmented } from "@/components/ui/segmented";
+import type { Attention } from "@/lib/leads/attention";
 import { hasFilters, leadsHref, type LeadsView } from "@/lib/leads/params";
-import { LEAD_SOURCES, ORIGINS, PLAN_LABELS, PLANS, STATE_LABELS, STATES, type Filters, type Person } from "@/lib/leads/types";
+import { LEAD_SOURCES, ORIGINS, PLAN_LABELS, PLANS, STATE_LABELS, STATES, type Filters, type Headline, type Person } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
 import { AddLeadDialog } from "./add-lead-dialog";
 import { AutoRefresh } from "./auto-refresh";
+import { rememberBoard } from "./board-memory";
 
 /**
- * The Leads page's one control row, kept in view while scrolling: Board or List, search, filters
- * and Add lead. The view lives in the address (built from /leads, never read from it: while a lead
- * is open over the board the address is the lead's). The page stays on screen, dimmed, while a new
- * view loads.
+ * The Leads page around the board or list: the title, search, filters and Add lead; Board or List;
+ * and the few things waiting on the team as chips (each one a filter). On wide screens the page is
+ * exactly the window's height and the board's columns scroll on their own. The view lives in the
+ * address; the page stays on screen, dimmed, while a new view loads.
  */
 export function LeadsFrame({
   view,
+  head,
   team,
   viewerId,
   children,
 }: {
   view: LeadsView;
+  head: Headline;
   team: Person[];
   viewerId: string;
   children: React.ReactNode;
@@ -32,50 +38,48 @@ export function LeadsFrame({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const go = (href: string) => startTransition(() => router.replace(href, { scroll: false }));
+  const here = leadsHref(view);
+  useEffect(() => rememberBoard(here), [here]);
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="sticky top-14 z-20 -mx-4 border-b bg-background px-4 py-2.5 sm:-mx-6 sm:px-6 lg:top-0 lg:-mx-10 lg:px-10">
-        <div className="flex items-center gap-2">
-          <nav aria-label="Leads views" className="shrink-0 rounded-full border bg-card p-1 shadow-xs">
-            <ul className="flex">
-              {(["board", "list"] as const).map((v) => (
-                <li key={v}>
-                  <Link
-                    href={leadsHref(view, { view: v, limit: 0 })}
-                    scroll={false}
-                    aria-current={view.view === v ? "page" : undefined}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      go(leadsHref(view, { view: v, limit: 0 }));
-                    }}
-                    className={cn(
-                      "block rounded-full px-3 py-1 text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                      view.view === v ? "bg-primary font-semibold text-primary-foreground" : "font-medium text-muted-foreground hover:bg-muted hover:text-foreground",
-                    )}
-                  >
-                    {v === "board" ? "Board" : "List"}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </nav>
-
-          <SearchBox value={view.filters.q} onSearch={(q) => go(leadsHref(view, { filters: { q }, limit: 0 }))} />
-
+    <div className={cn("flex min-h-[calc(100svh-3.5rem)] flex-col lg:min-h-svh", view.view === "board" && "xl:h-svh")}>
+      <div className="border-b bg-background px-4 pt-4 pb-3 sm:px-6 lg:sticky lg:top-0 lg:z-20 lg:px-8 lg:pt-6">
+        <PageHeader
+          title="Leads"
+          info="Everyone who filled a form on spiralny.com (they show up within about a minute), everyone added by hand, texted or called in, and the leads brought over from HighLevel."
+          actions={
+            <>
+              <SearchBox className="hidden w-72 sm:block xl:w-80" value={view.filters.q} onSearch={(q) => go(leadsHref(view, { filters: { q }, limit: 0 }))} />
+              <FilterMenu view={view} team={team} onChange={go} />
+              <AddLeadDialog team={team} viewerId={viewerId}>
+                <Button className="max-sm:size-9 max-sm:px-0">
+                  <Plus aria-hidden />
+                  <span className="max-sm:sr-only">Add lead</span>
+                </Button>
+              </AddLeadDialog>
+            </>
+          }
+        />
+        <SearchBox className="mt-3 sm:hidden" value={view.filters.q} onSearch={(q) => go(leadsHref(view, { filters: { q }, limit: 0 }))} />
+        <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+          <Segmented
+            label="Show leads as"
+            value={view.view}
+            onChange={(v) => go(leadsHref(view, { view: v, limit: 0 }))}
+            options={[
+              { key: "board", label: "Board" },
+              { key: "list", label: "List" },
+            ]}
+          />
+          <AttentionChips view={view} head={head} onChange={go} />
           {pending && <LoaderCircle aria-label="Updating" className="size-4 shrink-0 animate-spin text-muted-foreground" />}
-
-          <FilterMenu view={view} team={team} onChange={go} />
-          <AddLeadDialog team={team} viewerId={viewerId}>
-            <Button className="shrink-0 max-sm:size-9 max-sm:px-0">
-              <Plus aria-hidden />
-              <span className="max-sm:sr-only">Add lead</span>
-            </Button>
-          </AddLeadDialog>
         </div>
         <ActiveFilters view={view} team={team} viewerId={viewerId} onChange={go} />
+        {view.filters.show === "waiting" && (
+          <p className="mt-2 text-xs text-muted-foreground">New leads nobody has called, texted or emailed yet, counted since {sinceLabel(head.since)}.</p>
+        )}
       </div>
-      <div aria-busy={pending} className={cn("flex flex-col gap-5 transition-opacity", pending && "opacity-50")}>
+      <div aria-busy={pending} className={cn("flex min-h-0 flex-1 flex-col px-4 py-4 transition-opacity sm:px-6 lg:px-8", pending && "opacity-50")}>
         {children}
       </div>
       <AutoRefresh />
@@ -83,8 +87,53 @@ export function LeadsFrame({
   );
 }
 
+const sinceLabel = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** What's waiting on the team. Each chip filters the board to those leads; a chip with nothing behind it hides. */
+function AttentionChips({ view, head, onChange }: { view: LeadsView; head: Headline; onChange: (href: string) => void }) {
+  const [ref, fade] = useEdgeFade<HTMLUListElement>();
+  const due = head.dueToday + head.overdue;
+  const chips: { key: Attention; n: number; label: string; icon: React.ReactNode }[] = [
+    { key: "waiting", n: head.waiting, label: "waiting for a first call", icon: <PhoneCall aria-hidden className="size-3.5" /> },
+    { key: "unread", n: head.unread, label: head.unread === 1 ? "unread reply" : "unread replies", icon: <span aria-hidden className="size-2 rounded-full bg-brand" /> },
+    {
+      key: "due",
+      n: due,
+      label: head.overdue ? `${due === 1 ? "task" : "tasks"} due, ${head.overdue} late` : due === 1 ? "task due today" : "tasks due today",
+      icon: <CalendarClock aria-hidden className="size-3.5" />,
+    },
+  ];
+  const shown = chips.filter((c) => c.n > 0 || view.filters.show === c.key);
+  if (!shown.length) return <p className="truncate text-sm text-muted-foreground">Nothing is waiting on you.</p>;
+  return (
+    <ul ref={ref} aria-label="Waiting on the team" className={cn("no-scrollbar flex min-w-0 gap-1.5 overflow-x-auto py-0.5", fade)}>
+      {shown.map((c) => {
+        const on = view.filters.show === c.key;
+        return (
+          <li key={c.key} className="shrink-0">
+            <button
+              type="button"
+              aria-pressed={on}
+              onClick={() => onChange(leadsHref(view, { filters: { show: on ? null : c.key }, limit: 0 }))}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                on ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:border-foreground/30",
+              )}
+            >
+              {c.icon}
+              <span className="font-semibold tabular">{c.n}</span>
+              <span className={on ? "" : "text-muted-foreground"}>{c.label}</span>
+              {on && <X aria-hidden className="size-3.5" />}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** Searches as you type (after a short pause), by name, email or phone. */
-function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) => void }) {
+function SearchBox({ value, onSearch, className }: { value: string; onSearch: (q: string) => void; className?: string }) {
   const [text, setText] = useState(value);
   const last = useRef(value);
   const timer = useRef<number | undefined>(undefined);
@@ -104,21 +153,18 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) =
   return (
     <form
       role="search"
-      className="relative min-w-0 flex-1"
+      className={cn("relative min-w-0", className)}
       onSubmit={(e) => {
         e.preventDefault();
         submit(text);
       }}
     >
-      <label htmlFor="leads-search" className="sr-only">
-        Search leads by name, email or phone
-      </label>
       <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
       <input
-        id="leads-search"
         type="search"
         value={text}
-        placeholder="Search leads"
+        aria-label="Search leads by name, email or phone"
+        placeholder="Search by name, email or phone"
         autoComplete="off"
         onChange={(e) => {
           const q = e.target.value;
@@ -126,7 +172,7 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) =
           window.clearTimeout(timer.current);
           timer.current = window.setTimeout(() => submit(q), 350);
         }}
-        className="h-9 w-full rounded-full border bg-card pr-3 pl-9 text-sm shadow-xs placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring [&::-webkit-search-cancel-button]:hidden"
+        className="h-9 w-full rounded-full border bg-card pr-3 pl-9 text-sm placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring [&::-webkit-search-cancel-button]:hidden"
       />
     </form>
   );
@@ -135,7 +181,7 @@ function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) =
 const assignedLabel = (value: string, team: Person[], viewerId: string) =>
   value === "me" ? "Assigned to me" : value === "none" ? "Not assigned" : `Assigned to ${team.find((t) => t.id === value)?.name ?? (value === viewerId ? "me" : "a former teammate")}`;
 
-/** Plan, source, state and who it's assigned to; each choice applies at once. */
+/** Plan, source, state, how they came in and who has them; each choice applies at once. */
 function FilterMenu({ view, team, onChange }: { view: LeadsView; team: Person[]; onChange: (href: string) => void }) {
   const f = view.filters;
   const count = [f.plan, f.source, f.state, f.origin, f.assigned].filter(Boolean).length;
@@ -143,7 +189,7 @@ function FilterMenu({ view, team, onChange }: { view: LeadsView; team: Person[];
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="outline" className="relative shrink-0 max-sm:size-9 max-sm:px-0">
+        <Button variant="outline" className="relative max-sm:size-9 max-sm:px-0">
           <SlidersHorizontal aria-hidden />
           <span className="max-sm:sr-only">Filters</span>
           {/* The spoken name is what's shown ("Filters 2"), plus " on". */}
@@ -157,6 +203,16 @@ function FilterMenu({ view, team, onChange }: { view: LeadsView; team: Person[];
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72">
         <div className="flex flex-col gap-3">
+          <FilterSelect label="Assigned to" value={f.assigned ?? ""} onChange={(v) => set({ assigned: v || null })}>
+            <option value="">Anyone</option>
+            <option value="me">Me</option>
+            <option value="none">Not assigned</option>
+            {team.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </FilterSelect>
           <FilterSelect label="Plan" value={f.plan ?? ""} onChange={(v) => set({ plan: (v || null) as Filters["plan"] })}>
             <option value="">Any plan</option>
             {PLANS.map((p) => (
@@ -189,16 +245,6 @@ function FilterMenu({ view, team, onChange }: { view: LeadsView; team: Person[];
               </option>
             ))}
           </FilterSelect>
-          <FilterSelect label="Assigned to" value={f.assigned ?? ""} onChange={(v) => set({ assigned: v || null })}>
-            <option value="">Anyone</option>
-            <option value="me">Me</option>
-            <option value="none">Not assigned</option>
-            {team.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </FilterSelect>
         </div>
       </PopoverContent>
     </Popover>
@@ -220,26 +266,26 @@ function FilterSelect({ label, value, onChange, children }: { label: string; val
   );
 }
 
-/** The filters that are on, each with a way to take it off. */
+/** The search and filters that are on, each with a way to take it off (the chips above show their own). */
 function ActiveFilters({ view, team, viewerId, onChange }: { view: LeadsView; team: Person[]; viewerId: string; onChange: (href: string) => void }) {
   const f = view.filters;
-  if (!hasFilters(f)) return null;
+  if (!hasFilters({ ...f, show: null })) return null;
   const chips: { key: keyof Filters; label: string }[] = [];
   if (f.q.trim()) chips.push({ key: "q", label: `“${f.q.trim()}”` });
+  if (f.assigned) chips.push({ key: "assigned", label: assignedLabel(f.assigned, team, viewerId) });
   if (f.plan) chips.push({ key: "plan", label: PLAN_LABELS[f.plan] });
   if (f.source) chips.push({ key: "source", label: LEAD_SOURCES.find((s) => s.key === f.source)!.label });
   if (f.state) chips.push({ key: "state", label: STATE_LABELS[f.state] });
   if (f.origin) chips.push({ key: "origin", label: ORIGINS.find((o) => o.key === f.origin)!.chip });
-  if (f.assigned) chips.push({ key: "assigned", label: assignedLabel(f.assigned, team, viewerId) });
   const clear = (key: keyof Filters) => onChange(leadsHref(view, { filters: { [key]: key === "q" ? "" : null }, limit: 0 }));
   return (
-    <ul aria-label="Filters on" className="mt-2 flex flex-wrap items-center gap-1.5">
+    <ul aria-label="Filters on" className="mt-2.5 flex flex-wrap items-center gap-1.5">
       {chips.map((c) => (
         <li key={c.key}>
           <button
             type="button"
             onClick={() => clear(c.key)}
-            className="inline-flex items-center gap-1 rounded-full border bg-card py-0.5 pr-1.5 pl-2.5 text-xs font-medium transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+            className="inline-flex min-h-6 items-center gap-1 rounded-full bg-muted py-0.5 pr-1.5 pl-2.5 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
           >
             {c.label}
             <X aria-hidden className="size-3.5 text-muted-foreground" />
@@ -250,8 +296,8 @@ function ActiveFilters({ view, team, viewerId, onChange }: { view: LeadsView; te
       <li>
         <button
           type="button"
-          onClick={() => onChange(leadsHref(view, { filters: { q: "", plan: null, source: null, state: null, origin: null, assigned: null }, limit: 0 }))}
-          className="rounded-full px-2 py-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+          onClick={() => onChange(leadsHref(view, { filters: { q: "", plan: null, source: null, state: null, origin: null, assigned: null, show: null }, limit: 0 }))}
+          className="min-h-6 rounded-full px-2 py-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
         >
           Clear all
         </button>
@@ -259,3 +305,4 @@ function ActiveFilters({ view, team, viewerId, onChange }: { view: LeadsView; te
     </ul>
   );
 }
+

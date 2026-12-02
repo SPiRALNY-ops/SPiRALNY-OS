@@ -16,12 +16,8 @@ export function FormsSection({ forms }: { forms: FormSummary[] }) {
     <Section
       id="forms"
       title="Forms"
-      intro={
-        <>
-          The forms HighLevel hosted, now in Spiral OS: the contact form on spiralny.com and the three Welcome forms new agents fill in. What people send lands on their
-          lead, with their answers.
-        </>
-      }
+      intro="The contact form on spiralny.com and the Welcome forms new agents fill in."
+      info="These are the forms HighLevel hosted, now in Spiral OS. What people send lands on their lead, with their answers."
     >
       <ul className="divide-y rounded-2xl border bg-card">
         {forms.map((f) => (

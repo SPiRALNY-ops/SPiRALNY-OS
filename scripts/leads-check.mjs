@@ -6,18 +6,20 @@
  *   npm run ui:leads                  # BASE defaults to http://localhost:3000
  *   BASE=https://spiralny-os.up.railway.app UI_EMAIL=… UI_PASSWORD=… npm run ui:leads   # read-only parts
  *
- *  1. The board, the list and a lead's own page at 360, 390, 768, 1024, 1280 and 1440 wide, in light
- *     and dark: nothing scrolls sideways, no broken values, the current view is marked.
- *  2. The team's day, start to finish (only against localhost: it writes): add a lead, see the
- *     duplicate warning, log a call, add and finish a task, add a note, change the plan, close with
- *     Back, move the card with "Move to…", drag it on the board, open its own page, remove it, Undo,
- *     and remove it again (test leads are named "UI check …").
+ *  1. The board, the list, a lead's page and Settings pages at 360, 390, 768, 1024, 1280 and 1440
+ *     wide, in light and dark: nothing scrolls sideways, no broken values, the current view is marked.
+ *  2. The team's day, start to finish (only against localhost: it writes): add a lead (it opens as a
+ *     page in three columns), see the duplicate warning, log a call, add and finish a task, add a note,
+ *     change the plan, History, "← Leads" back to the board, move the card with "Move to…", drag it on
+ *     the board, remove it, Undo, and remove it again (test leads are named "UI check …").
  *  3. "Move to…" on a phone.
- *  4. Settings (only against localhost): your signature, a template (and a typo in one), the opt-out list.
+ *  4. Settings (only against localhost): /settings and old #links open the right page, the list of
+ *     pages, your signature, a template (and a typo in one), a lead field, the opt-out list.
  *  5. A conversation (only against localhost): a text and an email (held: a test server never sends),
  *     a template, scheduling and canceling, tags, stopping and allowing texts.
- *  6. The Inbox (only against localhost): a text comes in (the dev-only simulator), it waits under
- *     Needs reply with the sidebar's count, opening it marks it read, Mark done, and the phone layout.
+ *  6. A reply on the board (only against localhost): a text comes in (the dev-only simulator), the card
+ *     shows it unread, the "unread" chip finds it, the sidebar counts it, opening the lead marks it read,
+ *     and the phone layout (Conversation first, then About and the rest).
  *  7. HighLevel (read-only; needs people already brought over): Settings says what came across, the
  *     "Came in through: HighLevel" filter, and an imported lead's record (its history line, folded
  *     automated emails, calls, appointments, form answers) at every width. Never starts an import.
@@ -111,7 +113,8 @@ async function choose(selector, value) {
 }
 
 const waitText = (text, timeout = 15000) => p.waitFor(`document.body.innerText.includes(${JSON.stringify(text)})`, timeout);
-const sheetOpen = `!!document.querySelector('[data-slot="sheet-content"]')`;
+/** A lead's own page is open (leads open as a page: there's no sheet over the board). */
+const sheetOpen = `/^\\/leads\\/[0-9a-f-]{36}$/.test(location.pathname)`;
 
 const OVERFLOW = `(() => {
   const vw = document.documentElement.clientWidth; const bad = [];
@@ -136,8 +139,6 @@ try {
     await p.viewport(1440);
     await open("/leads?view=list");
     someLead = await p.eval(`document.querySelector('main a[href^="/leads/"]')?.getAttribute("href") ?? null`);
-    await open("/inbox?f=all");
-    const someConversation = await p.eval(`document.querySelector('main a[href^="/inbox/"]')?.getAttribute("href") ?? null`);
     await open("/leads?view=list&from=highlevel&sort=name");
     const imported = await p.eval(`document.querySelector('main a[href^="/leads/"]')?.getAttribute("href") ?? null`);
     const pages = [
@@ -145,9 +146,9 @@ try {
       { path: "/leads?view=list", view: "List" },
       ...(someLead ? [{ path: someLead, view: null }] : []),
       ...(imported ? [{ path: imported, view: null }] : []),
-      { path: "/inbox?f=all", view: null },
-      ...(someConversation ? [{ path: someConversation, view: null }] : []),
-      { path: "/settings", view: null },
+      { path: "/settings/sending", view: null },
+      { path: "/settings/automations", view: null },
+      { path: "/settings/you", view: null },
     ];
     for (const theme of ["light", "dark"]) {
       await p.colorScheme(theme);
@@ -158,7 +159,7 @@ try {
           await open(path);
           const o = await p.eval(OVERFLOW);
           const broken = await p.eval(BROKEN);
-          const current = view ? await p.eval(`document.querySelector('nav[aria-label="Leads views"] [aria-current="page"]')?.innerText ?? null`) : null;
+          const current = view ? await p.eval(`document.querySelector('[role="radiogroup"][aria-label="Show leads as"] [aria-checked="true"]')?.innerText ?? null`) : null;
           if (o.sideways > 0 || o.bad.length) failures.push(`${path}: sideways ${o.sideways}px ${o.bad.join(",")}`);
           if (broken) failures.push(`${path}: ${broken} broken values`);
           if (view && current !== view) failures.push(`${path}: marked "${current}"`);
@@ -195,48 +196,54 @@ try {
     await choose("#lead-source", "referral");
     await type("#lead-note", "Asked about the 100% plan on the phone.");
     await click("button[type=submit]", "Add lead");
-    const opened = await p.waitFor(`/^\\/leads\\/[0-9a-f-]{36}$/.test(location.pathname) && [...document.querySelectorAll('[data-slot="sheet-content"] h2')].some((h) => h.innerText === ${JSON.stringify(name)})`, 20000);
-    check("Add lead creates the lead and opens it over the board", opened);
+    const opened = await p.waitFor(`${sheetOpen} && document.querySelector('main h1')?.innerText === ${JSON.stringify(name)}`, 20000);
+    check("Add lead creates the lead and opens its page", opened);
     const id = (await p.eval("location.pathname")).split("/")[2];
-    check("the new lead starts in New, with its note and source", await p.eval(`(() => {
-      const s = document.querySelector('[data-slot="sheet-content"]'); const t = s?.innerText ?? "";
-      return s.querySelector('select')?.value === "new" && t.includes("Asked about the 100% plan") && t.includes("Referral");
-    })()`));
+    // History sits in its own tab, so these read the whole page's text, shown or not.
+    const has = (t) => `(document.querySelector('main')?.textContent ?? "").includes(${JSON.stringify(t)})`;
+    check("the new lead starts in New, with its note and source", await p.eval(`document.querySelector('main select')?.value === "new" && ${has("Asked about the 100% plan")} && ${has("Referral")}`));
+    check(
+      "at 1440 the page has three columns: About, the conversation, and Tasks / Notes / History",
+      await p.eval(`["About them", "Tasks, notes and history"].every((t) => [...document.querySelectorAll("main h2")].some((h) => h.textContent === t && h.closest("section")?.getBoundingClientRect().width > 200)) && !!document.querySelector('form[aria-label^="Write to"]')`),
+    );
 
     // Logging a call moves it to Contacted and writes the history.
-    await click('[data-slot="sheet-content"] button', "Log a contact");
-    await click('[role="menuitem"]', "A call");
-    await click('[data-slot="sheet-content"] button', "No answer");
-    const contacted = await p.waitFor(`document.querySelector('[data-slot="sheet-content"] select')?.value === "contacted" && document.querySelector('[data-slot="sheet-content"]').innerText.includes("called: no answer")`);
+    await click("main button", "More actions");
+    await click('[role="menuitem"]', "Log a call");
+    await click("main button", "No answer");
+    const contacted = await p.waitFor(`document.querySelector('main select')?.value === "contacted" && ${has("called: no answer")}`);
     check("logging a call moves a new lead to Contacted and adds it to the history", contacted);
 
     // A task, due today, then ticked off.
-    await click('[data-slot="sheet-content"] button', "Add a task");
+    await click("main button", "Add a task");
     await type(`#new-task-${id}`, "Call back about the 100% plan");
     const today = await p.eval(`new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date())`);
-    await p.eval(`(() => { const el = document.querySelector('[data-slot="sheet-content"] input[name="dueOn"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "${today}"); el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
-    await click('[data-slot="sheet-content"] button[type=submit]', "Add task");
+    await p.eval(`(() => { const el = document.querySelector('main input[name="dueOn"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "${today}"); el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await click("main button[type=submit]", "Add task");
     check("a task is added with its due day", await waitText("Due today"));
-    await click('[data-slot="sheet-content"] input[type=checkbox]');
-    check("ticking a task finishes it", await p.waitFor(`document.querySelector('[data-slot="sheet-content"]').innerText.includes("finished a task: Call back")`));
+    await click(`section[aria-labelledby="tasks-${id}"] input[type=checkbox]`);
+    check("ticking a task finishes it", await p.waitFor(has("finished a task: Call back")));
 
-    // A note.
+    // A note, in the Notes tab.
+    await click('main [role="tab"]', "Notes");
     await type(`#note-${id}`, "Wants to start in January.");
-    await click('[data-slot="sheet-content"] button[type=submit]', "Save note");
-    check("a note is saved", await p.waitFor(`document.querySelector('[data-slot="sheet-content"]').innerText.includes("added a note") && document.querySelector('[data-slot="sheet-content"]').innerText.includes("Wants to start in January.")`));
+    await click("main button[type=submit]", "Save note");
+    check("a note is saved", await p.waitFor(`${has("added a note")} && ${has("Wants to start in January.")}`));
 
-    // An edit in place.
-    await click('[data-slot="sheet-content"] button', "Edit plan");
+    // An edit in place, in About.
+    await click("main button", "Edit plan");
     await choose(`#plan-${id}`, "90%");
-    await click('[data-slot="sheet-content"] button[type=submit]', "Save");
-    check("editing the plan saves it and says so in the history", await p.waitFor(`document.querySelector('[data-slot="sheet-content"]').innerText.includes("set the plan to 90% plan")`));
+    await click("main button[type=submit]", "Save");
+    check("editing the plan saves it and says so in the history", await p.waitFor(has("set the plan to 90% plan")));
+    await click('main [role="tab"]', "History");
+    check("History lists what happened", await p.waitFor(`[...document.querySelectorAll('main [role="tabpanel"]:not([hidden]) li')].some((li) => li.innerText.includes("set the plan to 90% plan"))`));
 
-    // Back closes the sheet; the board shows the card where it now is.
-    await p.send("Runtime.evaluate", { expression: "history.back()" });
+    // "← Leads" goes back to the board, which shows the card where it now is.
+    await click("main a", "Leads");
     await p.waitFor(`!(${sheetOpen}) && location.pathname === "/leads"`);
     await p.waitFor(READY);
     const inContacted = `!!document.querySelector('#col-contacted')?.closest('section')?.innerText.includes(${JSON.stringify(name)})`;
-    check("Back closes the lead; the board has it in Contacted", await p.waitFor(inContacted));
+    check("← Leads goes back to the board; it has the lead in Contacted", await p.waitFor(inContacted));
 
     // Move to… (the keyboard and phone way).
     await click("button", `Move ${name} to another stage`);
@@ -261,7 +268,7 @@ try {
     check(
       "a drag doesn't also open the lead",
       !(await p.eval(sheetOpen)),
-      `${await p.eval("location.pathname")} ${await p.eval(`(document.querySelector('[data-slot="sheet-content"]')?.innerText ?? "").slice(0, 80)`)} ${await p.eval(`document.querySelector('[data-slot="sheet-content"]')?.getAttribute("data-state") ?? ""`)}`,
+      `on ${await p.eval("location.pathname")}`,
     );
     await open("/leads");
     check("the move is saved (still there after a reload)", await p.waitFor(inLicense));
@@ -277,14 +284,14 @@ try {
 
     // The lead's own page (a shared link or a refresh).
     await open(`/leads/${id}`);
-    check("a lead's own page shows the whole record", await p.eval(`!(${sheetOpen}) && document.querySelector('main h2')?.innerText === ${JSON.stringify(name)} && document.body.innerText.includes("History")`));
+    check("a lead's own page shows the whole record", await p.eval(`document.querySelector('main h1')?.innerText === ${JSON.stringify(name)} && [...document.querySelectorAll('main [role="tab"]')].some((t) => t.innerText.startsWith("History"))`));
 
     // Remove, Undo, remove again (cleanup).
     await click("button", "More actions");
     await click('[role="menuitem"]', "Remove from Leads");
     check("Remove takes them off the board", await waitText("was removed from Leads."));
     await click("[data-sonner-toast] button", "Undo");
-    check("Undo puts them back", await p.waitFor(`!document.body.innerText.includes("was removed from Leads.") && !!document.querySelector('select')`));
+    check("Undo puts them back", await p.waitFor(`!document.body.innerText.includes("was removed from Leads.") && !!document.querySelector('main select')`));
     await click("button", "More actions");
     await click('[role="menuitem"]', "Remove from Leads");
     await waitText("was removed from Leads.");
@@ -316,6 +323,15 @@ try {
   if (part(4) && LOCAL) {
     await p.viewport(1280);
     await open("/settings");
+    check("/settings opens Sending (for Marcel and OpsLabs)", await p.waitFor(`location.pathname === "/settings/sending"`, 10000));
+    await open("/settings#templates");
+    check("an old /settings#… link opens that part's own page", await p.waitFor(`location.pathname === "/settings/templates"`, 10000));
+    check(
+      "Settings lists its pages beside the page, the current one marked",
+      await p.eval(
+        `(() => { const links = [...document.querySelectorAll('nav[aria-label="Settings"] a')].filter((a) => a.getBoundingClientRect().width > 0); return ["Sending", "Templates", "Calls", "Automations", "Forms", "Tags", "Lead fields", "Opt-outs", "Bringing leads over", "Switching over"].every((t) => links.some((a) => a.innerText === t)) && links.find((a) => a.getAttribute("aria-current") === "page")?.innerText === "Templates"; })()`,
+      ),
+    );
     // Test templates left behind by an earlier run that was cut short.
     for (let i = 0; i < 10 && (await p.eval(`!!${find("button", "UI check template")}`)); i++) {
       await click("button", "UI check template");
@@ -324,15 +340,18 @@ try {
       await waitText("Template deleted");
       await sleep(300);
     }
-    check("Settings shows sending, your alerts, templates, tags and opt-outs", await p.eval(`["Sending", "Your alerts and signature", "Templates", "Tags", "Opt-outs"].every((t) => [...document.querySelectorAll("main h2")].some((h) => h.innerText === t))`));
+    await click('nav[aria-label="Settings"] a', "Sending");
+    await p.waitFor(`location.pathname === "/settings/sending" && !!document.querySelector('[role="radiogroup"][aria-label^="Email"]')`);
     check(
       "a test copy of Spiral OS can't be switched to send to leads",
-      await p.eval(`[...document.querySelectorAll('input[type=radio][value="live"]')].every((r) => r.disabled)`),
+      await p.eval(`[...document.querySelectorAll('[role="radiogroup"] [role="radio"]')].filter((r) => r.innerText === "On").every((r) => r.disabled)`),
     );
+    await open("/settings/you");
     await type("#my-signature", `UI check signature ${stamp}`);
     await click("button", "Save changes");
     check("your signature is saved", await waitText("Saved"));
 
+    await open("/settings/templates");
     await click("button", "New text template");
     await p.waitFor(`!!document.querySelector('#template-body')`);
     await type('form[aria-label="New template"] input', templateName);
@@ -344,6 +363,7 @@ try {
     check("a text template is saved and listed", await p.waitFor(`!document.querySelector('#template-body') && document.body.innerText.includes(${JSON.stringify(templateName)})`));
 
     // A lead field (one with a fixed name, shown again if an earlier run hid it).
+    await open("/settings/fields");
     if (await p.eval(`!!${find("li", "UI check field")} && ${find("li", "UI check field")}.innerText.includes("Show again")`)) {
       await p.eval(`(${find("li", "UI check field")}).querySelector("button").click()`);
       await waitText("shows on leads again");
@@ -356,6 +376,7 @@ try {
     check("a lead field is defined", await p.waitFor(`!!${find("button", "Edit UI check field")}`));
 
     const optOut = `ui-check-optout-${stamp}@example.com`;
+    await open("/settings/opt-outs");
     await type('input[placeholder="name@example.com"]', optOut);
     await click("button[type=submit]", "Add");
     check("an address is added to the opt-out list", await waitText(optOut));
@@ -380,8 +401,8 @@ try {
     await p.waitFor(`/^\\/leads\\/[0-9a-f-]{36}$/.test(location.pathname)`, 20000);
     convoId = (await p.eval("location.pathname")).split("/")[2];
     await open(`/leads/${convoId}`);
-    check("the lead's page has the conversation and the composer", await p.eval(`!!document.querySelector('form[aria-label^="Write to"]') && document.body.innerText.includes("No emails or texts yet")`));
-    check("the composer says sending is switched off here", await p.eval(`document.body.innerText.includes("Sending texts is switched off for now")`));
+    check("the lead's page has the conversation and the composer", await p.eval(`!!document.querySelector('form[aria-label^="Write to"]') && document.body.innerText.includes("No messages yet")`));
+    check("the composer says sending is switched off here", await p.eval(`document.body.innerText.includes("Texts are switched off in Settings")`));
 
     await type('textarea[id^="body-"]', "Hi {{first_name}}, do you have 10 minutes today?");
     check("the composer counts the text's length", await p.eval(`document.body.innerText.includes("characters, 1 text")`));
@@ -413,9 +434,9 @@ try {
     await click("button", "Add a tag");
     await type(`#tag-${convoId}`, `UI check tag ${stamp}`);
     await p.press("Enter", "Enter");
-    check("a tag is added and written in the history", await p.waitFor(`document.body.innerText.includes("tagged them “UI check tag ${stamp}”")`));
+    check("a tag is added and written in the history", await p.waitFor(`document.body.textContent.includes("tagged them “UI check tag ${stamp}”")`));
     await click("button", `Remove the tag UI check tag ${stamp}`);
-    check("and taken off again", await p.waitFor(`document.body.innerText.includes("took off the tag “UI check tag ${stamp}”")`));
+    check("and taken off again", await p.waitFor(`document.body.textContent.includes("took off the tag “UI check tag ${stamp}”")`));
 
     if (part(4)) {
       // An empty field waits behind "Show … empty fields".
@@ -423,7 +444,7 @@ try {
       await click("button", "Edit ui check field");
       await type(`#field-ui_check_field-${convoId}`, "Met at the open house");
       await click(`form button[type=submit]`, "Save");
-      check("a lead field is filled in on the lead and written in the history", await p.waitFor(`document.body.innerText.includes("set UI check field to “Met at the open house”")`));
+      check("a lead field is filled in on the lead and written in the history", await p.waitFor(`document.body.textContent.includes("set UI check field to “Met at the open house”")`));
     }
 
     await click("button", "Stop texts");
@@ -435,7 +456,8 @@ try {
     console.log("SKIP  a conversation (it writes data): only runs against localhost");
   }
 
-  // 6. The Inbox (writes, so only locally): a text comes in from the test lead.
+  // 6. A reply on the board (writes, so only locally): a text comes in from the test lead. There's no
+  //    separate Inbox: the card shows it, the "unread" chip finds it, Leads in the sidebar counts it.
   if (part(6) && LOCAL && convoId) {
     await p.viewport(1280);
     await open(`/leads/${convoId}`);
@@ -443,32 +465,39 @@ try {
     const payload = JSON.stringify({ kind: "sms", from: `+1${digits}`, body: "Yes! After 4pm works." });
     const sent = await p.eval(`fetch("/api/dev/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(payload)} }).then((r) => r.json())`);
     check("a text comes in from the lead (dev-only simulator)", sent?.status === "stored", JSON.stringify(sent));
-    await open("/inbox");
-    check("it waits under Needs reply, unread", await p.eval(`(${find('main a[href^="/inbox/"]', convoName)})?.innerText.includes("Yes! After 4pm works.") ?? false`));
-    check("the sidebar's Inbox shows the unread count", await p.eval(`/Inbox\\D{0,12}\\d+/.test(document.querySelector('nav[aria-label="Spiral OS tools"]')?.innerText ?? "")`));
-    await click('main a[href^="/inbox/"]', convoName);
-    await p.waitFor(`location.pathname === "/inbox/${convoId}"`);
-    check("opening it shows the conversation beside the list", await waitText("Yes! After 4pm works."));
+    await open("/leads");
+    const card = find("main article", convoName);
+    check("the card shows their reply, marked unread", await p.eval(`(${card})?.innerText.includes("Yes! After 4pm works.") && (${card})?.textContent.includes("unread repl")`));
+    check("the sidebar's Leads shows the unread count", await p.eval(`/Leads\\D{0,12}\\d+/.test(document.querySelector('nav[aria-label="Spiral OS tools"]')?.innerText ?? "")`));
+    await click("main button[aria-pressed]", "unread");
+    await p.waitFor(`new URLSearchParams(location.search).get("show") === "unread"`);
+    await p.waitFor(READY);
+    check("the unread chip finds them", await p.waitFor(`!!${find("main a", convoName)}`));
+    await click("main a", convoName);
+    await p.waitFor(`location.pathname === "/leads/${convoId}"`);
+    check("opening it shows the reply in the conversation", await waitText("Yes! After 4pm works."));
     await sleep(1500);
-    await open("/inbox?f=unread");
+    await open("/leads?show=unread");
     check("opening it marked it read", !(await p.eval(`document.querySelector('main')?.innerText.includes(${JSON.stringify(convoName)})`)));
-    await open(`/inbox/${convoId}`);
-    await click("button", "Mark done");
-    await waitText("Marked done");
-    await open("/inbox?f=done");
-    check("Mark done moves it to Done", await p.eval(`document.querySelector('main')?.innerText.includes(${JSON.stringify(convoName)})`));
     await p.viewport(390);
-    await open(`/inbox/${convoId}`);
-    check("phone: a conversation is its own page with a way back", await p.eval(`!!${find("a", "All conversations")} && !document.querySelector('main input[type=search]')?.getBoundingClientRect().width`));
+    await open(`/leads/${convoId}`);
+    check(
+      "phone: the lead opens on its conversation, with tabs for About and the rest, and a way back",
+      await p.eval(
+        `document.querySelector('main [role="tab"][aria-selected="true"]')?.innerText === "Conversation" && !!${find("main li", "Yes! After 4pm works.")} && !!${find("main a", "Leads")}`,
+      ),
+    );
+    await click('main [role="tab"]', "About");
+    check("phone: About shows their details", await p.eval(`!!${find("main dt", "Email")}`));
     await p.viewport(1280);
   }
 
   // 7. HighLevel: what came across, read-only.
   if (part(7)) {
     await p.viewport(1440);
-    await open("/settings");
+    await open("/settings/highlevel");
     const section = await p.eval(`document.getElementById("highlevel")?.closest("section")?.innerText ?? ""`);
-    check("Settings has the HighLevel section", section.includes("Moving off HighLevel"));
+    check("Settings has the HighLevel page", section.includes("Bringing leads over"));
     await click("summary", "How it decides");
     const rules = await p.eval(`document.getElementById("highlevel")?.closest("section")?.innerText ?? ""`);
     check("its rules say who comes across and that passwords are never copied", rules.includes("Who comes across") && rules.includes("passwords, which are never copied") && !/password:/i.test(rules));
@@ -491,7 +520,7 @@ try {
       let rich = null;
       for (const h of href) {
         await open(h);
-        const t = await p.eval(`document.querySelector("main")?.innerText ?? ""`);
+        const t = await p.eval(`document.querySelector("main")?.textContent ?? ""`);
         if (t.includes("brought them over from HighLevel") && /automated emails from HighLevel|Call|Missed call/.test(t)) {
           rich = h;
           break;
@@ -517,22 +546,23 @@ try {
   // 8. Automations (writes, so only locally).
   if (part(8) && LOCAL) {
     const KEY = "benefits_100";
-    const mode = `fieldset:has(input[name="mode-${KEY}"])`;
+    const mode = `[role="radiogroup"][aria-label*="100% benefits"]`;
+    const modeNow = `(document.querySelector('${mode} [aria-checked="true"]')?.innerText ?? "").toLowerCase() || null`;
     const autoName = `UI check auto ${stamp}`;
     const dev = (body) => p.eval(`fetch("/api/dev/automations", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify(body))} }).then((r) => r.json())`);
     await p.viewport(1280);
-    await open("/settings");
-    const listed = await p.eval(`document.querySelectorAll('section:has(#automations) fieldset').length`);
+    await open("/settings/automations");
+    const listed = await p.eval(`document.querySelectorAll('[role="radiogroup"][aria-label$="Off, Test or On"]').length`);
     check("Settings lists the automations, each with Off, Test and On", listed >= 10, `${listed} switches`);
-    const before = await p.eval(`document.querySelector('${mode} input:checked')?.value ?? null`);
-    await click(`${mode} label`, "On");
+    const before = await p.eval(modeNow);
+    await click(`${mode} [role="radio"]`, "On");
     check("switching one On asks first", await p.waitFor(`!!${find('[role="group"]', "This sends real emails and texts")}`, 4000));
     await click('[role="group"] button', "Cancel");
-    check("and Cancel leaves it as it was", await p.eval(`document.querySelector('${mode} input:checked')?.value === ${JSON.stringify(before)}`));
+    check("and Cancel leaves it as it was", (await p.eval(modeNow)) === before);
     if (before !== "test") {
       // If the run dies before the end, the finally block below puts it back.
       restoreMode = { key: KEY, mode: before ?? "off" };
-      await click(`${mode} label`, "Test");
+      await click(`${mode} [role="radio"]`, "Test");
       check("Test switches it to testing", await waitText("“100% benefits” email is testing"));
     }
 
@@ -549,10 +579,11 @@ try {
     await click("button", "Add a tag");
     await type(`#tag-${autoId}`, "100% benefits");
     await p.press("Enter", "Enter");
-    await p.waitFor(`document.body.innerText.includes("tagged them “100% benefits”")`);
+    await p.waitFor(`document.body.textContent.includes("tagged them “100% benefits”")`);
     const tick = await dev({ kind: "tick" });
     check("the tag starts the automation (the tick reads the event)", tick?.events?.started >= 1, JSON.stringify(tick?.events));
     await open(`/leads/${autoId}`);
+    await click('main [role="tab"]', "Automations");
     const panel = `document.querySelector('[aria-labelledby="automations-${autoId}"]')?.innerText ?? ""`;
     const shown = await p.eval(panel);
     check(
@@ -565,8 +596,9 @@ try {
     const skipped = await dev({ kind: "skip-wait", personId: autoId });
     check("after the wait, the test run takes its step", skipped?.moved === 1 && skipped?.tick?.runs?.steps >= 1, JSON.stringify(skipped));
     await open(`/leads/${autoId}`);
+    await click('main [role="tab"]', "Automations");
     check("the next step is the tag a day later", (await p.eval(panel)).includes("Next: Add the tag “2025 campaign”"));
-    check("nothing was sent or kept in the conversation", await p.eval(`document.body.innerText.includes("No emails or texts yet")`));
+    check("nothing was sent or kept in the conversation", await p.eval(`document.body.innerText.includes("No messages yet")`));
 
     // The automation's own page: who's been through it (with each step), and the email as a lead gets it.
     await p.viewport(1440, 1000);
@@ -605,15 +637,16 @@ try {
     // Stopping it for the lead.
     await p.viewport(1280);
     await open(`/leads/${autoId}`);
+    await click('main [role="tab"]', "Automations");
     await click(`[aria-labelledby="automations-${autoId}"] button`, "Stop for this lead");
     check("stopping asks first", await p.waitFor(`!!${find('[role="group"]', "Stop this test for them?")}`, 4000));
     await click('[role="group"] button', "Stop it");
     check("Stop it stops it, and the panel goes (a test leaves no history)", await p.waitFor(`!document.querySelector('[aria-labelledby="automations-${autoId}"]')`));
 
     // Put things back.
-    await open("/settings");
+    await open("/settings/automations");
     if (before && before !== "test") {
-      await click(`${mode} label`, before === "on" ? "On" : "Off");
+      await click(`${mode} [role="radio"]`, before === "on" ? "On" : "Off");
       if (before === "on") await click('[role="group"] button', "Switch on");
       await waitText(`“100% benefits” email is ${before === "on" ? "on" : "off"}`);
     }
@@ -630,7 +663,7 @@ try {
   if (part(9) && LOCAL) {
     const formName = `UI check form ${stamp}`;
     await p.viewport(1280);
-    await open("/settings");
+    await open("/settings/forms");
     check("Settings lists the forms", await p.eval(`["Contact form", "Welcome form", "Welcome Referral Agent form", "Welcome Park License form"].every((n) => document.getElementById("forms")?.closest("section")?.innerText.includes(n))`));
     await open("/settings/forms/contact");
     await type("#form-title", `Get in touch ${stamp}`);
@@ -658,7 +691,7 @@ try {
     check("it made a lead", Boolean(formLead));
     if (formLead) {
       await open(formLead);
-      check("whose history has the form and its answers", await p.eval(`document.querySelector("main")?.innerText.includes("They sent the Contact form")`));
+      check("whose history has the form and its answers", await p.eval(`document.querySelector("main")?.textContent.includes("They sent the Contact form")`));
     }
 
     // A Welcome form from a single-use link.
@@ -735,13 +768,13 @@ try {
   // 10. Calls (writes, so only locally).
   if (part(10) && LOCAL) {
     await p.viewport(1280);
-    await open("/settings");
+    await open("/settings/calls");
     check("Settings has Calls, with what callers hear", await p.eval(`!!document.getElementById("calls") && document.querySelector("#notice-in")?.value.length > 10`));
     const before = await p.eval(`document.querySelector("#ring-seconds").value`);
     await choose("#ring-seconds", before === "30" ? "25" : "30");
     await click("section:has(#calls) button", "Save changes");
     check("a change to Calls is saved", await waitText("Saved"));
-    await open("/settings");
+    await open("/settings/calls");
     check("and stays after a reload", await p.eval(`document.querySelector("#ring-seconds").value === ${JSON.stringify(before === "30" ? "25" : "30")}`));
     await choose("#ring-seconds", before);
     await click("section:has(#calls) button", "Save changes");
@@ -754,14 +787,14 @@ try {
   if (part(11) && LOCAL) {
     await p.viewport(1440, 1000);
     // Test automations left by an earlier run that was cut short: archived.
-    await open("/settings");
+    await open("/settings/automations");
     const leftovers = await p.eval(`[...new Set([...document.querySelectorAll('a[href^="/settings/automations/ui_check_flow"]')].map((a) => a.getAttribute("href")))]`);
     for (const href of leftovers) {
       await open(href);
       await click("[role=tab]", "Settings");
       await click("button", "Archive…");
       await click('[role="group"] button', "Archive");
-      await p.waitFor(`location.pathname === "/settings"`, 15000);
+      await p.waitFor(`location.pathname === "/settings/automations"`, 15000);
     }
     const flowName = `UI check flow ${stamp}`;
     const leadName = `UI check builder ${stamp}`;
@@ -775,9 +808,9 @@ try {
     await p.waitFor(`/^\\/leads\\/[0-9a-f-]{36}$/.test(location.pathname)`, 20000);
     const builderLead = (await p.eval("location.pathname")).split("/")[2];
 
-    await open("/settings");
+    await open("/settings/automations");
     check("Automations are grouped in folders", await p.eval(`["Sign-ups", "Meetings", "Follow-ups"].every((f) => !!document.getElementById("folder-" + f))`));
-    await click("section:has(#automations) button", "New automation");
+    await click("main button", "New automation");
     await type("#new-a-name", flowName);
     await choose("#new-a-event", "tag.added");
     await type("#new-a-folder", "UI check");
@@ -805,7 +838,7 @@ try {
     await click('[aria-label="Changes"] button', "Publish");
     check("Publish makes it version 1", await waitText("Published: version 1"));
     await open(flowPath);
-    check("once published it can be switched", await p.eval(`!!document.querySelector('fieldset input[value="test"]') && !document.body.innerText.includes("Never published")`));
+    check("once published it can be switched", await p.eval(`!!document.querySelector('[role="radiogroup"][aria-label$="Off, Test or On"]') && !document.body.innerText.includes("Never published")`));
 
     await click("[role=tab]", "Try it on a lead");
     await type("#try-search", leadName);
@@ -851,7 +884,7 @@ try {
     await click("[role=tab]", "Settings");
     await click("button", "Archive…");
     await click('[role="group"] button', "Archive");
-    check("archiving takes it off the list", await p.waitFor(`location.pathname === "/settings" && !document.body.innerText.includes(${JSON.stringify(flowName)})`, 15000));
+    check("archiving takes it off the list", await p.waitFor(`location.pathname === "/settings/automations" && !document.body.innerText.includes(${JSON.stringify(flowName)})`, 15000));
     await open(`/leads/${builderLead}`);
     await click("button", "More actions");
     await click('[role="menuitem"]', "Remove from Leads");
@@ -863,7 +896,7 @@ try {
   // 12. Switching over (writes, so only locally).
   if (part(12) && LOCAL) {
     await p.viewport(1280);
-    await open("/settings");
+    await open("/settings/sending");
     check("Settings links to the switch-over checklist", await p.eval(`!!document.querySelector('a[href="/settings/cutover"]')`));
     await open("/settings/cutover");
     check(
@@ -908,17 +941,19 @@ try {
     await waitText("was removed from Leads.");
   }
   if (LOCAL && part(4)) {
-    await open("/settings");
+    await open("/settings/templates");
     if (await p.eval(`!!${find("button", templateName)}`)) {
       await click("button", templateName);
       await click("button", "Delete template");
       await click("button", "Delete");
       await p.waitFor(`!document.body.innerText.includes(${JSON.stringify(templateName)})`);
     }
+    await open("/settings/fields");
     if (await p.eval(`!!${find("button", "Hide UI check field from leads")}`)) {
       await click("button", "Hide UI check field from leads");
       await waitText("is hidden");
     }
+    await open("/settings/you");
     await p.eval(`(() => { const el = document.querySelector('#my-signature'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, ""); el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
     await sleep(200);
     if (await p.eval(`!!${find("button", "Save changes")}`)) await click("button", "Save changes");
@@ -932,8 +967,8 @@ try {
   // An automation the check switched to Test goes back to how it was, even after a failure.
   if (restoreMode) {
     try {
-      await p.goto(`${BASE}/settings`, 2000);
-      await p.eval(`[...document.querySelectorAll('fieldset:has(input[name="mode-${restoreMode.key}"]) label')].find((l) => l.innerText.trim() === ${JSON.stringify(restoreMode.mode === "on" ? "On" : restoreMode.mode === "test" ? "Test" : "Off")})?.click()`);
+      await p.goto(`${BASE}/settings/automations/${restoreMode.key}`, 2000);
+      await p.eval(`[...document.querySelectorAll('[role="radiogroup"][aria-label$="Off, Test or On"] [role="radio"]')].find((b) => b.innerText.trim() === ${JSON.stringify(restoreMode.mode === "on" ? "On" : restoreMode.mode === "test" ? "Test" : "Off")})?.click()`);
       await sleep(2000);
     } catch {}
   }

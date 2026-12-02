@@ -38,7 +38,7 @@ export function OnboardingBoard({ items, connections, manager }: { items: Item[]
   ) as string[];
 
   return (
-    <div className="flex flex-col gap-10">
+    <div className="flex flex-col gap-8">
       {missing.length > 0 && (
         <p className="flex items-start gap-2 rounded-xl border px-4 py-3 text-sm">
           <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
@@ -77,7 +77,7 @@ export function OnboardingBoard({ items, connections, manager }: { items: Item[]
       {finished.length > 0 && (
         <Group title="Finished lately">
           {finished.map((o) => (
-            <Card key={o.id} o={o} connections={connections} />
+            <FinishedRow key={o.id} o={o} />
           ))}
         </Group>
       )}
@@ -90,13 +90,13 @@ function Group({ title, note, empty, children }: { title: string; note?: string;
   return (
     <section aria-labelledby={id} className="flex flex-col gap-3">
       <div>
-        <h2 id={id} className="text-lg font-bold">
+        <h2 id={id} className="text-base font-bold">
           {title}
           {children.length > 0 && <span className="font-normal text-muted-foreground"> ({children.length})</span>}
         </h2>
         {note && <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{note}</p>}
       </div>
-      {children.length === 0 && empty ? <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">{empty}</p> : <ul className="flex flex-col gap-3">{children}</ul>}
+      {children.length === 0 && empty ? <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">{empty}</p> : <ul className="flex flex-col divide-y rounded-2xl border bg-card">{children}</ul>}
     </section>
   );
 }
@@ -111,7 +111,7 @@ function Card({ o, connections }: { o: Item; connections: Connections }) {
   const done = o.status === "done";
 
   return (
-    <li className="rounded-2xl border bg-card p-4 sm:p-5">
+    <li className="p-4 sm:p-5">
       <div className="flex items-start gap-4">
         {o.photoFileId ? (
           // eslint-disable-next-line @next/next/no-img-element -- a private file, served to signed-in people only
@@ -223,6 +223,30 @@ function Card({ o, connections }: { o: Item; connections: Connections }) {
         </div>
       )}
       {done && o.finishedLabel && <p className="mt-3 text-xs text-muted-foreground">Finished {o.finishedLabel.charAt(0).toLowerCase() + o.finishedLabel.slice(1)}.</p>}
+    </li>
+  );
+}
+
+/** A finished one, in a line: who, their new address, and how it ended. */
+function FinishedRow({ o }: { o: Item }) {
+  const done = o.status === "done";
+  const Icon = done ? CircleCheck : MinusCircle;
+  const when = (o.finishedLabel ?? o.sentLabel).replace(/^./, (c) => c.toLowerCase());
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 sm:px-5">
+      <div className="min-w-0 flex-1">
+        <h3 className="font-semibold">
+          <Link href={`/leads/${o.personId}`} className="underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+            {o.name}
+          </Link>
+        </h3>
+        <p className="text-sm break-words text-muted-foreground">{(done && o.googleEmail) || o.personalEmail || phone(o.phone) || "No email"}</p>
+      </div>
+      <p className="flex items-center gap-1.5 text-sm">
+        <Icon aria-hidden className={cn("size-4 shrink-0", done ? "text-foreground" : "text-muted-foreground")} />
+        <span className="font-semibold">{done ? "Set up" : "Declined: nothing was set up"}</span>
+        <span className="text-muted-foreground">, {when}</span>
+      </p>
     </li>
   );
 }

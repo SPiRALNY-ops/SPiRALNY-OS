@@ -4,6 +4,7 @@
  */
 import type { Plan } from "@/lib/plans";
 import type { Stage } from "@/lib/people";
+import type { Attention, LastMessage } from "./attention";
 
 export type { Stage } from "@/lib/people";
 export { PLANS, type Plan } from "@/lib/plans";
@@ -106,6 +107,10 @@ export type LeadCard = {
   lastContactedAt: string | null;
   lastContactedLabel: string | null;
   nextTask: NextTask | null;
+  /** The newest message either way (email, text or call), or null before anyone wrote. */
+  lastMessage: LastMessage | null;
+  /** Their messages nobody has opened yet. */
+  unread: number;
 };
 
 export type Filters = {
@@ -117,6 +122,8 @@ export type Filters = {
   origin: OriginKey | null;
   /** A user id, "me" or "none". */
   assigned: string | null;
+  /** One of the chips above the board: new and not contacted, an unread reply, a task due. */
+  show: Attention | null;
 };
 
 export const LIST_SORTS = [
@@ -142,6 +149,8 @@ export type Headline = {
   open: Record<Stage, number>;
   dueToday: number;
   overdue: number;
+  /** Leads with a reply nobody has opened. */
+  unread: number;
   signedThisMonth: number;
   monthStart: string;
   today: string;

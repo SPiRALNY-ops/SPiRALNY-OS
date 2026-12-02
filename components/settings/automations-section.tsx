@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { catchUpMeetingsAction, createAutomationAction, setAutomationMode } from "@/app/(os)/settings/automation-actions";
 import { EVENTS } from "@/components/automations/config";
@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { describeTrigger } from "@/lib/automations/describe";
 import type { Mode } from "@/lib/automations/engine";
 import type { AutomationSummary } from "@/lib/automations/queries";
+import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 import { hint, Section } from "./section";
 
@@ -46,11 +47,13 @@ export function ModeSwitch({
   mode,
   canEdit,
   meetingsBooked = 0,
+  className,
 }: {
   automationKey: string;
   name: string;
   mode: Mode;
   canEdit: boolean;
+  className?: string;
   /** For an automation started by a booked meeting: meetings already booked (offered on going live). */
   meetingsBooked?: number;
 }) {
@@ -71,23 +74,14 @@ export function ModeSwitch({
     });
   };
   return (
-    <div className="flex flex-col items-start gap-2 sm:items-end">
-      <fieldset disabled={!canEdit || pending} className="inline-flex rounded-full border bg-card p-0.5">
-        <legend className="sr-only">{name}: Off, Test or On</legend>
-        {MODES.map((m) => (
-          <label
-            key={m.key}
-            className={cn(
-              "relative inline-flex min-h-8 cursor-pointer items-center rounded-full px-3.5 text-sm font-semibold transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring",
-              mode === m.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
-              (!canEdit || pending) && "cursor-not-allowed",
-            )}
-          >
-            <input type="radio" name={`mode-${automationKey}`} value={m.key} checked={mode === m.key} onChange={() => change(m.key)} className="sr-only" />
-            {m.label}
-          </label>
-        ))}
-      </fieldset>
+    <div className={cn("flex flex-col items-start gap-2 sm:items-end", className)}>
+      <Segmented
+        label={`${name}: Off, Test or On`}
+        value={mode}
+        onChange={change}
+        disabled={!canEdit || pending}
+        options={MODES.map((m) => ({ key: m.key, label: m.label }))}
+      />
       {catchUp && (
         <div role="group" aria-label={`Start ${name} for meetings already booked`} className="flex max-w-xs flex-col gap-2 rounded-xl border bg-card p-3 text-sm sm:items-end sm:text-right">
           <p>
@@ -133,9 +127,9 @@ export function ModeSwitch({
 }
 
 /**
- * Settings → Automations: grouped by folder, each with what starts it, how many are in it, its
- * switch, and whether it has changes waiting to be published. "New automation" starts one from a
- * name and what starts it, then opens it in the builder.
+ * Settings → Automations: grouped by folder, one row each (the row opens it in the builder) with what
+ * starts it, how many are in it, whether changes wait to be published, and its Off / Test / On.
+ * "New automation" starts one from a name and what starts it, then opens it in the builder.
  */
 export function AutomationsSection({
   automations,
@@ -150,6 +144,7 @@ export function AutomationsSection({
   folders: string[];
   meetingsBooked: number;
 }) {
+  const [creating, setCreating] = useState(false);
   const groups = new Map<string, AutomationSummary[]>();
   for (const a of automations) {
     const f = a.folder ?? "Other";
@@ -160,15 +155,19 @@ export function AutomationsSection({
     <Section
       id="automations"
       title="Automations"
-      intro={
-        <>
-          Welcome emails, meeting reminders and follow-ups that run on their own. Each starts Off; Test shows what it would send, sending nothing. Open one to change its steps
-          in the builder, or start a new one. Changes go live when Marcel or OpsLabs publishes them.{canEdit ? "" : " Only Marcel or OpsLabs can switch them."}
-        </>
+      intro={<>Welcome emails, meeting reminders and follow-ups that run on their own.{canEdit ? "" : " Only Marcel or OpsLabs can switch them."}</>}
+      info="Each starts Off. Test shows what it would send and sends nothing; On sends to real leads. Open one to change its steps in the builder; changes go live when Marcel or OpsLabs publishes them."
+      actions={
+        !creating && (
+          <Button onClick={() => setCreating(true)}>
+            <Plus aria-hidden className="size-4" />
+            New automation
+          </Button>
+        )
       }
     >
-      {sendingOff && <p className={cn(hint, "text-sm")}>Sending is switched off above, so anything an automation sends is kept in the lead’s conversation, marked “Not sent”.</p>}
-      <NewAutomation folders={folders} />
+      {sendingOff && <p className="text-sm text-muted-foreground">Sending is switched off, so anything an automation sends is kept in the lead’s conversation, marked “Not sent”.</p>}
+      {creating && <NewAutomation folders={folders} onCancel={() => setCreating(false)} />}
       {ordered.map(([folder, list]) => (
         <section key={folder} aria-labelledby={`folder-${folder}`} className="flex flex-col gap-2">
           <h3 id={`folder-${folder}`} className="text-sm font-semibold text-muted-foreground">
@@ -176,37 +175,37 @@ export function AutomationsSection({
           </h3>
           <ul className="divide-y rounded-2xl border bg-card">
             {list.map((a) => (
-              <li key={a.key} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5">
+              <li
+                key={a.key}
+                className="group relative flex flex-col gap-3 px-4 py-3.5 transition-colors first:rounded-t-2xl last:rounded-b-2xl hover:bg-muted/40 sm:flex-row sm:items-center sm:gap-6 sm:px-5"
+              >
                 <div className="min-w-0 flex-1">
-                  <h4 className="font-bold">
-                    <Link href={`/settings/automations/${a.key}`} className="underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+                  <h4 className="font-semibold">
+                    <Link
+                      href={`/settings/automations/${a.key}`}
+                      className="after:absolute after:inset-0 after:rounded-[inherit] after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-ring"
+                    >
                       {a.name}
                     </Link>
                   </h4>
                   <p className="mt-0.5 text-sm text-muted-foreground">{safeTrigger(a)}.</p>
-                  <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                  <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                     {a.unpublished ? (
-                      <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">Never published</span>
+                      <span className="rounded-full border bg-card px-2 py-0.5 font-semibold text-foreground">Never published</span>
                     ) : (
                       <>
-                        {runCounts(a)}
-                        {a.draftSavedAt && <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">Changes not published</span>}
+                        <span>{runCounts(a)}</span>
+                        {a.draftSavedAt && <span className="rounded-full border bg-card px-2 py-0.5 font-semibold text-foreground">Changes not published</span>}
                       </>
                     )}
+                    {lastChanged(a) && <span>Last changed {lastChanged(a)}.</span>}
                   </p>
-                  {lastChanged(a) && <p className="mt-1 text-xs text-muted-foreground">Last changed {lastChanged(a)}.</p>}
-                  <Link
-                    href={`/settings/automations/${a.key}`}
-                    className="mt-1.5 inline-flex min-h-6 items-center gap-1 text-sm font-semibold underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    Open in the builder
-                    <ArrowRight aria-hidden className="size-3.5" />
-                  </Link>
                 </div>
                 {a.unpublished ? (
-                  <p className={cn(hint, "max-w-48 sm:text-right")}>Off until it&apos;s published.</p>
+                  <p className="text-xs text-muted-foreground sm:max-w-40 sm:text-right">Off until it&apos;s published.</p>
                 ) : (
                   <ModeSwitch
+                    className="relative z-10"
                     automationKey={a.key}
                     name={a.name}
                     mode={a.mode}
@@ -241,20 +240,12 @@ const safeTrigger = (a: AutomationSummary) => {
 };
 
 /** "New automation": a name, what starts it and a folder; then the builder opens. */
-function NewAutomation({ folders }: { folders: string[] }) {
+function NewAutomation({ folders, onCancel }: { folders: string[]; onCancel: () => void }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [event, setEvent] = useState<string>(EVENTS[0].event);
   const [folder, setFolder] = useState("");
   const { pending, run } = useLeadAction();
-  if (!open)
-    return (
-      <Button className="self-start" onClick={() => setOpen(true)}>
-        <Plus aria-hidden className="size-4" />
-        New automation
-      </Button>
-    );
   return (
     <form
       aria-label="New automation"
@@ -272,7 +263,7 @@ function NewAutomation({ folders }: { folders: string[] }) {
           <label htmlFor="new-a-name" className="text-sm font-semibold">
             Name
           </label>
-          <Input id="new-a-name" value={name} maxLength={120} required onChange={(e) => setName(e.target.value)} placeholder="Thank-you after a meeting" />
+          <Input id="new-a-name" autoFocus value={name} maxLength={120} required onChange={(e) => setName(e.target.value)} placeholder="Thank-you after a meeting" />
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="new-a-event" className="text-sm font-semibold">
@@ -303,7 +294,7 @@ function NewAutomation({ folders }: { folders: string[] }) {
         <Button type="submit" disabled={pending || !name.trim()}>
           Create and open
         </Button>
-        <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+        <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
       </div>

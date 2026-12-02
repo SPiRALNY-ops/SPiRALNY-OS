@@ -21,9 +21,9 @@ export const metadata: Metadata = { title: "Automation" };
 /** One automation: build it, set it up, try it on a lead, and see who has been through it. */
 export default function Page({ params }: PageProps<"/settings/automations/[key]">) {
   return (
-    <div className="mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
+    <div className="mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <Link
-        href="/settings#automations"
+        href="/settings/automations"
         className="mb-4 inline-flex min-h-6 items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
       >
         <ArrowLeft aria-hidden className="size-4" />

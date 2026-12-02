@@ -43,7 +43,7 @@ export function NotesPanel({ id, notes }: { id: string; notes: NoteItem[] }) {
 
   return (
     <section aria-labelledby={`notes-${id}`} className="flex flex-col gap-3">
-      <h3 id={`notes-${id}`} className="text-base font-bold">
+      <h3 id={`notes-${id}`} className="sr-only">
         Notes
       </h3>
       <form

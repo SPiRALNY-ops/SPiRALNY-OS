@@ -12,8 +12,7 @@ import { ceilingFrom } from "@/lib/messaging/settings";
 import type { Conversation } from "@/lib/messaging/view";
 import { allTags, readConversation } from "./messaging";
 import { leadFields, type LeadField } from "./custom-fields";
-import { readInbox, unreadConversations, type InboxData } from "./inbox";
-import type { InboxView } from "@/lib/messaging/inbox-params";
+import { attentionSql, LAST_MESSAGE_JOINS, LAST_MESSAGE_SELECT, lastMessageOf, unreadConversations, type LastMessageRow } from "./attention";
 import { daysBetween, dayLabel, displayName, dueLabel, momentLabel } from "./format";
 import { buildHistory, type EventRow, type FormRow, type HighLevelFormRow, type InstantlyRow, type MessageRow } from "./history";
 import {
@@ -50,7 +49,7 @@ function dueOf(dueOn: string | null, today: string): NextTask["due"] {
   return dueOn < today ? "overdue" : dueOn === today ? "today" : "later";
 }
 
-type CardRow = {
+type CardRow = LastMessageRow & {
   id: string;
   full_name: string | null;
   email: string | null;
@@ -71,10 +70,10 @@ type CardRow = {
 
 
 /** Today in New York and the time zone: what every date on a card is worded against. */
-export type Clock = { today: string; tz: string };
-const clock = (): Clock => ({ today: todayIn(env().TIMEZONE), tz: env().TIMEZONE });
+export type Clock = { today: string; tz: string; now?: Date };
+const clock = (): Clock => ({ today: todayIn(env().TIMEZONE), tz: env().TIMEZONE, now: new Date() });
 
-function toCard(r: CardRow, { today, tz }: Clock): LeadCard {
+function toCard(r: CardRow, { today, tz, now }: Clock): LeadCard {
   const day = (v: Date | string) => todayIn(tz, new Date(v));
   return {
     id: r.id,
@@ -96,6 +95,8 @@ function toCard(r: CardRow, { today, tz }: Clock): LeadCard {
     nextTask: r.task_title
       ? { title: r.task_title, dueOn: r.task_due, due: dueOf(r.task_due, today), label: dueLabel(r.task_due, today) }
       : null,
+    lastMessage: lastMessageOf(r, tz, now ?? new Date()),
+    unread: r.unread ?? 0,
   };
 }
 
@@ -103,7 +104,8 @@ const CARD_SELECT = `
   p.id, p.full_name, p.email, p.phone, p.stage, p.plan, p.source, p.state, p.assigned_to,
   coalesce(pr.full_name, pr.email) as assigned_name,
   p.stage_changed_at, p.first_seen_at, p.last_contacted_at,
-  t.title as task_title, t.due_on::text as task_due`;
+  t.title as task_title, t.due_on::text as task_due,
+  ${LAST_MESSAGE_SELECT}`;
 
 const CARD_JOINS = `
   left join spiral.profiles pr on pr.user_id = p.assigned_to
@@ -111,10 +113,18 @@ const CARD_JOINS = `
     select title, due_on from spiral.lead_tasks
      where person_id = p.id and done_at is null
      order by due_on nulls last, created_at limit 1
-  ) t on true`;
+  ) t on true
+  ${LAST_MESSAGE_JOINS}`;
+
+/** What the chips need to know: when Leads went live, and New York's date. */
+export type Context = { liveAt: string; today: string };
+
+async function contextOf(db: Pick<Db, "query">, today: string): Promise<Context> {
+  return { liveAt: (await readMarker(db, "leads_live_at")) ?? new Date().toISOString(), today };
+}
 
 /** The WHERE clause for the filters, with its parameters (numbered from `start`). */
-function filterSql(f: Filters, viewerId: string, start = 1): { where: string; params: unknown[] } {
+function filterSql(f: Filters, viewerId: string, ctx: Context, start = 1): { where: string; params: unknown[] } {
   const parts = [ON_BOARD];
   const params: unknown[] = [];
   const add = (sql: (n: string) => string, value: unknown) => {
@@ -144,6 +154,17 @@ function filterSql(f: Filters, viewerId: string, start = 1): { where: string; pa
   if (f.assigned === "none") parts.push("p.assigned_to is null");
   else if (f.assigned === "me") add((n) => `p.assigned_to = ${n}::uuid`, viewerId);
   else if (f.assigned) add((n) => `p.assigned_to = ${n}::uuid`, f.assigned);
+  if (f.show)
+    parts.push(
+      attentionSql(
+        f.show,
+        (value) => {
+          params.push(value);
+          return `$${start + params.length - 1}`;
+        },
+        ctx,
+      ),
+    );
   return { where: parts.join(" and "), params };
 }
 
@@ -153,11 +174,12 @@ export const CLOSED_COLUMN_CARDS = 6;
 /** Leads per stage for the filters (a stage filter itself doesn't apply: every stage is counted). */
 export async function stageCounts(filters: Filters, viewerId: string): Promise<Record<Stage, number>> {
   await connection();
-  return countByStage(await getDb(), filters, viewerId);
+  const db = await getDb();
+  return countByStage(db, filters, viewerId, await contextOf(db, clock().today));
 }
 
-export async function countByStage(db: Db, filters: Filters, viewerId: string): Promise<Record<Stage, number>> {
-  const { where, params } = filterSql({ ...filters, stage: null }, viewerId, 1);
+export async function countByStage(db: Pick<Db, "query">, filters: Filters, viewerId: string, ctx: Context): Promise<Record<Stage, number>> {
+  const { where, params } = filterSql({ ...filters, stage: null }, viewerId, ctx, 1);
   const rows = await db.query<{ stage: Stage; n: number }>(
     `select p.stage, count(*)::int as n from spiral.people p where ${where} group by p.stage`,
     params,
@@ -169,22 +191,32 @@ export async function countByStage(db: Db, filters: Filters, viewerId: string): 
 
 export async function boardData(filters: Filters, viewerId: string, limit: number): Promise<BoardData> {
   await connection();
-  const db = await getDb();
-  const c = clock();
+  return readBoard(await getDb(), filters, viewerId, limit, clock());
+}
+
+/**
+ * The board from a given database (tests use this directly). The newest cards of each stage are
+ * picked first, so the last-message and task lookups run only for the cards that are shown.
+ */
+export async function readBoard(db: Pick<Db, "query">, filters: Filters, viewerId: string, limit: number, c: Clock): Promise<BoardData> {
+  const ctx = await contextOf(db, c.today);
   // The board always shows every stage, so a stage filter doesn't apply here.
   const unstaged = { ...filters, stage: null };
-  const { where, params } = filterSql(unstaged, viewerId, 3);
+  const { where, params } = filterSql(unstaged, viewerId, ctx, 3);
   const [counts, rows] = await Promise.all([
-    countByStage(db, unstaged, viewerId),
-    db.query<CardRow & { rn: number }>(
-      `select * from (
-         select ${CARD_SELECT},
-                row_number() over (partition by p.stage order by p.stage_changed_at desc, p.id) as rn
-           from spiral.people p ${CARD_JOINS}
-          where ${where}
-       ) x
-       where rn <= case when stage in ('signed', 'not_interested') then $1::int else $2::int end
-       order by stage_changed_at desc, id`,
+    countByStage(db, unstaged, viewerId, ctx),
+    db.query<CardRow>(
+      `with shown as (
+         select id from (
+           select p.id, p.stage, row_number() over (partition by p.stage order by p.stage_changed_at desc, p.id) as rn
+             from spiral.people p
+            where ${where}
+         ) x
+         where rn <= case when stage in ('signed', 'not_interested') then $1::int else $2::int end
+       )
+       select ${CARD_SELECT}
+         from shown s join spiral.people p on p.id = s.id ${CARD_JOINS}
+        order by p.stage_changed_at desc, p.id`,
       [CLOSED_COLUMN_CARDS, limit, ...params],
     ),
   ]);
@@ -206,13 +238,18 @@ const LIST_ORDER: Record<ListSort, string> = {
 
 export async function listData(filters: Filters, viewerId: string, sort: ListSort, limit: number): Promise<ListData> {
   await connection();
-  const db = await getDb();
-  const c = clock();
-  const { where, params } = filterSql(filters, viewerId, 2);
+  return readList(await getDb(), filters, viewerId, sort, limit, clock());
+}
+
+/** The list from a given database (tests use this directly). Lookups run only for the rows shown. */
+export async function readList(db: Pick<Db, "query">, filters: Filters, viewerId: string, sort: ListSort, limit: number, c: Clock): Promise<ListData> {
+  const ctx = await contextOf(db, c.today);
+  const { where, params } = filterSql(filters, viewerId, ctx, 2);
   const [[count], rows] = await Promise.all([
-    db.query<{ n: number }>(`select count(*)::int as n from spiral.people p where ${filterSql(filters, viewerId, 1).where}`, params),
+    db.query<{ n: number }>(`select count(*)::int as n from spiral.people p where ${filterSql(filters, viewerId, ctx, 1).where}`, params),
     db.query<CardRow>(
-      `select ${CARD_SELECT} from spiral.people p ${CARD_JOINS} where ${where} order by ${LIST_ORDER[sort]} limit $1`,
+      `with shown as (select p.id from spiral.people p where ${where} order by ${LIST_ORDER[sort]} limit $1)
+       select ${CARD_SELECT} from shown s join spiral.people p on p.id = s.id ${CARD_JOINS} order by ${LIST_ORDER[sort]}`,
       [limit, ...params],
     ),
   ]);
@@ -228,7 +265,7 @@ export async function headline(): Promise<Headline> {
   const monthStart = `${today.slice(0, 7)}-01`;
   const liveAt = (await readMarker(db, "leads_live_at")) ?? new Date().toISOString();
   const [[n], stages] = await Promise.all([
-    db.query<{ waiting: number; due_today: number; overdue: number; signed_month: number }>(
+    db.query<{ waiting: number; due_today: number; overdue: number; unread: number; signed_month: number }>(
       `select
          (select count(*)::int from spiral.people p
            where ${ON_BOARD} and p.stage = 'new' and p.first_contacted_at is null and p.first_seen_at >= $1::timestamptz) as waiting,
@@ -236,6 +273,8 @@ export async function headline(): Promise<Headline> {
            where ${ON_BOARD} and t.done_at is null and t.due_on = $2::date) as due_today,
          (select count(*)::int from spiral.lead_tasks t join spiral.people p on p.id = t.person_id
            where ${ON_BOARD} and t.done_at is null and t.due_on < $2::date) as overdue,
+         (select count(*)::int from spiral.people p
+           where ${ON_BOARD} and exists (select 1 from spiral.messages u where u.person_id = p.id and u.direction = 'in' and u.read_at is null)) as unread,
          (select count(*)::int from spiral.people p
            where ${ON_BOARD} and p.stage = 'signed' and (p.stage_changed_at at time zone $4)::date >= $3::date) as signed_month`,
       [liveAt, today, monthStart, tz],
@@ -250,6 +289,7 @@ export async function headline(): Promise<Headline> {
     open,
     dueToday: n.due_today,
     overdue: n.overdue,
+    unread: n.unread,
     signedThisMonth: n.signed_month,
     monthStart,
     today,
@@ -472,32 +512,10 @@ export async function tagChoices(): Promise<{ id: string; name: string; people: 
   return allTags(await getDb());
 }
 
-/** The Inbox for a view, newest first. */
-export async function inboxData(viewerId: string, view: InboxView, limit = 100): Promise<InboxData> {
-  await connection();
-  const e = env();
-  return readInbox(await getDb(), viewerId, { ...view, limit, timeZone: e.TIMEZONE, now: new Date() });
-}
-
-/** Leads with something unread (the sidebar's Inbox badge). */
+/** Leads with a reply nobody has opened (the count beside Leads in the sidebar). */
 export async function unreadCount(): Promise<number> {
   await connection();
   return unreadConversations(await getDb());
-}
-
-/** What the Inbox shows above a conversation: who, where they stand, who has them. */
-export async function conversationLead(id: string): Promise<{ id: string; name: string; stage: Stage; assigned: string | null; done: boolean } | null> {
-  await connection();
-  const [row] = await (await getDb()).query<{ id: string; full_name: string | null; email: string | null; phone: string | null; stage: Stage; assigned: string | null; done: boolean }>(
-    `select p.id, p.full_name, p.email, p.phone, p.stage, coalesce(pr.full_name, pr.email) as assigned,
-            coalesce(cs.done_at >= (select max(coalesce(sent_at, created_at)) from spiral.messages where person_id = p.id and direction = 'in'), false) as done
-       from spiral.people p
-       left join spiral.profiles pr on pr.user_id = p.assigned_to
-       left join spiral.conversation_state cs on cs.person_id = p.id
-      where p.id = $1 and ${ON_BOARD}`,
-    [id],
-  );
-  return row ? { id: row.id, name: displayName(row), stage: row.stage, assigned: row.assigned, done: row.done } : null;
 }
 
 /** Automations going on for this lead, with when and what comes next (worded in New York time). */

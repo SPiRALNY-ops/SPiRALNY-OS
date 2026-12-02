@@ -1,5 +1,5 @@
 /**
- * What the conversation panel, the composer and the Inbox show (server and browser).
+ * What a lead's conversation and its composer show (server and browser).
  */
 import type { Channel, MessageStatus, SendMode, SuppressionReason } from "./types";
 
@@ -24,6 +24,9 @@ export type ConversationMessage = {
   note: string | null;
   at: string;
   when: string;
+  /** The day it went or came ("Today", "Yesterday", "Thu, Dec 3", "Oct 5, 2025") and the time ("5:35 PM"), for day dividers. */
+  day: string;
+  time: string;
   /** "You", "Marcel Bellucci", "Spiral OS" (an automation), or the lead's name. */
   who: string;
   /** Where it was written when that wasn't Spiral OS: Gmail itself, or HighLevel (copied over). */
@@ -72,28 +75,3 @@ export type ComposerInfo = {
 };
 
 export type Conversation = { messages: ConversationMessage[]; unread: number; composer: ComposerInfo };
-
-export type InboxRow = {
-  personId: string;
-  name: string;
-  initials: string;
-  channel: Channel;
-  direction: "in" | "out";
-  snippet: string;
-  at: string;
-  /** "3:05 PM", "Yesterday", "Mon", "Nov 28". */
-  when: string;
-  unread: number;
-  needsReply: boolean;
-  done: boolean;
-  assigned: { id: string; name: string } | null;
-  stage: string;
-};
-
-export type InboxFilter = "open" | "unread" | "all" | "done";
-export const INBOX_FILTERS: { key: InboxFilter; label: string }[] = [
-  { key: "open", label: "Needs reply" },
-  { key: "unread", label: "Unread" },
-  { key: "all", label: "All" },
-  { key: "done", label: "Done" },
-];

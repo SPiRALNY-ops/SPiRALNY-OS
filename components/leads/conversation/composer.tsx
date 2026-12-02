@@ -151,7 +151,7 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
         e.preventDefault();
         if (canSend) send();
       }}
-      className="flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-xs sm:p-3.5"
+      className="flex flex-col gap-2.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div role="group" aria-label="Send as" className="inline-flex rounded-full bg-muted p-0.5">
@@ -185,10 +185,10 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
       ) : (
         <>
           {ch.mode !== "live" && (
-            <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {ch.mode === "outbox"
-                ? `Sending ${NOUN[channel].many} is switched off for now. What you send is kept here, marked “Not sent”.`
-                : `Test mode: only the team's own addresses and the test list get ${NOUN[channel].many}. Anyone else's is kept, marked “Not sent”.`}
+                ? `${NOUN[channel].label}s are switched off in Settings: what you send is kept here, marked “Not sent”.`
+                : `Test mode: only the team and the test list get ${NOUN[channel].many}; anyone else's is kept, marked “Not sent”.`}
             </p>
           )}
 
@@ -261,10 +261,10 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                     send();
                   }
                 }}
-                rows={3}
+                rows={2}
                 maxLength={channel === "sms" ? 1600 : 20000}
                 placeholder={channel === "email" ? `Write an email to ${name}…` : `Write a text to ${name}…`}
-                className="max-h-80 min-h-20 resize-none"
+                className="max-h-64 min-h-16 resize-none field-sizing-content"
               />
             </>
           )}

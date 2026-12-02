@@ -1,5 +1,4 @@
-import Link from "next/link";
-import { LogOut, Settings } from "lucide-react";
+import { LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getSession } from "@/lib/auth/session";
 import { signOut } from "@/app/sign-in/actions";
@@ -13,7 +12,7 @@ function initials(name: string): string {
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
 }
 
-/** Signed-in person, theme switch and sign-out, styled for the charcoal sidebar. Render inside <Suspense>. */
+/** Signed-in person, theme switch and sign-out, styled for the charcoal sidebar (Settings is in the nav). Render inside <Suspense>. */
 export async function UserMenu() {
   const session = await getSession();
   const user = session.status === "signed-in" ? session.user : null;
@@ -34,13 +33,6 @@ export async function UserMenu() {
           </p>
         )}
       </div>
-      {user && (
-        <Button asChild variant="ghost" size="icon" className={ICON_BUTTON}>
-          <Link href="/settings" aria-label="Settings" title="Settings">
-            <Settings className="size-4" />
-          </Link>
-        </Button>
-      )}
       <ThemeToggle className={ICON_BUTTON} />
       {user && (
         <form action={signOut}>

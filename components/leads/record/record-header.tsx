@@ -1,9 +1,10 @@
 "use client";
 
 import { startTransition, useOptimistic, useState } from "react";
-import { ChevronDown, Mail, MessageSquareText, MoreHorizontal, Phone, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { ChevronDown, Mail, MessageSquareText, MoreHorizontal, Phone, Trash2, UserRound } from "lucide-react";
 import { toast } from "sonner";
-import { logContact, moveStage, removeLead, restoreLead } from "@/app/(os)/leads/actions";
+import { assignLead, logContact, moveStage, removeLead, restoreLead } from "@/app/(os)/leads/actions";
 import { startCall } from "@/app/(os)/leads/call-actions";
 import {
   DropdownMenu,
@@ -20,10 +21,11 @@ import {
   type ContactChannel,
   type ContactOutcome,
   type LeadRecord,
+  type Person,
   type Stage,
 } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
-import { describeLead } from "@/lib/leads/format";
+import { initials } from "@/lib/leads/format";
 import { STAGE_COLORS } from "../stage-series";
 import { actionFailed, useLeadAction } from "../use-lead-action";
 import { openComposer } from "../conversation/compose-bus";
@@ -33,41 +35,52 @@ const ORIGIN: Record<string, string> = {
   website: "through a form on the website",
   manual: "added by hand",
   highlevel: "imported from HighLevel",
-  phone: "by texting Spiral NY",
+  phone: "by texting or calling Spiral NY",
 };
 
 const pill =
-  "inline-flex h-9 items-center gap-1.5 rounded-full border bg-card px-3.5 text-sm font-semibold shadow-xs transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring";
+  "inline-flex h-9 items-center gap-1.5 rounded-full border bg-card px-3.5 text-sm font-semibold transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring";
 
-/** Who they are, where they stand (change it here), and one tap to call, text or email them. */
+const firstSeen = (label: string) => (label === "Today" || label === "Yesterday" ? label.toLowerCase() : `on ${label}`);
+
+/**
+ * Who they are and where they stand, across the top of their page: name, how they came in, then their
+ * stage, who has them and their tags; on the right, one tap to call, text or email them.
+ */
 export function RecordHeader({
   rec,
-  variant,
   tagChoices,
   calling,
+  team,
+  viewerId,
 }: {
   rec: LeadRecord;
-  variant: "sheet" | "page";
   tagChoices: { id: string; name: string; people: number }[];
   /** Calls through Spiral NY's number: connected here, and the viewer's own cell (rung first). */
   calling?: { ready: boolean; myCell: string | null };
+  team: Person[];
+  viewerId: string;
 }) {
   const card = rec.card;
-  // The page's h1 is "Leads" (the layout), so the lead's name is an h2 in both places.
   return (
-    <header className="flex flex-col gap-4">
-      <div className={cn("flex items-start gap-3", variant === "sheet" && "pr-8")}>
+    <header className="flex flex-wrap items-start gap-x-6 gap-y-3">
+      <div className="flex min-w-0 flex-1 basis-80 items-start gap-3">
+        <span aria-hidden className="mt-0.5 hidden size-11 shrink-0 place-items-center rounded-full bg-brand-soft text-sm font-bold text-foreground sm:grid">
+          {card.name === "No name yet" || /[@\d]/.test(card.name.charAt(0)) ? "?" : initials(card.name)}
+        </span>
         <div className="min-w-0 flex-1">
-          <h2 className={cn("font-bold tracking-tight break-words", variant === "page" ? "text-2xl" : "text-xl")}>{card.name}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {describeLead(card)}. Came in {card.firstSeenLabel === "Today" || card.firstSeenLabel === "Yesterday" ? card.firstSeenLabel.toLowerCase() : `on ${card.firstSeenLabel}`}, {ORIGIN[rec.origin] ?? "into Spiral OS"}.
+          <h1 className="truncate text-xl leading-tight font-bold tracking-tight sm:text-2xl" title={card.name}>
+            {card.name}
+          </h1>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Came in {firstSeen(card.firstSeenLabel)}, {ORIGIN[rec.origin] ?? "into Spiral OS"}.
           </p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <StageSelect id={card.id} stage={card.stage} />
+            <AssignSelect id={card.id} assigned={card.assigned} team={team} viewerId={viewerId} />
+            <TagsRow personId={card.id} tags={rec.tags} choices={tagChoices} />
+          </div>
         </div>
-      </div>
-      <TagsRow personId={card.id} tags={rec.tags} choices={tagChoices} />
-      <div className="flex flex-wrap items-center gap-2">
-        <StageSelect id={card.id} stage={card.stage} />
-        <MoreMenu id={card.id} name={card.name} />
       </div>
       <ContactActions id={card.id} name={card.name} phone={card.phone} email={card.email} calling={calling} />
     </header>
@@ -90,14 +103,15 @@ function StageSelect({ id, stage }: { id: string; stage: Stage }) {
   return (
     <label className="relative inline-flex items-center">
       <span className="sr-only">Stage</span>
-      {color && <span aria-hidden className="pointer-events-none absolute left-3.5 size-2.5 rounded-[3px]" style={{ background: color }} />}
+      <span
+        aria-hidden
+        className="pointer-events-none absolute left-3 size-2.5 rounded-full border border-foreground/20"
+        style={{ background: color ?? "transparent" }}
+      />
       <select
         value={shown}
         onChange={(e) => change(e.target.value as Stage)}
-        className={cn(
-          "h-9 appearance-none rounded-full border bg-primary pr-9 text-sm font-semibold text-primary-foreground shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-          color ? "pl-8" : "pl-4",
-        )}
+        className="h-8 appearance-none rounded-full border bg-card pr-8 pl-7 text-[13px] font-semibold transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
       >
         {STAGES.map((s) => (
           <option key={s.key} value={s.key}>
@@ -105,7 +119,34 @@ function StageSelect({ id, stage }: { id: string; stage: Stage }) {
           </option>
         ))}
       </select>
-      <ChevronDown aria-hidden className="pointer-events-none absolute right-3 size-4 text-primary-foreground" />
+      <ChevronDown aria-hidden className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground" />
+    </label>
+  );
+}
+
+/** Who on the team has this lead (anyone can change it). */
+function AssignSelect({ id, assigned, team, viewerId }: { id: string; assigned: Person | null; team: Person[]; viewerId: string }) {
+  const { pending, run } = useLeadAction();
+  return (
+    <label className="relative inline-flex items-center">
+      <span className="sr-only">Assigned to</span>
+      <UserRound aria-hidden className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+      <select
+        value={assigned?.id ?? ""}
+        disabled={pending}
+        onChange={(e) => run(() => assignLead({ id, userId: e.target.value }))}
+        className="h-8 max-w-52 appearance-none truncate rounded-full border bg-card pr-8 pl-7 text-[13px] font-medium transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+      >
+        <option value="">Not assigned</option>
+        {/* Someone who no longer has a login keeps showing until it's changed. */}
+        {assigned && !team.some((t) => t.id === assigned.id) && <option value={assigned.id}>{assigned.name}</option>}
+        {team.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.id === viewerId ? `${t.name} (you)` : t.name}
+          </option>
+        ))}
+      </select>
+      <ChevronDown aria-hidden className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground" />
     </label>
   );
 }
@@ -120,32 +161,6 @@ function undoRemove(id: string) {
       actionFailed(error);
     }
   });
-}
-
-function MoreMenu({ id, name }: { id: string; name: string }) {
-  const { run } = useLeadAction();
-  const remove = () =>
-    run(() => removeLead({ id }), {
-      onOk: () =>
-        toast(`${name} was removed from Leads`, {
-          action: { label: "Undo", onClick: () => undoRemove(id) },
-        }),
-    });
-  return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <button type="button" aria-label="More actions" className={cn(pill, "w-9 justify-center px-0")}>
-          <MoreHorizontal aria-hidden className="size-4" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64">
-        <DropdownMenuItem onSelect={remove}>
-          <Trash2 aria-hidden />
-          Remove from Leads (spam or a test)
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
 }
 
 const QUESTION: Record<ContactChannel, string> = {
@@ -190,17 +205,28 @@ function ContactActions({
       },
     });
 
+  const remove = () =>
+    run(() => removeLead({ id }), {
+      onOk: () =>
+        toast(`${name} was removed from Leads`, {
+          action: { label: "Undo", onClick: () => undoRemove(id) },
+        }),
+    });
+  const primary =
+    "inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+
+  // "contents": the buttons are one group in the header's row; a follow-up question takes a row of its own under it.
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="contents">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         {href.call &&
           (calling?.ready ? (
-            <button type="button" aria-expanded={choosing} onClick={() => setChoosing((v) => !v)} className={pill}>
+            <button type="button" aria-expanded={choosing} onClick={() => setChoosing((v) => !v)} className={primary}>
               <Phone aria-hidden className="size-4" />
               Call
             </button>
           ) : (
-            <a href={href.call} onClick={() => setAsking("call")} className={pill}>
+            <a href={href.call} onClick={() => setAsking("call")} className={primary}>
               <Phone aria-hidden className="size-4" />
               Call
             </a>
@@ -219,32 +245,41 @@ function ContactActions({
         )}
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
-            <button type="button" className={cn(pill, "font-medium text-muted-foreground")}>
-              Log a contact
-              <ChevronDown aria-hidden className="size-4" />
+            <button type="button" aria-label="More actions" className={cn(pill, "w-9 justify-center px-0")}>
+              <MoreHorizontal aria-hidden className="size-4" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
+          <DropdownMenuContent align="end" className="w-64">
             <DropdownMenuLabel>Made some other way</DropdownMenuLabel>
-            <DropdownMenuSeparator />
             {CONTACT_CHANNELS.map((c) => (
               <DropdownMenuItem key={c.key} onSelect={() => setAsking(c.key)}>
-                {c.key === "call" ? "A call" : c.key === "text" ? "A text" : "An email"}
+                {c.key === "call" ? <Phone aria-hidden /> : c.key === "text" ? <MessageSquareText aria-hidden /> : <Mail aria-hidden />}
+                {c.key === "call" ? "Log a call" : c.key === "text" ? "Log a text" : "Log an email"}
               </DropdownMenuItem>
             ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={remove}>
+              <Trash2 aria-hidden />
+              Remove from Leads (spam or a test)
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
 
       {choosing && href.call && (
-        <div role="group" aria-label={`Call ${name}`} className="flex flex-col gap-2 rounded-xl border bg-muted/50 p-3 text-sm">
+        <div role="group" aria-label={`Call ${name}`} className="order-last flex basis-full flex-col gap-2 rounded-xl border bg-muted/50 p-3 text-sm">
           {calling?.myCell ? (
             <p>
-              Spiral OS rings your cell, {calling.myCell.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3")}. Answer it and you&apos;re connected to {firstName}, from Spiral
-              NY&apos;s number. The call is recorded and kept here.
+              Spiral OS rings your cell, {calling.myCell.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3")}. Answer it and you&apos;re connected to{" "}
+              {firstName}, from Spiral NY&apos;s number. The call is recorded and kept here.
             </p>
           ) : (
-            <p>Add your cell in Settings (Your alerts and signature) to call from Spiral NY&apos;s number: Spiral OS rings it first, then connects you.</p>
+            <p>
+              <Link href="/settings/you" className="font-semibold underline underline-offset-4">
+                Add your cell
+              </Link>{" "}
+              to call from Spiral NY&apos;s number: Spiral OS rings it first, then connects you.
+            </p>
           )}
           <div className="flex flex-wrap items-center gap-2">
             {calling?.myCell && (
@@ -255,7 +290,9 @@ function ContactActions({
                   run(() => startCall({ personId: id }), {
                     onOk: () => {
                       setChoosing(false);
-                      toast.success("Ringing your phone", { description: `Answer it to be connected to ${firstName}.` });
+                      toast.success("Ringing your phone", {
+                        description: `Answer it to be connected to ${firstName}.`,
+                      });
                     },
                   })
                 }
@@ -286,7 +323,7 @@ function ContactActions({
       )}
 
       {asking && (
-        <div role="group" aria-label={QUESTION[asking]} className="flex flex-wrap items-center gap-2 rounded-xl border bg-muted/50 p-3">
+        <div role="group" aria-label={QUESTION[asking]} className="order-last flex basis-full flex-wrap items-center gap-2 rounded-xl border bg-muted/50 p-3">
           <p className="w-full text-sm font-semibold sm:w-auto">{QUESTION[asking]}</p>
           {CONTACT_CHANNELS.find((c) => c.key === asking)!.outcomes.map((o) => (
             <button
@@ -311,4 +348,3 @@ function ContactActions({
     </div>
   );
 }
-

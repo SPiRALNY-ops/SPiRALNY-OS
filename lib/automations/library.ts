@@ -348,7 +348,7 @@ const SPECS: AutomationSpec[] = [
       trigger: { event: "form.submitted", match: { formKind: "contact" } },
       exits: ["removed", "opted_out"],
       steps: [
-        { id: "alert", type: "alert", text: "Spiral OS: {{full_name|Someone}} sent the contact form on spiralny.com. Reply to them in the Inbox." },
+        { id: "alert", type: "alert", text: "Spiral OS: {{full_name|Someone}} sent the contact form on spiralny.com. Reply to them from their page in Leads." },
         {
           id: "thanks",
           type: "email",

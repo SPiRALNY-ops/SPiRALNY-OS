@@ -161,7 +161,7 @@ export async function receiveSms(db: Db, m: InboundSms, opts: { appUrl: string |
     if (intent === "stop") await suppress(tx, { channel: "sms", address: from, reason: "stop", detail: m.body.slice(0, 40), personId: person.id });
     if (intent === "start") await unsuppress(tx, { channel: "sms", address: from, personId: person.id, via: "text" });
     if (!intent && !m.optOutType && !person.removed_at) {
-      const link = opts.appUrl ? ` ${opts.appUrl.replace(/\/+$/, "")}/inbox/${person.id}` : "";
+      const link = opts.appUrl ? ` ${opts.appUrl.replace(/\/+$/, "")}/leads/${person.id}` : "";
       await alertTeam(tx, { personId: person.id, text: `Spiral OS: ${alertName(person.full_name, from)} texted: "${clip(m.body || "a picture", 80)}"${link}` });
     }
     return { status: "stored", personId: person.id, messageId: row.id };

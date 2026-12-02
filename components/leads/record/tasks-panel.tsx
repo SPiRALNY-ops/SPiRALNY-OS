@@ -34,7 +34,7 @@ export function TasksPanel({ id, tasks, team, viewerId }: { id: string; tasks: T
 
   return (
     <section aria-labelledby={`tasks-${id}`} className="flex flex-col gap-3">
-      <h3 id={`tasks-${id}`} className="text-base font-bold">
+      <h3 id={`tasks-${id}`} className="sr-only">
         Tasks
       </h3>
       {open.length === 0 && <p className="text-sm text-muted-foreground">Nothing to do yet. Add a follow-up below.</p>}

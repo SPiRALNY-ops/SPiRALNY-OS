@@ -7,7 +7,7 @@
 import { emit } from "@/lib/automations/events";
 import type { Db } from "@/lib/db/types";
 import { formatE164, toE164 } from "@/lib/phone";
-import { clockLabel } from "@/lib/time";
+import { clockLabel, wallTime } from "@/lib/time";
 import { momentIn } from "./moment";
 export { momentIn, nextMorning } from "./moment";
 import { quietUntil } from "@/lib/messaging/gate";
@@ -164,6 +164,8 @@ export async function readConversation(db: Tx, personId: string, viewerId: strin
       note: s.note,
       at: at.toISOString(),
       when: momentIn(at, ctx.timeZone, ctx.now),
+      day: dayLabel(wallTime(ctx.timeZone, at).day, todayIn(ctx.timeZone, ctx.now)),
+      time: clockLabel(at, ctx.timeZone),
       who,
       via: fromGmail ? "gmail" : fromHighLevel ? "highlevel" : null,
       automated,
@@ -450,7 +452,7 @@ export async function markRead(db: Db, actorId: string, input: { id: string }): 
   return { ok: true };
 }
 
-/** Inbox: unread again (the latest message they sent), or done / not done. */
+/** The conversation: unread again (the latest message they sent), or done / not done. */
 export async function markUnread(db: Db, _actorId: string, input: { id: string }): Promise<ActionResult> {
   const rows = await db.query(
     `update spiral.messages set read_at = null, read_by = null where id = (

@@ -10,6 +10,8 @@ const MESSAGES_EVERY_MS = 20 * 1000;
 const HIGHLEVEL_EVERY_MS = 60 * 1000;
 /** How often automations read new events and take their due steps. */
 const AUTOMATIONS_EVERY_MS = 30 * 1000;
+/** How often approved agents are set up and Marcel's calendar is read. */
+const ONBOARDING_EVERY_MS = 60 * 1000;
 
 /**
  * The daily schedule, run inside the web server (started from instrumentation.ts):
@@ -21,7 +23,9 @@ const AUTOMATIONS_EVERY_MS = 30 * 1000;
  *  - every minute ask /api/cron/highlevel, which carries the HighLevel import forward and
  *    checks HighLevel for changes every 10 minutes (read-only) until Spiral NY cancels it;
  *  - and every 30 seconds ask /api/cron/automations, which starts and stops automation runs and
- *    takes their due steps (what they send goes through the outbox above).
+ *    takes their due steps (what they send goes through the outbox above);
+ *  - every minute ask /api/cron/onboarding (approved agents' accounts) and /api/cron/calendar
+ *    (Marcel's calendar: new, moved and canceled meetings).
  * Asking repeatedly (instead of firing at one fixed minute) means a restart or
  * deploy at the wrong moment never skips a day.
  */
@@ -100,6 +104,20 @@ export function startScheduler(): void {
     }
   };
 
+  let onboardingBusy = false;
+  const checkOnboarding = async () => {
+    if (onboardingBusy) return;
+    onboardingBusy = true;
+    try {
+      await callSelf("/api/cron/onboarding", 120_000);
+      await callSelf("/api/cron/calendar", 120_000);
+    } catch {
+      // Tried again in a minute; the routes log real failures themselves.
+    } finally {
+      onboardingBusy = false;
+    }
+  };
+
   const boot = async (attempt = 1): Promise<void> => {
     try {
       const res = await callSelf("/api/cron/warm");
@@ -116,6 +134,7 @@ export function startScheduler(): void {
     setInterval(() => void checkMessages(), MESSAGES_EVERY_MS).unref();
     setInterval(() => void checkHighLevel(), HIGHLEVEL_EVERY_MS).unref();
     setInterval(() => void checkAutomations(), AUTOMATIONS_EVERY_MS).unref();
+    setInterval(() => void checkOnboarding(), ONBOARDING_EVERY_MS).unref();
   };
   setTimeout(() => void boot(), 1500).unref();
 }

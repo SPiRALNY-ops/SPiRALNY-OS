@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { AutomationsSection } from "@/components/settings/automations-section";
+import { FormsSection } from "@/components/settings/forms-section";
 import { FieldsSection } from "@/components/settings/fields-section";
 import { HighLevelSection } from "@/components/settings/highlevel-section";
 import { OptOutsSection } from "@/components/settings/opt-outs-section";
@@ -24,6 +25,8 @@ import { connections } from "@/lib/messaging/server";
 import { ceilingFrom, effectiveModes, readSettings } from "@/lib/messaging/settings";
 import { listAutomations } from "@/lib/automations/queries";
 import { ensureLibrary } from "@/lib/automations/server";
+import { ensureForms } from "@/lib/forms/server";
+import { listForms } from "@/lib/forms/store";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -49,8 +52,8 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
   const optQ = (Array.isArray(sp.optq) ? sp.optq[0] : sp.optq) ?? "";
   const db = await getDb();
   const e = env();
-  await ensureLibrary(db);
-  const [settings, profile, templates, tags, fieldDefs, optOuts, highLevel, automations] = await Promise.all([
+  await Promise.all([ensureLibrary(db), ensureForms(db)]);
+  const [settings, profile, templates, tags, fieldDefs, optOuts, highLevel, automations, forms] = await Promise.all([
     readSettings(db),
     readProfile(db, user.id),
     listTemplates(db),
@@ -59,6 +62,7 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
     listOptOuts(db, { q: optQ, limit: 100 }),
     highLevelStatus(db, { configured: Boolean(highLevelConfig()), storageReady: Boolean(storageFromEnv()) }),
     listAutomations(db),
+    listForms(db),
   ]);
   const modes = effectiveModes(ceilingFrom(e), settings);
   const manager = user.role === "owner" || user.role === "opslabs";
@@ -74,6 +78,7 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
       />
       <HighLevelSection status={highLevel} canEdit={manager} labels={timeLabels(highLevel, e.TIMEZONE)} />
       <AutomationsSection automations={automations} canEdit={manager} sendingOff={modes.email === "outbox" && modes.sms === "outbox"} />
+      <FormsSection forms={forms} />
       <ProfileSection profile={profile} email={user.email} />
       <TemplatesSection templates={templates} />
       <TagsSection tags={tags} canEdit={manager} />

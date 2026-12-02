@@ -123,10 +123,13 @@ describe("what a lead receives", () => {
     expect(fill("Hi {{contact.first_name}}", lead, values)).toEqual({ ok: true, text: "Hi Jane" });
     expect(fill("At {{appointment_place}}", lead, values)).toEqual({ ok: false, error: "{{appointment_place}} has nothing to fill it for this lead." });
     expect(fill("Hi {{first_name}}", { ...lead, full_name: null }, values)).toMatchObject({ ok: false });
-    expect(onboardingLink("https://os.spiralny.com/", "Park Your License")).toBe("https://os.spiralny.com/f/welcome-park-license");
-    expect(onboardingLink("https://os.spiralny.com", "Referral")).toBe("https://os.spiralny.com/f/welcome-referral");
-    expect(onboardingLink("https://os.spiralny.com", "100%")).toBe("https://os.spiralny.com/f/welcome");
-    expect(onboardingLink(null, "100%")).toBeNull();
+    const sign = (slug: string) => `signed-for-${slug}`;
+    expect(onboardingLink("https://os.spiralny.com/", "Park Your License", sign)).toBe("https://os.spiralny.com/f/welcome-park-license?t=signed-for-welcome-park-license");
+    expect(onboardingLink("https://os.spiralny.com", "Referral", sign)).toBe("https://os.spiralny.com/f/welcome-referral?t=signed-for-welcome-referral");
+    expect(onboardingLink("https://os.spiralny.com", "100%", sign)).toBe("https://os.spiralny.com/f/welcome?t=signed-for-welcome");
+    expect(onboardingLink(null, "100%", sign)).toBeNull();
+    // No way to sign a link (no APP_ENCRYPTION_KEY): no link, so the email isn't sent with a dead one.
+    expect(onboardingLink("https://os.spiralny.com", "100%")).toBeNull();
   });
 
   it("writes buttons and links, and a plain-text version with the addresses", () => {

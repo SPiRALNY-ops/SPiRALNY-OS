@@ -1,0 +1,93 @@
+import { getDb } from "@/lib/db";
+import { checkAnswers, PHOTO_MAX_BYTES, type FileInfo } from "@/lib/forms/answers";
+import { allowTry, checkStamp, clientAddress, HONEYPOT, readWelcomeToken } from "@/lib/forms/security";
+import { ensureForms, formKey } from "@/lib/forms/server";
+import { formBySlug, submitEntry, type Upload } from "@/lib/forms/store";
+import { env } from "@/lib/env";
+import { storageFromEnv } from "@/lib/storage";
+
+/**
+ * Where Spiral OS's public forms are sent (multipart form data from /f/<slug>). Public: anyone may
+ * send one, so it checks everything itself, in this order: the form is taking answers, the size,
+ * the honeypot and the time trap (a bot is told "thank you" and nothing is kept), the sender's
+ * rate, the Welcome link (signed, unexpired, unused), then every answer. Answers never come back
+ * in an error, and a password never leaves this request except as part of the entry's onboarding.
+ */
+const MAX_BODY = PHOTO_MAX_BYTES + 2 * 1024 * 1024;
+
+const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+
+export async function POST(request: Request, ctx: RouteContext<"/api/forms/[slug]">) {
+  const { slug } = await ctx.params;
+  const db = await getDb();
+  await ensureForms(db);
+  const form = await formBySlug(db, slug);
+  if (!form) return json({ error: "There's no such form." }, 404);
+  if (form.status !== "active") return json({ error: "This form isn't taking answers right now." }, 403);
+  const key = formKey();
+  if (!key) return json({ error: "This form isn't set up yet." }, 503);
+
+  const length = Number(request.headers.get("content-length") ?? 0);
+  if (length > MAX_BODY) return json({ error: "That's too large to send. Use a photo under 10 MB." }, 413);
+  let data: FormData;
+  try {
+    data = await request.formData();
+  } catch {
+    return json({ error: "The form couldn't be read. Reload the page and try again." }, 400);
+  }
+
+  // A bot: thanked, and nothing kept.
+  const honey = data.get(HONEYPOT);
+  if (typeof honey === "string" && honey.trim()) return json({ ok: true });
+  const stamp = checkStamp(String(data.get("_t") ?? ""), key);
+  if (stamp === "fast" || stamp === "bad") return json({ ok: true });
+  if (stamp === "stale") return json({ error: "This page was open for a long time. Reload it and send the form again." }, 409);
+
+  // (Under `next dev` every try comes from this computer, so checks and tests aren't rate-limited there.)
+  if (process.env.NODE_ENV !== "development" && !(await allowTry(db, clientAddress(request.headers), key)))
+    return json({ error: "That's a lot of tries. Wait a few minutes, then send it again." }, 429);
+
+  let link: { personId: string; nonce: string } | undefined;
+  if (form.kind === "welcome") {
+    const read = readWelcomeToken(String(data.get("_l") ?? ""), slug, key);
+    if (read === "expired") return json({ error: "This link has expired. Ask Spiral NY for a new one." }, 410);
+    if (!read) return json({ error: "This form opens from the link Spiral NY emailed you. Use that link, or ask for a new one." }, 403);
+    link = { personId: read.personId, nonce: read.nonce };
+  }
+
+  const input: Record<string, string | FileInfo | null> = {};
+  const uploads: Upload[] = [];
+  for (const f of form.definition.fields) {
+    const v = data.get(f.key);
+    if (f.type === "photo") {
+      const file = v instanceof File && v.size > 0 ? v : null;
+      input[f.key] = file ? { name: file.name, type: file.type, size: file.size } : null;
+      if (file && file.size <= PHOTO_MAX_BYTES) uploads.push({ key: f.key, name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
+    } else input[f.key] = typeof v === "string" ? v : null;
+  }
+  const checked = checkAnswers(form.definition, input);
+  if (!checked.ok) return json({ errors: checked.errors }, 422);
+
+  const page = data.get("_page");
+  const result = await submitEntry(db, storageFromEnv(), {
+    form,
+    values: checked.values,
+    uploads,
+    link,
+    pageUrl: typeof page === "string" && /^https?:\/\//.test(page) ? page : null,
+    now: new Date(),
+    onboarding: form.kind === "welcome" ? { key, domain: env().GOOGLE_WORKSPACE_DOMAIN } : undefined,
+  });
+  if (result.ok) return json({ ok: true });
+  switch (result.reason) {
+    case "used":
+      return json({ error: "This link has already been used to send the form. If something needs changing, reply to Spiral NY's email." }, 409);
+    case "unknown_person":
+      return json({ error: "This link is no longer valid. Ask Spiral NY for a new one." }, 410);
+    case "bad_photo":
+      return json({ errors: { [result.field!]: "That file isn't a picture we can read. Add a JPEG, PNG or WebP photo." } }, 422);
+    case "no_storage":
+      console.error("[forms] a photo came in but file storage isn't set up");
+      return json({ error: "We couldn't keep your photo just now. Please try again later." }, 503);
+  }
+}

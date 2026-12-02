@@ -14,5 +14,7 @@ export default defineConfig({
     include: ["**/*.test.ts"],
     exclude: ["node_modules/**", ".next/**"],
     testTimeout: 30_000,
+    // Many tests build a fresh embedded database (every migration) before they start.
+    hookTimeout: 30_000,
   },
 });

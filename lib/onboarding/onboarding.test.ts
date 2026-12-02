@@ -1,0 +1,283 @@
+/**
+ * Onboarding: SHA-512 crypt against Drepper's published vectors, the addresses Spiral OS proposes
+ * and accepts, and whole set-ups on embedded Postgres with fake Google and WordPress: approve →
+ * account (from the hash, which is then forgotten), group, Cloud login, emails, agent; a reply lost
+ * mid-create; an address someone already has; failures, retries and the team's text; declining.
+ */
+import { beforeEach, describe, expect, it } from "vitest";
+import { openPglite } from "@/lib/db/drivers";
+import { runMigrations } from "@/lib/db/migrate";
+import type { Db } from "@/lib/db/types";
+import { formBySlug, submitEntry, syncForms } from "@/lib/forms/store";
+import { checkAnswers } from "@/lib/forms/answers";
+import type { GoogleDirectory, NewUser } from "@/lib/sources/google-directory";
+import type { WordPress } from "@/lib/sources/wordpress";
+import { hashPassword, sha512Crypt } from "./crypt";
+import { runOnboardings, welcomeEmail, type OnboardingDeps } from "./run";
+import { approveOnboarding, checkCompanyEmail, declineOnboarding, forgetOldPasswords, listOnboardings, proposeEmail, retryOnboarding } from "./store";
+
+const KEY = Buffer.alloc(32, 5);
+const ME = "11111111-1111-4111-8111-111111111111";
+
+describe("SHA-512 crypt", () => {
+  // akkadia.org/drepper/SHA-crypt.txt, tests2[] (C strings joined: "morethan" has no space).
+  const VECTORS = [
+    ["$6$saltstring", "Hello world!", "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1"],
+    ["$6$rounds=10000$saltstringsaltstring", "Hello world!", "$6$rounds=10000$saltstringsaltst$OW1/O6BYHV6BcXZu8QVeXbDWra3Oeqh0sbHbbMCVNSnCM/UrjmM0Dp8vOuZeHBy/YTBmSK6H9qs/y3RnOaw5v."],
+    ["$6$rounds=5000$toolongsaltstring", "This is just a test", "$6$rounds=5000$toolongsaltstrin$lQ8jolhgVRVhY4b5pZKaysCLi0QBxGoNeKQzQ3glMhwllF7oGDZxUhx1yxdYcz/e1JSbq3y6JMxxl8audkUEm0"],
+    [
+      "$6$rounds=1400$anotherlongsaltstring",
+      "a very much longer text to encrypt.  This one even stretches over morethan one line.",
+      "$6$rounds=1400$anotherlongsalts$POfYwTEok97VWcjxIiSOjiykti.o/pQs.wPvMxQ6Fm7I6IoYN3CmLs66x9t0oSwbtEW7o7UmJEiDwGqd8p4ur1",
+    ],
+    ["$6$rounds=77777$short", "we have a short salt string but not a short password", "$6$rounds=77777$short$WuQyW2YR.hBNpjjRhpYD/ifIw05xdfeEyQoMxIXbkvr0gge1a1x3yRULJ5CCaUeOxFmtlcGZelFl5CxtgfiAc0"],
+    ["$6$rounds=123456$asaltof16chars..", "a short string", "$6$rounds=123456$asaltof16chars..$BtCwjqMJGx5hrJhZywWvt0RLE8uZ4oPwcelCjmw2kSYu.Ec6ycULevoBK25fs2xXgMNrCzIMVcgEJAstJeonj1"],
+    ["$6$rounds=10$roundstoolow", "the minimum number is still observed", "$6$rounds=1000$roundstoolow$kUMsbe306n21p9R.FRkW3IGn.S9NPN0x50YhH1xhLsPuWGsUSklZt58jaTfF4ZEQpyUNGc0dqbpBYYBaHHrsX."],
+  ];
+  it.each(VECTORS)("%s", (setting, key, expected) => expect(sha512Crypt(key, setting)).toBe(expected));
+
+  it("new hashes: a fresh 16-character salt, the default rounds (Google takes ≤ 10,000), and they verify", () => {
+    const a = hashPassword("correct horse battery");
+    const b = hashPassword("correct horse battery");
+    expect(a).toMatch(/^\$6\$[./0-9A-Za-z]{16}\$[./0-9A-Za-z]{86}$/);
+    expect(a).not.toBe(b);
+    expect(sha512Crypt("correct horse battery", a)).toBe(a);
+    expect(sha512Crypt("wrong", a)).not.toBe(a);
+  });
+});
+
+describe("addresses", () => {
+  it("proposes first and last name together, without accents or symbols", () => {
+    expect(proposeEmail("Jane", "Roe", "spiralny.com")).toBe("janeroe@spiralny.com");
+    expect(proposeEmail("José", "Núñez-García", "spiralny.com")).toBe("josenunezgarcia@spiralny.com");
+    expect(proposeEmail("", "  ", "spiralny.com")).toBeNull();
+    expect(checkCompanyEmail("Jane.Roe@spiralny.com", "spiralny.com")).toBeNull();
+    expect(checkCompanyEmail("jane@gmail.com", "spiralny.com")).toBe("Use an address ending in @spiralny.com.");
+    expect(checkCompanyEmail("jane roe@spiralny.com", "spiralny.com")).toBe("Use letters, numbers, dots, dashes or underscores.");
+    expect(checkCompanyEmail(".jane@spiralny.com", "spiralny.com")).toBe("Use letters, numbers, dots, dashes or underscores.");
+  });
+
+  it("the welcome email says where to sign in, and never carries a password", () => {
+    const e = welcomeEmail({ first_name: "Jane", accounts: ["google", "wordpress"], google_email: "janeroe@spiralny.com" }, "janeroe@spiralny.com", "https://spiralny.com/wp-login.php?action=lostpassword", "https://spiralny.com/spiralny-cloud/");
+    expect(e.subject).toBe("Your SPiRALNY accounts are ready");
+    expect(e.body).toContain("Your SPiRALNY email is janeroe@spiralny.com.");
+    expect(e.body).toContain("[Set your Cloud password](https://spiralny.com/wp-login.php?action=lostpassword)");
+    expect(e.body).not.toMatch(/password:/i);
+    const referral = welcomeEmail({ first_name: "Sam", accounts: ["wordpress"], google_email: null }, "sam@example.com", null, "https://spiralny.com/spiralny-cloud/");
+    expect(referral.body).not.toContain("Gmail");
+    expect(referral.body).toContain("Your SPiRALNY Cloud login is sam@example.com.");
+  });
+});
+
+// ---- fakes -----------------------------------------------------------------------------------
+
+function fakeGoogle(taken: string[] = []) {
+  const users = new Map<string, NewUser>();
+  const members = new Map<string, Set<string>>();
+  let failNext = 0;
+  let loseReply = false;
+  const api: GoogleDirectory = {
+    async getUser(email) {
+      return users.has(email) || taken.includes(email) ? { id: "u1", primaryEmail: email } : null;
+    },
+    async insertUser(u) {
+      if (failNext > 0) {
+        failNext--;
+        throw new Error("Google Workspace returned HTTP 503");
+      }
+      if (users.has(u.primaryEmail) || taken.includes(u.primaryEmail)) return "exists";
+      users.set(u.primaryEmail, u);
+      if (loseReply) {
+        loseReply = false;
+        throw new Error("Google Workspace could not be reached: socket hang up");
+      }
+      return { id: "u2", primaryEmail: u.primaryEmail };
+    },
+    async isMember(g, email) {
+      return members.get(g)?.has(email) ?? false;
+    },
+    async addMember(g, email) {
+      if (!members.has(g)) members.set(g, new Set());
+      members.get(g)!.add(email);
+      return "added";
+    },
+  };
+  return { api, users, members, failTimes: (n: number) => (failNext = n), loseNextReply: () => (loseReply = true) };
+}
+
+function fakeWordPress(existing: string[] = []) {
+  const made: { username: string; email: string; role: string }[] = [];
+  const api: WordPress = {
+    lostPasswordUrl: "https://spiralny.com/wp-login.php?action=lostpassword",
+    async findByEmail(email) {
+      return existing.includes(email) || made.some((m) => m.email === email) ? { id: 7, email } : null;
+    },
+    async createUser(u) {
+      made.push({ username: u.username, email: u.email, role: u.role });
+      return { id: 8 };
+    },
+  };
+  return { api, made };
+}
+
+// ---- whole set-ups ---------------------------------------------------------------------------
+
+describe("set-ups", () => {
+  let db: Db;
+  // Real time plus however far a test has skipped ahead (approvals use the database's own clock).
+  let skew = 0;
+  const clock = () => new Date(Date.now() + skew);
+  beforeEach(async () => {
+    skew = 0;
+    db = await openPglite();
+    await runMigrations(db, { local: true });
+    await syncForms(db);
+    // The team member who gets alerts.
+    await db.query("insert into spiral.profiles (user_id, email, full_name, role, cell_phone, text_alerts) values ($1, 'team@spiralny.com', 'Team', 'team', '+16465550100', true)", [ME]);
+  });
+
+  const deps = (g: ReturnType<typeof fakeGoogle> | null, wp: ReturnType<typeof fakeWordPress> | null): OnboardingDeps => ({
+    db,
+    key: KEY,
+    directory: g?.api ?? null,
+    wordpress: wp?.api ?? null,
+    groups: ["agents@spiralny.com"],
+    orgUnit: null,
+    notify: ["info@spiralny.com"],
+    mailFrom: "info@spiralny.com",
+    appUrl: "https://os.spiralny.com",
+    cloudUrl: "https://spiralny.com/spiralny-cloud/",
+    wordpressRole: "agent",
+    now: clock,
+  });
+
+  async function sendWelcome(slug = "welcome", password = "correct horse battery") {
+    const [{ id }] = await db.query<{ id: string }>("insert into spiral.people (email, full_name, origin) values ($1, 'Jane Roe', 'manual') returning id", [`person-${Math.random()}@example.com`]);
+    const form = (await formBySlug(db, slug))!;
+    const values = checkAnswers(form.definition, {
+      first_name: "Jane",
+      last_name: "Roe",
+      email: "jane.personal@example.com",
+      phone: "6465550134",
+      ...(slug === "welcome" ? { password } : {}),
+      bio: "Brooklyn rentals.",
+      photo: { name: "me.jpg", type: "image/jpeg", size: 10 },
+    });
+    if (!values.ok) throw new Error(JSON.stringify(values.errors));
+    // The photo itself is covered in the forms tests; here it's left out.
+    const r = await submitEntry(db, null, {
+      form: { ...form, definition: { ...form.definition, fields: form.definition.fields.filter((f) => f.type !== "photo") } },
+      values: values.values,
+      uploads: [],
+      link: { personId: id, nonce: `n${Math.random()}` },
+      pageUrl: null,
+      now: clock(),
+      onboarding: { key: KEY, domain: "spiralny.com" },
+    });
+    if (!r.ok) throw new Error(r.reason);
+    const [o] = await db.query<{ id: string }>("select id from spiral.onboardings where person_id = $1", [id]);
+    return { personId: id, onboardingId: o.id };
+  }
+
+  it("waits for a yes, then makes the account from the hash, the group, the Cloud login and the emails", async () => {
+    const g = fakeGoogle();
+    const wp = fakeWordPress();
+    const { personId, onboardingId } = await sendWelcome();
+    const [waiting] = await listOnboardings(db);
+    expect(waiting).toMatchObject({ status: "waiting", googleEmail: "janeroe@spiralny.com", hasPassword: true, accounts: ["google", "wordpress"] });
+    // The team got a text; nothing is set up before the yes.
+    expect(await db.query("select to_address from spiral.messages where purpose = 'alert'")).toEqual([{ to_address: "+16465550100" }]);
+    expect(await runOnboardings(deps(g, wp))).toEqual({ claimed: 0, done: 0, failed: 0 });
+    // The password is never in the database as text.
+    for (const t of ["onboardings", "form_submissions", "lead_events", "messages", "automation_events"])
+      expect(JSON.stringify(await db.query(`select * from spiral.${t}`)), t).not.toContain("correct horse battery");
+
+    expect(await approveOnboarding(db, onboardingId, { googleEmail: "jane@gmail.com" }, ME, "spiralny.com")).toEqual({ ok: false, error: "Use an address ending in @spiralny.com." });
+    expect(await approveOnboarding(db, onboardingId, { googleEmail: "Jane.Roe@spiralny.com" }, ME, "spiralny.com")).toEqual({ ok: true });
+    expect(await approveOnboarding(db, onboardingId, { googleEmail: "jane.roe@spiralny.com" }, ME, "spiralny.com")).toEqual({ ok: false, error: "Someone already dealt with this one." });
+    expect(await runOnboardings(deps(g, wp))).toEqual({ claimed: 1, done: 1, failed: 0 });
+
+    const made = g.users.get("jane.roe@spiralny.com")!;
+    expect(made.passwordCrypt).toMatch(/^\$6\$/);
+    expect(sha512Crypt("correct horse battery", made.passwordCrypt)).toBe(made.passwordCrypt);
+    expect(made).toMatchObject({ givenName: "Jane", familyName: "Roe", personalEmail: "jane.personal@example.com", phone: "+16465550134" });
+    expect(g.members.get("agents@spiralny.com")?.has("jane.roe@spiralny.com")).toBe(true);
+    expect(wp.made).toEqual([{ username: "jane.roe@spiralny.com", email: "jane.roe@spiralny.com", role: "agent" }]);
+    const [o] = await db.query<{ status: string; password_crypt: string | null }>("select status, password_crypt from spiral.onboardings");
+    expect(o).toEqual({ status: "done", password_crypt: null });
+    const emails = await db.query<{ to_address: string; subject: string; person_id: string | null }>("select to_address, subject, person_id from spiral.messages where channel = 'email' order by created_at");
+    expect(emails).toEqual([
+      { to_address: "jane.personal@example.com", subject: "Your SPiRALNY accounts are ready", person_id: personId },
+      { to_address: "info@spiralny.com", subject: "New website profile: Jane Roe", person_id: null },
+    ]);
+    expect((await db.query<{ kind: string }>("select kind from spiral.people where id = $1", [personId]))[0].kind).toBe("agent");
+    // Running again changes nothing.
+    expect(await runOnboardings(deps(g, wp))).toEqual({ claimed: 0, done: 0, failed: 0 });
+    expect(wp.made).toHaveLength(1);
+  });
+
+  it("a reply lost while creating: the retry finds the account it made and carries on", async () => {
+    const g = fakeGoogle();
+    const wp = fakeWordPress();
+    const { onboardingId } = await sendWelcome();
+    await approveOnboarding(db, onboardingId, { googleEmail: "janeroe@spiralny.com" }, ME, "spiralny.com");
+    g.loseNextReply();
+    expect(await runOnboardings(deps(g, wp))).toMatchObject({ failed: 1 });
+    skew += 6 * 60_000;
+    expect(await runOnboardings(deps(g, wp))).toMatchObject({ done: 1 });
+    expect(g.users.size).toBe(1);
+  });
+
+  it("an address someone already has stops for the team; Try again with another works", async () => {
+    const g = fakeGoogle(["janeroe@spiralny.com"]);
+    const wp = fakeWordPress(["jane2@spiralny.com"]);
+    const { onboardingId } = await sendWelcome();
+    await approveOnboarding(db, onboardingId, { googleEmail: "janeroe@spiralny.com" }, ME, "spiralny.com");
+    await runOnboardings(deps(g, wp));
+    const [stuck] = await listOnboardings(db);
+    expect(stuck).toMatchObject({ status: "needs_attention", lastError: "janeroe@spiralny.com is already taken in Google Workspace. Choose another address and try again." });
+    expect(g.users.size).toBe(0); // the existing account was never touched
+    expect(await retryOnboarding(db, onboardingId, { googleEmail: "jane2@spiralny.com" }, ME, "spiralny.com")).toEqual({ ok: true });
+    expect(await runOnboardings(deps(g, wp))).toMatchObject({ done: 1 });
+    // The Cloud login already existed for that address: kept, not made again.
+    expect(wp.made).toEqual([]);
+    const [{ steps }] = await db.query<{ steps: { wordpress: { note: string } } }>("select steps from spiral.onboardings");
+    expect(steps.wordpress.note).toBe("jane2@spiralny.com (they already had one)");
+  });
+
+  it("failures are tried again twice, then wait for the team (who get a text); a missing connection waits at once", async () => {
+    const g = fakeGoogle();
+    const { onboardingId } = await sendWelcome();
+    await approveOnboarding(db, onboardingId, { googleEmail: "janeroe@spiralny.com" }, ME, "spiralny.com");
+    g.failTimes(5);
+    // (Alerts are at most one per lead per 10 minutes: the "sent the form" one is from earlier.)
+    await db.query("update spiral.messages set created_at = now() - interval '11 minutes' where purpose = 'alert'");
+    for (let i = 0; i < 3; i++) {
+      await runOnboardings(deps(g, fakeWordPress()));
+      skew += 20 * 60_000;
+    }
+    const [o] = await listOnboardings(db);
+    expect(o.status).toBe("needs_attention");
+    expect(o.lastError).toBe("It didn't work: Google Workspace returned HTTP 503");
+    expect(await db.query("select count(*)::int as n from spiral.messages where purpose = 'alert'")).toEqual([{ n: 2 }]); // sent the form, then stuck
+
+    const second = await sendWelcome("welcome-referral");
+    await approveOnboarding(db, second.onboardingId, { googleEmail: null }, ME, "spiralny.com");
+    await runOnboardings(deps(g, null));
+    const ref = (await listOnboardings(db)).find((x) => x.id === second.onboardingId)!;
+    expect(ref).toMatchObject({ status: "needs_attention", lastError: "SPiRALNY Cloud (WordPress) isn't connected yet.", accounts: ["wordpress"], hasPassword: false });
+  });
+
+  it("declining deletes the hash; hashes waiting over 30 days are forgotten", async () => {
+    const a = await sendWelcome();
+    expect(await declineOnboarding(db, a.onboardingId, ME)).toEqual({ ok: true });
+    expect((await db.query<{ password_crypt: string | null }>("select password_crypt from spiral.onboardings where id = $1", [a.onboardingId]))[0].password_crypt).toBeNull();
+    const b = await sendWelcome();
+    expect(await forgetOldPasswords(db, new Date(Date.now() + 29 * 86400_000))).toBe(0);
+    expect(await forgetOldPasswords(db, new Date(Date.now() + 31 * 86400_000))).toBe(1);
+    expect(await approveOnboarding(db, b.onboardingId, { googleEmail: "janeroe@spiralny.com" }, ME, "spiralny.com")).toEqual({
+      ok: false,
+      error: "Their password is no longer kept (it waited over 30 days). Send them a new Welcome link.",
+    });
+  });
+});

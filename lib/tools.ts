@@ -116,7 +116,7 @@ export const TOOLS: Tool[] = [
     name: "Onboarding",
     icon: "onboarding",
     step: 2,
-    live: false,
+    live: true,
     summary: "New agents' progress and your to-do list.",
     points: [
       "Where every new agent is, step by step",

@@ -71,6 +71,8 @@ export type PersonInput = {
    * lead sheet passes false (Spiral NY no longer runs leads from the sheet).
    */
   setStage?: boolean;
+  /** What brought a new person in, for automations ("contact_form"); the origin when not given. */
+  via?: string;
 };
 
 /** Creates or updates the person; returns their id, or null when there's no way to recognise them again. */
@@ -93,7 +95,7 @@ export async function upsertPerson(tx: Tx, p: PersonInput): Promise<string | nul
     );
     if (row) {
       // A new lead from the website may start automations; the old lead sheet never does.
-      await emit(tx, { type: "lead.created", personId: row.id, data: { via: p.origin }, at: p.seenAt, starts: p.origin === "website" });
+      await emit(tx, { type: "lead.created", personId: row.id, data: { via: p.via ?? p.origin }, at: p.seenAt, starts: p.origin === "website" });
       if (stage === "signed") await emit(tx, { type: "stage.changed", personId: row.id, data: { from: null, to: "signed", reason: "signed_up" }, at: p.seenAt, starts: p.origin === "website" });
       return row.id;
     }
@@ -147,7 +149,7 @@ export async function upsertPerson(tx: Tx, p: PersonInput): Promise<string | nul
       e.kind,
       JSON.stringify(e.data),
     ]);
-    if (e.kind === "created") await emit(tx, { type: "lead.created", personId: existing.id, data: { via: "website" }, at: p.seenAt, starts });
+    if (e.kind === "created") await emit(tx, { type: "lead.created", personId: existing.id, data: { via: p.via ?? "website" }, at: p.seenAt, starts });
     else await emit(tx, { type: "stage.changed", personId: existing.id, data: e.data, at: p.seenAt, starts });
   }
   return existing.id;

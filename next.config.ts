@@ -40,6 +40,15 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         ],
       },
+      // Public forms are embedded on spiralny.com (and only there). The later rule wins for /f/;
+      // browsers ignore X-Frame-Options when frame-ancestors is set.
+      {
+        source: "/f/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self' https://spiralny.com https://www.spiralny.com" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+        ],
+      },
     ];
   },
   turbopack: {

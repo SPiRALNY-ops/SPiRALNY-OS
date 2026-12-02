@@ -343,7 +343,7 @@ export const LIBRARY: AutomationSpec[] = [
     key: "contact_form_reply",
     name: "Reply to the website contact form",
     description:
-      "When someone sends the contact form on spiralny.com, they get “Thank you for contacting SPiRALNY” and the team gets a text. Replaces HighLevel's “Contact Form Workflow”; starts once the contact form is Spiral OS's own.",
+      "When someone sends the contact form on spiralny.com, they get “Thank you for contacting SPiRALNY” and the team gets a text. Replaces HighLevel's “Contact Form Workflow”; it starts from Spiral OS's own contact form (Settings, Forms) once that's on spiralny.com.",
     definition: {
       trigger: { event: "form.submitted", match: { formKind: "contact" } },
       exits: ["removed", "opted_out"],

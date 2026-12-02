@@ -1,0 +1,261 @@
+/**
+ * Setting up an approved agent, step by step, each step recorded so a retry never makes anything
+ * twice:
+ *  1. google    their Workspace account (the address the team approved; the password's hash only).
+ *               Marked "creating" before the call: if the reply is lost and the account turns out to
+ *               exist on the retry, it's theirs. An address that was already taken stops here for
+ *               the team to choose another: an account Spiral OS didn't make is never touched.
+ *  2. groups    added to Spiral NY's agent group(s).
+ *  3. wordpress their SPiRALNY Cloud login, with a random password they replace from the email.
+ *  4. emails    "Your SPiRALNY accounts are ready" to them (no password in it, ever), and "New website
+ *               profile" to the team, through the outbox like every other email.
+ * Then they're an agent. A step that fails is tried again in 5 and 10 minutes; after the third
+ * failure (or at once for something only a person can fix) it waits on the Onboarding page and
+ * the team gets a text.
+ */
+import type { Db } from "@/lib/db/types";
+import { escapeHtml } from "@/lib/messaging/render";
+import { brandedEmailHtml } from "@/lib/messaging/render";
+import { bodyToHtml, bodyToText } from "@/lib/automations/compose";
+import { alertTeam } from "@/lib/messaging/inbound";
+import { queueMessage } from "@/lib/messaging/outbox";
+import { readSettings } from "@/lib/messaging/settings";
+import { toE164 } from "@/lib/phone";
+import type { GoogleDirectory } from "@/lib/sources/google-directory";
+import type { WordPress } from "@/lib/sources/wordpress";
+import { passwordCryptOf, type Account, type Steps } from "./store";
+
+type Tx = Pick<Db, "query">;
+
+export const MAX_ATTEMPTS = 3;
+const RETRY_MS = 5 * 60_000;
+const LOCK_MS = 5 * 60_000;
+
+export type OnboardingDeps = {
+  db: Db;
+  key: Buffer | null;
+  directory: GoogleDirectory | null;
+  wordpress: WordPress | null;
+  groups: string[];
+  orgUnit: string | null;
+  /** The team's addresses for "New website profile". */
+  notify: string[];
+  mailFrom: string;
+  appUrl: string | null;
+  cloudUrl: string;
+  wordpressRole: string;
+  now?: () => Date;
+};
+
+type Row = {
+  id: string;
+  person_id: string;
+  form_name: string;
+  accounts: Account[];
+  first_name: string;
+  last_name: string;
+  personal_email: string | null;
+  phone: string | null;
+  bio: string | null;
+  photo_file_id: string | null;
+  password_crypt: string | null;
+  google_email: string | null;
+  steps: Steps;
+  attempts: number;
+};
+
+/** Something only a person can fix: no retries, straight to the Onboarding page. */
+export class NeedsPerson extends Error {}
+
+export type RunResult = { claimed: number; done: number; failed: number };
+
+export async function runOnboardings(deps: OnboardingDeps, limit = 5): Promise<RunResult> {
+  const now = (deps.now ?? (() => new Date()))();
+  const rows = await deps.db.query<Row>(
+    `with due as (
+       select id from spiral.onboardings
+        where status in ('approved', 'working') and coalesce(next_try_at, now()) <= $1 and (locked_until is null or locked_until < $1)
+        order by approved_at limit $2 for update skip locked)
+     update spiral.onboardings o set status = 'working', locked_until = $3, updated_at = now() from due where o.id = due.id
+     returning o.id, o.person_id, o.form_name, o.accounts, o.first_name, o.last_name, o.personal_email, o.phone, o.bio, o.photo_file_id,
+               o.password_crypt, o.google_email, o.steps, o.attempts`,
+    [now.toISOString(), limit, new Date(now.getTime() + LOCK_MS).toISOString()],
+  );
+  const out: RunResult = { claimed: rows.length, done: 0, failed: 0 };
+  for (const row of rows) {
+    try {
+      await setUp(deps, row);
+      out.done++;
+    } catch (error) {
+      out.failed++;
+      await failed(deps, row, error as Error, now);
+    }
+  }
+  return out;
+}
+
+const stamp = (state: "done" | "failed" | "skipped" | "creating", note?: string) => ({ state, at: new Date().toISOString(), ...(note ? { note } : {}) });
+
+async function mark(db: Tx, id: string, step: keyof Steps, value: ReturnType<typeof stamp>, extra = "") {
+  await db.query(`update spiral.onboardings set steps = jsonb_set(steps, $2, $3::jsonb), updated_at = now()${extra} where id = $1`, [id, `{${step}}`, JSON.stringify(value)]);
+}
+
+async function setUp(deps: OnboardingDeps, o: Row) {
+  const { db } = deps;
+  const steps = { ...o.steps };
+
+  // 1. The Google account.
+  if (o.accounts.includes("google") && steps.google?.state !== "done") {
+    if (!deps.directory) throw new NeedsPerson("Google account set-up isn't connected yet (the provisioning service account).");
+    if (!o.google_email) throw new NeedsPerson("No address was chosen for their Google account.");
+    const wasCreating = steps.google?.state === "creating";
+    const existing = await deps.directory.getUser(o.google_email);
+    if (existing && !wasCreating) throw new NeedsPerson(`${o.google_email} is already taken in Google Workspace. Choose another address and try again.`);
+    if (!existing) {
+      if (!o.password_crypt || !deps.key) throw new NeedsPerson("Their password is no longer kept. Send them a new Welcome link.");
+      await mark(db, o.id, "google", stamp("creating"));
+      const made = await deps.directory.insertUser({
+        primaryEmail: o.google_email,
+        givenName: o.first_name,
+        familyName: o.last_name,
+        passwordCrypt: passwordCryptOf(o.password_crypt, deps.key),
+        personalEmail: o.personal_email,
+        phone: toE164(o.phone),
+        orgUnitPath: deps.orgUnit,
+      });
+      if (made === "exists") throw new NeedsPerson(`${o.google_email} is already taken in Google Workspace. Choose another address and try again.`);
+    }
+    // Google has the hash now: Spiral OS stops keeping it.
+    await mark(db, o.id, "google", stamp("done", o.google_email), ", password_crypt = null");
+    steps.google = stamp("done");
+  }
+
+  // 2. Their group(s).
+  if (o.accounts.includes("google") && steps.groups?.state !== "done") {
+    if (!deps.groups.length) await mark(db, o.id, "groups", stamp("skipped", "No group is set (ONBOARDING_GROUPS)."));
+    else {
+      for (const g of deps.groups) if (!(await deps.directory!.isMember(g, o.google_email!))) await deps.directory!.addMember(g, o.google_email!);
+      await mark(db, o.id, "groups", stamp("done", deps.groups.join(", ")));
+    }
+    steps.groups = stamp("done");
+  }
+
+  // 3. The SPiRALNY Cloud login: the new company address, or their own for plans without one.
+  const cloudLogin = o.accounts.includes("google") ? o.google_email : o.personal_email;
+  if (o.accounts.includes("wordpress") && steps.wordpress?.state !== "done") {
+    if (!deps.wordpress) throw new NeedsPerson("SPiRALNY Cloud (WordPress) isn't connected yet.");
+    if (!cloudLogin) throw new NeedsPerson("They have no email address for a SPiRALNY Cloud login.");
+    const had = await deps.wordpress.findByEmail(cloudLogin);
+    if (!had) {
+      const made = await deps.wordpress.createUser({ username: cloudLogin, email: cloudLogin, firstName: o.first_name, lastName: o.last_name, role: deps.wordpressRole });
+      if (made === "exists" && !(await deps.wordpress.findByEmail(cloudLogin))) throw new NeedsPerson(`The username ${cloudLogin} is taken on spiralny.com by someone with another email.`);
+    }
+    await mark(db, o.id, "wordpress", stamp("done", had ? `${cloudLogin} (they already had one)` : cloudLogin));
+  }
+
+  // 4. The emails, and they're an agent: one transaction, so neither happens twice.
+  await db.transaction(async (tx) => {
+    const [cur] = await tx.query<{ steps: Steps }>("select steps from spiral.onboardings where id = $1 for update", [o.id]);
+    if (cur.steps.emails?.state !== "done") {
+      const { companyAddress } = await readSettings(tx);
+      if (o.personal_email) await queueWelcome(tx, deps, o, cloudLogin, companyAddress);
+      for (const to of deps.notify) await queueProfile(tx, deps, o, to, companyAddress);
+      await mark(tx, o.id, "emails", stamp("done"));
+    }
+    await tx.query("update spiral.onboardings set status = 'done', finished_at = now(), locked_until = null, last_error = null, updated_at = now() where id = $1", [o.id]);
+    await tx.query("update spiral.people set kind = 'agent', updated_at = now() where id = $1 and kind <> 'agent'", [o.person_id]);
+    await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, 'onboarding', $2::jsonb)", [
+      o.person_id,
+      JSON.stringify({ status: "done", email: o.google_email, cloud: o.accounts.includes("wordpress") ? cloudLogin : null }),
+    ]);
+  });
+}
+
+async function failed(deps: OnboardingDeps, o: Row, error: Error, now: Date) {
+  const person = error instanceof NeedsPerson;
+  const attempts = o.attempts + 1;
+  const stuck = person || attempts >= MAX_ATTEMPTS;
+  const message = (person ? error.message : `It didn't work: ${error.message}`).slice(0, 500);
+  await deps.db.transaction(async (tx) => {
+    await tx.query(
+      `update spiral.onboardings set status = $2, attempts = $3, last_error = $4, next_try_at = $5, locked_until = null, updated_at = now() where id = $1`,
+      [o.id, stuck ? "needs_attention" : "approved", attempts, message, stuck ? null : new Date(now.getTime() + RETRY_MS * attempts).toISOString()],
+    );
+    if (stuck) {
+      await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, 'onboarding', $2::jsonb)", [
+        o.person_id,
+        JSON.stringify({ status: "needs_attention", error: message }),
+      ]);
+      await alertTeam(tx, { personId: o.person_id, text: `Spiral OS: setting up ${o.first_name} ${o.last_name} needs a look. ${message}`.slice(0, 300) });
+    }
+  });
+}
+
+const SIGN_OFF = "Warmest regards,\nThe SPiRALNY team";
+
+/** "Your SPiRALNY accounts are ready": where to sign in. Never a password. */
+export function welcomeEmail(o: Pick<Row, "first_name" | "accounts" | "google_email">, cloudLogin: string | null, lostPasswordUrl: string | null, cloudUrl: string): { subject: string; body: string } {
+  const parts = [`Hi ${o.first_name || "there"},`, "Welcome to SPiRALNY! Your accounts are ready."];
+  if (o.accounts.includes("google") && o.google_email)
+    parts.push(
+      `Your SPiRALNY email is ${o.google_email}. Sign in to Gmail with it and the password you chose on the Welcome form.`,
+      "[Open Gmail](https://mail.google.com/)",
+    );
+  if (o.accounts.includes("wordpress") && cloudLogin) {
+    parts.push(`Your SPiRALNY Cloud login is ${cloudLogin}. First set its password with the link below (it emails you a link to choose one), then sign in at ${cloudUrl}`);
+    if (lostPasswordUrl) parts.push(`[Set your Cloud password](${lostPasswordUrl})`);
+  }
+  parts.push("If anything doesn't work, just reply to this email.", SIGN_OFF);
+  return { subject: "Your SPiRALNY accounts are ready", body: parts.join("\n\n") };
+}
+
+async function queueWelcome(tx: Tx, deps: OnboardingDeps, o: Row, cloudLogin: string | null, companyAddress: string) {
+  const { subject, body } = welcomeEmail(o, cloudLogin, deps.wordpress?.lostPasswordUrl ?? null, deps.cloudUrl);
+  await queueMessage(tx, {
+    personId: o.person_id,
+    channel: "email",
+    purpose: "automated",
+    to: o.personal_email!.toLowerCase(),
+    toName: `${o.first_name} ${o.last_name}`.trim(),
+    fromAddress: deps.mailFrom,
+    fromName: "Spiral NY",
+    subject,
+    bodyText: bodyToText(body),
+    bodyHtml: brandedEmailHtml({ bodyHtml: bodyToHtml(body), footer: { unsubscribeUrl: null, companyAddress }, logoUrl: logo(deps) }),
+    senderId: null,
+    quietHours: "ignore",
+  });
+}
+
+/** "New website profile" for the team, who put the agent on spiralny.com: their details and bio. */
+async function queueProfile(tx: Tx, deps: OnboardingDeps, o: Row, to: string, companyAddress: string) {
+  const name = `${o.first_name} ${o.last_name}`.trim();
+  const record = deps.appUrl ? `${deps.appUrl.replace(/\/$/, "")}/leads/${o.person_id}` : null;
+  const lines = [
+    `Name: ${name}`,
+    o.google_email ? `SPiRALNY email: ${o.google_email}` : o.personal_email ? `Email: ${o.personal_email}` : "",
+    o.phone ? `Phone: ${o.phone.replace(/^(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3")}` : "",
+    `Form: ${o.form_name}`,
+  ].filter(Boolean);
+  const text = [lines.join("\n"), `Bio:\n${o.bio ?? "(none)"}`, record ? `Their photo and answers are on their record in Spiral OS: ${record}` : ""].filter(Boolean).join("\n\n");
+  const html = brandedEmailHtml({
+    bodyHtml: `${lines.map((l) => `<p style="margin:0 0 .4em">${escapeHtml(l)}</p>`).join("")}<p style="margin:1em 0 .4em"><strong>Bio</strong></p><p style="margin:0 0 1em;white-space:pre-wrap">${escapeHtml(o.bio ?? "(none)")}</p>${record ? `<p style="margin:0"><a href="${escapeHtml(record)}" style="color:#252526">Their photo and answers in Spiral OS</a></p>` : ""}`,
+    footer: { unsubscribeUrl: null, companyAddress },
+    logoUrl: logo(deps),
+  });
+  await queueMessage(tx, {
+    personId: null,
+    channel: "email",
+    purpose: "automated",
+    to: to.toLowerCase(),
+    fromAddress: deps.mailFrom,
+    fromName: "Spiral OS",
+    subject: `New website profile: ${name}`,
+    bodyText: text,
+    bodyHtml: html,
+    senderId: null,
+    quietHours: "ignore",
+  });
+}
+
+const logo = (deps: OnboardingDeps) => (deps.appUrl ? `${deps.appUrl.replace(/\/$/, "")}/brand/spiralny-logo@2x.png` : null);

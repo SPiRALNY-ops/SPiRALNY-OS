@@ -31,7 +31,8 @@ export function parseServiceAccountKey(value: string | undefined): ServiceAccoun
 
 const b64url = (v: object) => Buffer.from(JSON.stringify(v)).toString("base64url");
 
-export function signJwt(key: ServiceAccountKey, claims: { scope: string; sub: string }, nowSeconds: number): string {
+/** `sub` is the user to act as (domain-wide delegation); without it the service account acts as itself. */
+export function signJwt(key: ServiceAccountKey, claims: { scope: string; sub?: string }, nowSeconds: number): string {
   const header = { alg: "RS256", typ: "JWT", ...(key.private_key_id ? { kid: key.private_key_id } : {}) };
   const body = {
     iss: key.client_email,
@@ -39,7 +40,7 @@ export function signJwt(key: ServiceAccountKey, claims: { scope: string; sub: st
     aud: TOKEN_URL,
     iat: nowSeconds,
     exp: nowSeconds + 3600,
-    sub: claims.sub,
+    ...(claims.sub ? { sub: claims.sub } : {}),
   };
   const unsigned = `${b64url(header)}.${b64url(body)}`;
   const signature = createSign("RSA-SHA256").update(unsigned).sign(key.private_key).toString("base64url");
@@ -60,7 +61,8 @@ export function serviceAccountTokens(opts: {
   fetch: Fetch;
   key: ServiceAccountKey;
   scopes: string[];
-  subject: string;
+  /** The user to act as; omit for a service account with an admin role of its own (Directory API). */
+  subject?: string;
   now?: () => number;
 }): TokenSource {
   const now = opts.now ?? Date.now;
@@ -83,7 +85,9 @@ export function serviceAccountTokens(opts: {
         } catch (error) {
           if (error instanceof HttpError && /unauthorized_client|access_denied/.test(error.body)) {
             throw new DelegationError(
-              `Google refused to let Spiral OS act as ${opts.subject}: the service account's domain-wide delegation isn't set up for these scopes in the Workspace Admin console.`,
+              opts.subject
+                ? `Google refused to let Spiral OS act as ${opts.subject}: the service account's domain-wide delegation isn't set up for these scopes in the Workspace Admin console.`
+                : "Google refused the service account: it needs its admin role in the Workspace Admin console (Account, Admin roles).",
             );
           }
           throw error;

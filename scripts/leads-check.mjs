@@ -25,15 +25,20 @@
  *     "100% benefits", a test lead tagged into it, what it would send (nothing is sent), the run on the
  *     lead and on the automation's page at every width, and stopping it for the lead. Puts the
  *     automation back the way it was.
+ *  9. Forms and onboarding (only against localhost: it writes): a form's live preview and saving a
+ *     change, the contact form sent like a visitor would, a Welcome link opened, filled (photo too)
+ *     and refused the second time, then Onboarding: approve (locally Google isn't connected, so it
+ *     waits under "Needs a look"), decline, and every width.
  * And the browser saw no console errors, exceptions or failed requests. Exits 1 if anything fails.
  * PARTS=2 runs only some parts.
  */
+import { fileURLToPath } from "node:url";
 import { launchChrome, sleep } from "./lib/chrome.mjs";
 
 const BASE = (process.env.BASE ?? "http://localhost:3000").replace(/\/$/, "");
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE);
 const WIDTHS = [360, 390, 768, 1024, 1280, 1440];
-const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7,8").split(",").map((s) => s.trim()));
+const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7,8,9").split(",").map((s) => s.trim()));
 const part = (n) => PARTS.has(String(n));
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -604,6 +609,112 @@ try {
     await waitText("was removed from Leads.");
   } else if (part(8)) {
     console.log("SKIP  Automations (it writes data): only runs against localhost");
+  }
+
+  // 9. Forms and onboarding (writes, so only locally).
+  if (part(9) && LOCAL) {
+    const formName = `UI check form ${stamp}`;
+    await p.viewport(1280);
+    await open("/settings");
+    check("Settings lists the forms", await p.eval(`["Contact form", "Welcome form", "Welcome Referral Agent form", "Welcome Park License form"].every((n) => document.getElementById("forms")?.closest("section")?.innerText.includes(n))`));
+    await open("/settings/forms/contact");
+    await type("#form-title", `Get in touch ${stamp}`);
+    check("the preview shows a change before it's saved", await p.waitFor(`document.querySelector('[aria-labelledby="preview"]')?.innerText.includes("Get in touch ${stamp}")`, 4000));
+    await click("button", "Save changes");
+    check("saving a change says so", await waitText("Form saved"));
+    await type("#form-title", "Get in touch");
+    await click("button", "Save changes");
+    await waitText("Form saved");
+
+    // The contact form, sent the way a visitor would (after the 3-second time trap).
+    await p.viewport(390);
+    await open("/f/contact");
+    await click("form button[type=submit]");
+    check("sending it empty says what's missing, next to each field", await p.eval(`document.querySelectorAll('[id$="-error"]').length === 3`));
+    await type("#f-full_name", formName);
+    await type("#f-email", `ui-check-form-${stamp}@example.com`);
+    await type("#f-message", "Tell me about the 100% plan.");
+    await sleep(3200);
+    await click("form button[type=submit]");
+    check("the contact form sends and thanks them", await waitText("Thank you!"));
+    await p.viewport(1280);
+    await open(`/leads?view=list&q=${encodeURIComponent(formName)}`);
+    const formLead = await p.eval(`document.querySelector('main a[href^="/leads/"]')?.getAttribute("href") ?? null`);
+    check("it made a lead", Boolean(formLead));
+    if (formLead) {
+      await open(formLead);
+      check("whose history has the form and its answers", await p.eval(`document.querySelector("main")?.innerText.includes("They sent the Contact form")`));
+    }
+
+    // A Welcome form from a single-use link.
+    const agentName = `UI check agent ${stamp}`;
+    await open("/leads");
+    await click("button", "Add lead");
+    await p.waitFor(`!!document.querySelector('#lead-name')`);
+    await type("#lead-name", agentName);
+    await type("#lead-email", `ui-check-agent-${stamp}@example.com`);
+    await click("button[type=submit]", "Add lead");
+    await p.waitFor(`/^\\/leads\\/[0-9a-f-]{36}$/.test(location.pathname)`, 20000);
+    const agentId = (await p.eval("location.pathname")).split("/")[2];
+    const link = await p.eval(`fetch("/api/dev/forms", { method: "POST", body: JSON.stringify({ kind: "welcome-link", personId: "${agentId}", slug: "welcome" }) }).then((r) => r.json()).then((j) => j.url)`);
+    await p.viewport(390);
+    await open(link);
+    check("the Welcome form knows who it's for", await p.eval(`document.querySelector("#f-email")?.value === "ui-check-agent-${stamp}@example.com" && document.querySelector("#f-first_name")?.value === "UI"`));
+    await type("#f-last_name", `Agent ${stamp}`);
+    await type("#f-phone", "(646) 555-0177");
+    await type("#f-password", "a good long password");
+    await type("#f-bio", "Brooklyn rentals and sales.");
+    const { root } = await p.send("DOM.getDocument", {});
+    const { nodeId } = await p.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#f-photo" });
+    await p.send("DOM.setFileInputFiles", { nodeId, files: [fileURLToPath(new URL("../public/brand/spiralny-logo@2x.png", import.meta.url))] });
+    await sleep(3200);
+    await click("form button[type=submit]");
+    check("the Welcome form sends, photo and all", await waitText("Thank you!", 20000));
+    await open(link);
+    check("the same link can't be used twice", await waitText("You've already sent this form"));
+
+    // Onboarding: approve (Google isn't connected locally, so it stops for a person), then decline.
+    await p.viewport(1280);
+    await open("/onboarding");
+    // The card has the name they gave on the form ("UI Agent <stamp>").
+    const card = find("li", `Agent ${stamp}`);
+    check(
+      "Onboarding has them waiting for a yes, with the address it proposes",
+      await p.eval(`(() => { const c = ${card}; return !!c && c.closest("section")?.innerText.startsWith("Waiting for your yes") && c.querySelector('[id^="email-"]')?.value === "uiagent${stamp}@spiralny.com"; })()`),
+    );
+    await p.eval(`(${card})?.setAttribute("data-check", "agent")`);
+    await click('li[data-check="agent"] button', "Approve and set up");
+    check("approving starts it; without Google connected it waits for a person", await p.waitFor(`document.body.innerText.includes("Google account set-up isn't connected yet")`, 20000));
+    // It moved to "Needs a look" (a new card): find it again, in one step (the page refreshes itself).
+    await sleep(3500);
+    await p.eval(`[...(${card})?.querySelectorAll("button") ?? []].find((b) => b.innerText.trim() === "Decline")?.click()`);
+    await sleep(300);
+    await click('[role="group"] button', "Decline");
+    check("declining it says nothing was set up", await waitText("Declined: nothing was set up"));
+    for (const theme of ["light", "dark"]) {
+      await p.colorScheme(theme);
+      const failures = [];
+      for (const width of WIDTHS) {
+        await p.viewport(width);
+        for (const path of ["/f/contact", "/settings/forms/contact", "/onboarding"]) {
+          await open(path);
+          const o = await p.eval(OVERFLOW);
+          if (o.sideways > 0 || o.bad.length) failures.push(`${width} ${path}: sideways ${o.sideways}px ${o.bad.join(",")}`);
+          if (await p.eval(BROKEN)) failures.push(`${width} ${path}: broken values`);
+        }
+      }
+      check(`${theme}: forms, the form editor and Onboarding at every width, no sideways scroll`, failures.length === 0, failures.join(" | "));
+    }
+    await p.colorScheme("light");
+    await p.viewport(1280);
+    for (const href of [formLead, `/leads/${agentId}`].filter(Boolean)) {
+      await open(href);
+      await click("button", "More actions");
+      await click('[role="menuitem"]', "Remove from Leads");
+      await waitText("was removed from Leads.");
+    }
+  } else if (part(9)) {
+    console.log("SKIP  Forms and onboarding (it writes data): only runs against localhost");
   }
 
   // Cleanup: the test lead and the test template.

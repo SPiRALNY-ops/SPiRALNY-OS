@@ -26,6 +26,7 @@ import { unsubscribeToken, unsubscribeUrls } from "@/lib/messaging/unsubscribe";
 import { stageLabel } from "@/lib/leads/types";
 import { toE164 } from "@/lib/phone";
 import { acquireLease, readMarker, releaseLease } from "@/lib/sync/lease";
+import { welcomeToken } from "@/lib/forms/security";
 import { addDaysTo, addWallDays, clockLabel, wallTime, zonedInstant } from "@/lib/time";
 import { automationValues, composeEmail, composeText, unusableFields } from "./compose";
 import { compile, DefinitionSchema, type Definition, type Exit, type Instruction, type Step } from "./definition";
@@ -530,7 +531,12 @@ async function doInstruction(tx: Tx, deps: EngineDeps, run: ClaimedRun, dueAt: D
       await log(tx, run.id, step.id, "missed", `Not sent: it was due ${moment(due, deps.timeZone)} and is too late now.`);
       return { kind: "next", pc: next };
     }
-    const values = automationValues(run.context, deps.timeZone, { appUrl: deps.appUrl, plan: state.plan });
+    const key = deps.encryptionKey;
+    const values = automationValues(run.context, deps.timeZone, {
+      appUrl: deps.appUrl,
+      plan: state.plan,
+      sign: key ? (slug) => welcomeToken(run.person_id, slug, key) : undefined,
+    });
     if (step.type === "email") {
       if (!state.email) {
         await log(tx, run.id, step.id, "skipped", "Not sent: they have no email address.");

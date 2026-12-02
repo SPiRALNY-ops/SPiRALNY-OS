@@ -2,7 +2,8 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+/* Public forms (/f/…) stay light inside a dark Spiral OS: .force-light takes the light tokens back. */
+@custom-variant dark (&:is(.dark *):not(.force-light, .force-light *));
 
 /*
   Spiral OS theme — taken from spiralny.com's own stylesheet (counted 2026-11-20):
@@ -79,7 +80,8 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-:root {
+:root,
+.force-light {
   --radius: 0.625rem;
 
   --background: #f4f4f4;
@@ -206,6 +208,11 @@
   }
   .tabular {
     font-variant-numeric: tabular-nums;
+  }
+  .force-light {
+    color-scheme: light;
+    background-color: var(--background);
+    color: var(--foreground);
   }
 }
 

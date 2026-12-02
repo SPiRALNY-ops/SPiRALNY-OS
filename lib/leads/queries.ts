@@ -292,7 +292,7 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
   );
   if (!person) return null;
 
-  const [tasks, notes, events, forms, instantly, messages, tags, hlForms, appointments, files] = await Promise.all([
+  const [tasks, notes, events, forms, instantly, messages, tags, hlForms, formEntries, appointments, files] = await Promise.all([
     db.query<{
       id: string;
       title: string;
@@ -361,6 +361,7 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
       [id],
     ),
     db.query<HighLevelFormRow>("select id, form_name, submitted_at, answers from spiral.highlevel_submissions where person_id = $1 order by submitted_at desc", [id]),
+    db.query<HighLevelFormRow>("select id, form_name, created_at as submitted_at, answers from spiral.form_submissions where person_id = $1 order by created_at desc limit 50", [id]),
     db.query<{
       id: string;
       title: string | null;
@@ -371,7 +372,15 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
       location: string | null;
       notes: string | null;
       source: string;
-    }>("select id, title, calendar, starts_at, ends_at, status, location, notes, source from spiral.appointments where person_id = $1 order by starts_at desc limit 50", [id]),
+    }>(
+      // HighLevel's calendar mirrored Marcel's Google Calendar: when Google has the same meeting, its copy is the one shown.
+      `select a.id, a.title, a.calendar, a.starts_at, a.ends_at, a.status, a.location, a.notes, a.source from spiral.appointments a
+        where a.person_id = $1
+          and not (a.source = 'highlevel' and exists (select 1 from spiral.appointments g where g.source = 'google' and g.person_id = a.person_id
+                                                         and abs(extract(epoch from g.starts_at - a.starts_at)) < 60))
+        order by a.starts_at desc limit 50`,
+      [id],
+    ),
     db.query<{ id: string; filename: string; content_type: string; size_bytes: number; label: string | null; created_at: Date | string }>(
       "select id, filename, content_type, size_bytes, label, created_at from spiral.files where person_id = $1 order by created_at desc",
       [id],
@@ -438,7 +447,7 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
     tasks: taskItems,
     notes: noteItems,
     tags,
-    history: buildHistory({ events, forms, instantly, messages, highLevelForms: hlForms, appointments, actorName, moment, now: new Date(nowMs) }),
+    history: buildHistory({ events, forms, instantly, messages, highLevelForms: hlForms, formEntries, appointments, actorName, moment, now: new Date(nowMs) }),
     appointments: appointmentItems,
     files: fileItems,
   };

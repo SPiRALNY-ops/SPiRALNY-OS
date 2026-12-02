@@ -69,6 +69,30 @@ const schema = z.object({
   // sub-account and that sub-account's id. Spiral OS only ever reads with it (lib/sources/highlevel.ts).
   GHL_PRIVATE_TOKEN: optionalString,
   GHL_LOCATION_ID: optionalString,
+
+  // File bytes in production: a private Supabase Storage bucket, reached with a secret key
+  // (sb_secret_…, server only; lib/storage). Without it production keeps no files.
+  SUPABASE_SECRET_KEY: optionalString,
+  STORAGE_BUCKET: z.string().trim().default("spiral-files"),
+
+  // Onboarding (R4). New agents' Google accounts: a service account holding its own admin role
+  // (Users: Create; Groups), never a super admin. Their group(s), comma-separated group emails or
+  // ids, and the organizational unit (top level when unset).
+  GOOGLE_WORKSPACE_DOMAIN: z.string().trim().toLowerCase().default("spiralny.com"),
+  PROVISIONING_SERVICE_ACCOUNT_KEY: optionalString,
+  ONBOARDING_GROUPS: optionalString,
+  ONBOARDING_ORG_UNIT: optionalString,
+  // SPiRALNY Cloud logins on spiralny.com: an admin's username and Application Password.
+  WORDPRESS_URL: z.string().trim().default("https://spiralny.com"),
+  WORDPRESS_USER: optionalString,
+  WORDPRESS_APP_PASSWORD: optionalString,
+  WORDPRESS_ROLE: z.string().trim().default("agent"),
+  CLOUD_URL: z.string().trim().default("https://spiralny.com/spiralny-cloud/"),
+  // Who gets the "New website profile" email (comma-separated); nobody when unset.
+  ONBOARDING_NOTIFY: optionalString,
+  // Marcel's calendar, read as him (domain-wide delegation, calendar.events.readonly) for appointments.
+  CALENDAR_SERVICE_ACCOUNT_KEY: optionalString,
+  CALENDAR_OWNER: optionalString,
 });
 
 export type Env = z.infer<typeof schema>;

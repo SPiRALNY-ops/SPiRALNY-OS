@@ -235,6 +235,8 @@ export function buildHistory(input: {
   instantly: InstantlyRow[];
   messages?: MessageRow[];
   highLevelForms?: HighLevelFormRow[];
+  /** Forms sent through Spiral OS's own pages (lib/forms), same shape as HighLevel's. */
+  formEntries?: HighLevelFormRow[];
   appointments?: AppointmentRow[];
   actorName: (actorId: string | null, name: string | null) => string;
   moment: (at: Date | string) => string;
@@ -275,9 +277,14 @@ export function buildHistory(input: {
     push(`m${m.id}`, m.at, who, verb, kind, who === "HighLevel" ? undefined : hl);
     if (automated && m.channel === "email") automatedKeys.add(`m${m.id}`);
   }
-  for (const f of input.highLevelForms ?? []) {
-    const answers = f.answers.filter((a) => a.value || a.file?.id).map((a) => ({ label: a.label, ...(a.value ? { value: a.value } : {}), ...(a.file?.id ? { file: { id: a.file.id, name: a.file.name } } : {}) }));
-    push(`h${f.id}`, f.submitted_at, "They", `filled ${formLabel(f.form_name)}`, "form", "HighLevel", answers.length ? { answers } : {});
+  for (const [list, source] of [
+    [input.highLevelForms ?? [], "HighLevel"],
+    [input.formEntries ?? [], undefined],
+  ] as const) {
+    for (const f of list) {
+      const answers = f.answers.filter((a) => a.value || a.file?.id).map((a) => ({ label: a.label, ...(a.value ? { value: a.value } : {}), ...(a.file?.id ? { file: { id: a.file.id, name: a.file.name } } : {}) }));
+      push(`${source ? "h" : "e"}${f.id}`, f.submitted_at, "They", source ? `filled ${formLabel(f.form_name)}` : `sent ${formLabel(f.form_name)}`, "form", source, answers.length ? { answers } : {});
+    }
   }
   const now = input.now?.getTime() ?? Date.now();
   for (const a of input.appointments ?? []) {

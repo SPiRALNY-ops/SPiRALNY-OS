@@ -3,7 +3,7 @@
 Spiral OS is the operating system OpsLabs is building for **Spiral NY** (owner: Marcel Bellucci), following the
 "Spiral OS Plan of Action" (19 Nov 2026): 10 tools, 20 integrations, one record per person. Build order: Step 1
 See everything → Step 2 Onboarding → Step 3 AI calls → Step 4 Georgia and documents. Live tools: **Analytics**
-(Marcel) and **Leads** (the team's board). Leads v2 replaces GoHighLevel so Spiral NY can cancel it: R1 sending,
+(Marcel), **Leads** (the team's board) and **Onboarding** (new agents' set-up). Leads v2 replaces GoHighLevel so Spiral NY can cancel it: R1 sending,
 conversations and Inbox (email via Google Workspace as info@, texts via Twilio) · R2 HighLevel import (read-only) ·
 R3 automation engine · R4 calendar, forms, onboarding · R5 calls · R6 visual workflow builder · R7 cutover.
 
@@ -173,6 +173,43 @@ With Cache Components: anything that reads cookies, search params or the databas
   panel (what each does next; "Stop for this lead" asks first). Test runs leave no lead history. Data:
   `0013_automations.sql` (automations, automation_versions, automation_events, automation_runs with one active run
   per automation + person + subject, automation_run_log; lead_events `automation_started`/`automation_ended`).
+- Forms, onboarding and calendar (Leads v2 R4). Forms: `lib/forms/` — `definition.ts` (client-safe zod definition:
+  fields text/long_text/email/phone/select/checkbox/sms_consent/photo/password, `target` = what an answer fills on the
+  record, wording, thanks, consent `links`, Welcome `accounts`; `formProblems` in words; `FORM_LIBRARY` = HighLevel's
+  Contact, Welcome, Welcome Referral (Cloud login only, so no password) and Welcome Park License (nothing set up)),
+  `answers.ts` (one check for browser and server; `storedAnswers` never keeps the password; consent kept apart),
+  `security.ts` (HMAC Welcome links: person + form + 60 days + nonce, single use via the unique `link_nonce`; signed
+  page time: < 3 s = bot, > 24 h = stale; honeypot `website`; rate limit 5/10 min and 30/day per keyed hash of the
+  right-most X-Forwarded-For, skipped under `next dev`), `photo.ts` (type from the bytes; EXIF/XMP/comments/text
+  chunks removed, a JPEG keeps only its orientation), `store.ts` (`syncForms`: library forms created, and ones nobody
+  edited follow the code; `submitEntry`: photo to storage, person found or made (`via: "contact_form"`, so the
+  first-contact nudge doesn't start), `form_submissions` row, `form.submitted` event, Welcome → onboarding). Public
+  page `/f/<slug>` (always light: `.force-light` takes the light tokens back and `dark:` skips it; `?embed=1` is the
+  bare form, which posts its height to the page around it); `POST /api/forms/[slug]` (multipart, checks in order:
+  active, size, honeypot/time trap (bots are thanked, nothing kept), rate, link, answers). `next.config.ts` lets only
+  spiralny.com frame `/f/*`; `proxy.ts` skips `f/` and `api/forms/`. Settings → Forms and `/settings/forms/<slug>`
+  (wording, questions with move/change/remove, consent links, accounts, paused, live preview, embed code, what was
+  sent; owner/OpsLabs). Sent forms show in the lead's history with their answers. Automations' `{{onboarding_link}}`
+  is that lead's own signed link (`welcomeToken`); `/api/dev/forms` (dev only) makes one.
+  Onboarding: `lib/onboarding/` — `crypt.ts` (SHA-512 crypt, Drepper's spec and vectors; the password becomes a `$6$`
+  hash at once and only that is kept, AES-GCM encrypted, until Google has it; dropped on decline or after 30 days),
+  `store.ts` (made from a Welcome form with a proposed `firstlast@spiralny.com`, team text; approve (anyone on the
+  team; each Google account is a paid seat), decline, try again), `run.ts` (per step, recorded so nothing is made twice:
+  Google account via `lib/sources/google-directory.ts` (a service account with its own admin role, no `sub`; marked
+  "creating" first so a lost reply is recognised; an address someone else has stops for the team), group(s), Cloud
+  login via `lib/sources/wordpress.ts` (Application Password; "exists" is an error code with HTTP 500; random password,
+  they set theirs at wp-login.php?action=lostpassword), then "Your SPiRALNY accounts are ready" (never a password) and
+  "New website profile" to `ONBOARDING_NOTIFY`, and `kind = 'agent'`; 3 tries then "Needs a look" + team text),
+  `server.ts` (env connections, `/api/cron/onboarding` every minute, `kickOnboarding` after approval). `/onboarding`
+  (the tool is live): needs a look, waiting for your yes (editable address, what will be made), being set up (refreshes
+  itself), finished. Calendar: `lib/calendar/sync.ts` reads `CALENDAR_OWNER`'s primary calendar as them
+  (`calendar.events.readonly`, domain-wide delegation) with a sync token (`/api/cron/calendar` every minute; a 410
+  reads everything again and reports only real changes; the first read ever starts nothing); meetings with known
+  people (by email; Spiral NY's own addresses, strangers and all-day entries ignored) become `appointments`
+  (source google, `<eventId>|<email>`) and `appointment.booked/changed/canceled` events. The record shows Google's copy
+  when HighLevel imported the same meeting. Files: `lib/storage` uses a private Supabase Storage bucket in production
+  (`SUPABASE_SECRET_KEY` on the apikey header only; Storage's real error code is in the body). Data: `0014_public_forms.sql`
+  (forms, form_submissions, form_hits; the WPForms table `form_entries` is Analytics'), `0015_onboarding.sql`.
 - `app/sign-in/` — Supabase email + password sign-in (team logins land on Leads, Marcel and OpsLabs on
   Analytics). `proxy.ts` refreshes the session (`getClaims`) and lets Server Action POSTs through when signed
   out (the action's own `requireUser()` redirects; a proxy redirect would hand the page HTML).
@@ -230,6 +267,7 @@ With Cache Components: anything that reads cookies, search params or the databas
 - `npm run ui:check` (Analytics) and `npm run ui:leads` (Leads, Inbox, Settings: every width and theme; the team's
   day end to end, Settings, a conversation and the Inbox, which write "UI check …" data, so only against
   localhost; part 7 checks what HighLevel brought over, read-only; part 8 walks an automation in Test mode and puts
-  it back) — real headless Chrome, no packages
+  it back; part 9 sends the contact form and a Welcome form and approves and declines on Onboarding) — real headless
+  Chrome, no packages
 - `DATABASE_URL=… npm run db:migrate` — apply migrations to Supabase
 - `DATABASE_URL=… npm run grant -- <email> <owner|team|opslabs> ["Name"]` — give a Supabase Auth user access

@@ -11,14 +11,24 @@ const FIELD = /\{\{\s*([a-zA-Z_.]+)\s*(?:\|([^}]*))?\}\}/g;
 const AUTOMATION_KEYS = new Set<string>(AUTOMATION_FIELDS.map((f) => f.key));
 
 /** The run's own values for the automation-only fields ("Thursday, December 3", "12:30 PM"). */
-/** The Welcome (onboarding) form for each plan, as Spiral OS serves them (lib/forms, R4). */
-export function onboardingLink(appUrl: string | null, plan: string | null): string | null {
-  if (!appUrl) return null;
-  const slug = plan === "Park Your License" ? "welcome-park-license" : plan === "Referral" ? "welcome-referral" : "welcome";
-  return `${appUrl.replace(/\/$/, "")}/f/${slug}`;
+/** The Welcome (onboarding) form for a plan (lib/forms). */
+export const welcomeSlug = (plan: string | null) => (plan === "Park Your License" ? "welcome-park-license" : plan === "Referral" ? "welcome-referral" : "welcome");
+
+/**
+ * The lead's own link to the Welcome form for their plan: single-use and signed for them
+ * (lib/forms/security.ts welcomeToken, passed in as `sign`). Without a way to sign, there's no link.
+ */
+export function onboardingLink(appUrl: string | null, plan: string | null, sign?: (slug: string) => string): string | null {
+  if (!appUrl || !sign) return null;
+  const slug = welcomeSlug(plan);
+  return `${appUrl.replace(/\/$/, "")}/f/${slug}?t=${sign(slug)}`;
 }
 
-export function automationValues(context: RunContext, timeZone: string, extra: { appUrl?: string | null; plan?: string | null } = {}): Record<string, string | null> {
+export function automationValues(
+  context: RunContext,
+  timeZone: string,
+  extra: { appUrl?: string | null; plan?: string | null; sign?: (slug: string) => string } = {},
+): Record<string, string | null> {
   const start = typeof context.startsAt === "string" ? new Date(context.startsAt) : null;
   const ok = start && !Number.isNaN(start.getTime());
   return {
@@ -28,7 +38,7 @@ export function automationValues(context: RunContext, timeZone: string, extra: {
       : null,
     appointment_place: typeof context.place === "string" && context.place.trim() ? context.place.trim() : null,
     form_name: typeof context.formName === "string" && context.formName.trim() ? context.formName.trim() : null,
-    onboarding_link: onboardingLink(extra.appUrl ?? null, extra.plan ?? (typeof context.plan === "string" ? context.plan : null)),
+    onboarding_link: onboardingLink(extra.appUrl ?? null, extra.plan ?? (typeof context.plan === "string" ? context.plan : null), extra.sign),
   };
 }
 

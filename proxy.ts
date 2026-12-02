@@ -69,5 +69,5 @@ export const config = {
   // Skip static files, images, robots.txt, health checks, and the routes that check access
   // themselves: the cron endpoints (their secret), Twilio's webhooks (Twilio's signature), and
   // the unsubscribe page and endpoint (a signed token in the link; no sign-in by design).
-  matcher: ["/((?!_next/static|_next/image|brand/|icon.png|apple-icon.png|robots.txt|api/health|api/cron|api/webhooks/|api/unsubscribe/|u/).*)"],
+  matcher: ["/((?!_next/static|_next/image|brand/|icon.png|apple-icon.png|robots.txt|api/health|api/cron|api/webhooks/|api/unsubscribe/|api/forms/|u/|f/).*)"],
 };

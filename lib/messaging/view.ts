@@ -3,6 +3,8 @@
  */
 import type { Channel, MessageStatus, SendMode, SuppressionReason } from "./types";
 
+export type CallState = "ringing" | "calling_you" | "calling_them" | "voicemail" | "ended";
+
 export type StatusTone = "ok" | "pending" | "bad" | "muted";
 
 export type ConversationAttachment = { id: string; filename: string; contentType: string; size: number };
@@ -29,7 +31,8 @@ export type ConversationMessage = {
   /** Sent by an automation or as a newsletter (several in a row fold into one line). */
   automated: boolean;
   /** A call's length and how it went. */
-  call: { seconds: number | null; result: CallResult | null } | null;
+  /** state: where a call through Spiral NY's number is right now (until it has a result). */
+  call: { seconds: number | null; result: CallResult | null; state?: CallState | null } | null;
   subject: string | null;
   text: string;
   hasFullEmail: boolean;

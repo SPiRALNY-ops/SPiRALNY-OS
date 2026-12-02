@@ -29,6 +29,18 @@ export function callLength(seconds: number | null): string | null {
 /** How a call went, in words: "Call, 2 min 5 s", "Missed call", "No answer". */
 export function callLabel(m: Pick<ConversationMessage, "direction" | "call">): string {
   const len = callLength(m.call?.seconds ?? null);
+  // A call through Spiral NY's number that's still going.
+  if (!m.call?.result)
+    switch (m.call?.state) {
+      case "calling_you":
+        return "Calling your phone…";
+      case "calling_them":
+        return "Calling them…";
+      case "ringing":
+        return "Ringing the team…";
+      case "voicemail":
+        return "Leaving a voicemail…";
+    }
   switch (m.call?.result) {
     case "answered":
       return len ? `Call, ${len}` : "Call";

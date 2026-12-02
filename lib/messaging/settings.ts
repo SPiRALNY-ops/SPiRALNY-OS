@@ -11,6 +11,11 @@ import { lowerMode, type Channel, type SendMode } from "./types";
 type Tx = Pick<Db, "query">;
 
 const Mode = z.enum(["outbox", "allowlist", "live"]);
+
+/** Marcel approves both before calls go through Spiral OS. */
+export const DEFAULT_RECORDING_NOTICE = "Thanks for calling SPiRALNY. This call may be recorded.";
+export const DEFAULT_OUTBOUND_NOTICE = "This is a call from SPiRALNY. It may be recorded.";
+export const DEFAULT_VOICEMAIL_GREETING = "Sorry we missed you. Please leave your name, number and a short message after the tone, and we'll call you back.";
 const Hour = z.number().int().min(0).max(23);
 
 export const MessagingSettings = z.object({
@@ -28,6 +33,25 @@ export const MessagingSettings = z.object({
   companyAddress: z.string().trim().max(200).default(""),
   /** Extra addresses that get messages in "allowlist" mode (emails or phone numbers). */
   testAddresses: z.array(z.string().trim().min(1).max(200)).max(20).default([]),
+  /** Calls to and from Spiral NY's Twilio number (R5). */
+  calls: z
+    .object({
+      /** Who a call to Spiral NY's number rings when the caller has no assignee with a cell (null: everyone with a cell). */
+      ringUserId: z.uuid().nullable().default(null),
+      ringSeconds: z.number().int().min(10).max(60).default(25),
+      /** Played to someone calling Spiral NY before they're connected (and recorded). */
+      recordingNotice: z.string().trim().min(10).max(300).default(DEFAULT_RECORDING_NOTICE),
+      /** Played to a lead the team calls, when they pick up, before they're connected (and recorded). */
+      outboundNotice: z.string().trim().min(10).max(300).default(DEFAULT_OUTBOUND_NOTICE),
+      voicemailGreeting: z.string().trim().min(10).max(400).default(DEFAULT_VOICEMAIL_GREETING),
+    })
+    .default({
+      ringUserId: null,
+      ringSeconds: 25,
+      recordingNotice: DEFAULT_RECORDING_NOTICE,
+      outboundNotice: DEFAULT_OUTBOUND_NOTICE,
+      voicemailGreeting: DEFAULT_VOICEMAIL_GREETING,
+    }),
 });
 export type MessagingSettings = z.infer<typeof MessagingSettings>;
 export const DEFAULT_SETTINGS: MessagingSettings = MessagingSettings.parse({});

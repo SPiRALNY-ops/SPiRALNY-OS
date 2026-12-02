@@ -12,8 +12,8 @@ export const twimlResponse = () => new Response(EMPTY_TWIML, { status: 200, head
 
 export type TwilioWebhook = { ok: true; params: Map<string, string>; search: URLSearchParams } | { ok: false; response: Response };
 
-export async function readTwilioWebhook(request: Request, config: TwilioConfig | null, appUrl: string | null): Promise<TwilioWebhook> {
-  if (!config || !appUrl) return { ok: false, response: Response.json({ error: "Texting isn't set up on this server." }, { status: 503 }) };
+export async function readTwilioWebhook(request: Request, config: Pick<TwilioConfig, "accountSid" | "authToken"> | null, appUrl: string | null): Promise<TwilioWebhook> {
+  if (!config || !appUrl) return { ok: false, response: Response.json({ error: "Twilio isn't set up on this server." }, { status: 503 }) };
   const raw = new URL(request.url);
   let form: FormData;
   try {

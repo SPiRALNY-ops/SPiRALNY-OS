@@ -64,6 +64,9 @@ const schema = z.object({
   TWILIO_API_KEY_SECRET: optionalString,
   TWILIO_AUTH_TOKEN: optionalString,
   TWILIO_MESSAGING_SERVICE_SID: optionalString,
+  // Calls (R5): Spiral NY's number calls go out from (E.164), and whose "A call comes in" webhook
+  // points at /api/webhooks/twilio/voice.
+  TWILIO_VOICE_NUMBER: optionalString,
 
   // HighLevel, read-only, until Spiral NY cancels it: a Private Integration token of the SPiRALNY
   // sub-account and that sub-account's id. Spiral OS only ever reads with it (lib/sources/highlevel.ts).

@@ -4,6 +4,7 @@ import { startTransition, useOptimistic, useState } from "react";
 import { ChevronDown, Mail, MessageSquareText, MoreHorizontal, Phone, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { logContact, moveStage, removeLead, restoreLead } from "@/app/(os)/leads/actions";
+import { startCall } from "@/app/(os)/leads/call-actions";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,10 +44,13 @@ export function RecordHeader({
   rec,
   variant,
   tagChoices,
+  calling,
 }: {
   rec: LeadRecord;
   variant: "sheet" | "page";
   tagChoices: { id: string; name: string; people: number }[];
+  /** Calls through Spiral NY's number: connected here, and the viewer's own cell (rung first). */
+  calling?: { ready: boolean; myCell: string | null };
 }) {
   const card = rec.card;
   // The page's h1 is "Leads" (the layout), so the lead's name is an h2 in both places.
@@ -65,7 +69,7 @@ export function RecordHeader({
         <StageSelect id={card.id} stage={card.stage} />
         <MoreMenu id={card.id} name={card.name} />
       </div>
-      <ContactActions id={card.id} phone={card.phone} email={card.email} />
+      <ContactActions id={card.id} name={card.name} phone={card.phone} email={card.email} calling={calling} />
     </header>
   );
 }
@@ -155,8 +159,22 @@ const QUESTION: Record<ContactChannel, string> = {
  * leads hear back" stay right. Text and Email write from Spiral OS (the composer, below). "Log a
  * contact" records a call, text or email made some other way.
  */
-function ContactActions({ id, phone, email }: { id: string; phone: string | null; email: string | null }) {
+function ContactActions({
+  id,
+  name,
+  phone,
+  email,
+  calling,
+}: {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  calling?: { ready: boolean; myCell: string | null };
+}) {
   const [asking, setAsking] = useState<ContactChannel | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const firstName = name.split(" ")[0] || "them";
   const { pending, run } = useLeadAction();
   const tel = phone ? (phone.length === 10 ? `+1${phone}` : phone) : null;
   const href: Record<ContactChannel, string | null> = {
@@ -175,12 +193,18 @@ function ContactActions({ id, phone, email }: { id: string; phone: string | null
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        {href.call && (
-          <a href={href.call} onClick={() => setAsking("call")} className={pill}>
-            <Phone aria-hidden className="size-4" />
-            Call
-          </a>
-        )}
+        {href.call &&
+          (calling?.ready ? (
+            <button type="button" aria-expanded={choosing} onClick={() => setChoosing((v) => !v)} className={pill}>
+              <Phone aria-hidden className="size-4" />
+              Call
+            </button>
+          ) : (
+            <a href={href.call} onClick={() => setAsking("call")} className={pill}>
+              <Phone aria-hidden className="size-4" />
+              Call
+            </a>
+          ))}
         {phone && (
           <button type="button" onClick={() => openComposer(id, "sms")} className={pill}>
             <MessageSquareText aria-hidden className="size-4" />
@@ -211,6 +235,55 @@ function ContactActions({ id, phone, email }: { id: string; phone: string | null
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+
+      {choosing && href.call && (
+        <div role="group" aria-label={`Call ${name}`} className="flex flex-col gap-2 rounded-xl border bg-muted/50 p-3 text-sm">
+          {calling?.myCell ? (
+            <p>
+              Spiral OS rings your cell, {calling.myCell.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3")}. Answer it and you&apos;re connected to {firstName}, from Spiral
+              NY&apos;s number. The call is recorded and kept here.
+            </p>
+          ) : (
+            <p>Add your cell in Settings (Your alerts and signature) to call from Spiral NY&apos;s number: Spiral OS rings it first, then connects you.</p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {calling?.myCell && (
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() =>
+                  run(() => startCall({ personId: id }), {
+                    onOk: () => {
+                      setChoosing(false);
+                      toast.success("Ringing your phone", { description: `Answer it to be connected to ${firstName}.` });
+                    },
+                  })
+                }
+                className="rounded-full bg-primary px-3.5 py-1.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60"
+              >
+                Ring my phone
+              </button>
+            )}
+            <a
+              href={href.call}
+              onClick={() => {
+                setChoosing(false);
+                setAsking("call");
+              }}
+              className="rounded-full border bg-card px-3.5 py-1.5 text-sm font-semibold hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              Use this phone&apos;s app
+            </a>
+            <button
+              type="button"
+              onClick={() => setChoosing(false)}
+              className="rounded-full px-3 py-1.5 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              Not now
+            </button>
+          </div>
+        </div>
+      )}
 
       {asking && (
         <div role="group" aria-label={QUESTION[asking]} className="flex flex-wrap items-center gap-2 rounded-xl border bg-muted/50 p-3">

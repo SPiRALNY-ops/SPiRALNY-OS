@@ -274,7 +274,8 @@ async function sendOne(deps: DispatchDeps, row: Row): Promise<SendOutcome> {
 }
 
 /** A person's first message to a lead counts as the first contact, and moves a New lead along. */
-async function countAsContact(tx: Tx, row: Pick<Row, "person_id" | "sender_id" | "purpose" | "channel">) {
+/** A person on the team reached the lead (a message of theirs went, or a call of theirs connected). */
+export async function countAsContact(tx: Tx, row: Pick<Row, "person_id" | "sender_id" | "purpose"> & { channel: Row["channel"] | "call" }) {
   if (!row.person_id || !row.sender_id || row.purpose !== "conversation") return;
   const [p] = await tx.query<{ stage: string }>(
     `update spiral.people set first_contacted_at = coalesce(first_contacted_at, now()), last_contacted_at = now(), updated_at = now()

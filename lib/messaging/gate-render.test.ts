@@ -151,8 +151,18 @@ describe("settings and modes", () => {
       emailDailyCap: 1500,
       companyAddress: "",
       testAddresses: [],
+      calls: {
+        ringUserId: null,
+        ringSeconds: 25,
+        recordingNotice: "Thanks for calling SPiRALNY. This call may be recorded.",
+        outboundNotice: "This is a call from SPiRALNY. It may be recorded.",
+        voicemailGreeting: "Sorry we missed you. Please leave your name, number and a short message after the tone, and we'll call you back.",
+      },
     });
     expect(MessagingSettings.safeParse({ quietHours: { start: 20, end: 9 } }).success).toBe(false);
+    expect(MessagingSettings.safeParse({ calls: { ringSeconds: 5 } }).success).toBe(false);
+    // Settings saved before calls existed read with the call defaults.
+    expect(MessagingSettings.parse({ modes: { email: "live", sms: "outbox" } }).calls.ringSeconds).toBe(25);
     expect(MessagingSettings.safeParse({ emailDailyCap: 5000 }).success).toBe(false);
     expect(MessagingSettings.safeParse({ modes: { email: "everything", sms: "live" } }).success).toBe(false);
   });

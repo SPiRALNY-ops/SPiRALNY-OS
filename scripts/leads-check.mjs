@@ -29,6 +29,7 @@
  *     change, the contact form sent like a visitor would, a Welcome link opened, filled (photo too)
  *     and refused the second time, then Onboarding: approve (locally Google isn't connected, so it
  *     waits under "Needs a look"), decline, and every width.
+ * 10. Calls (only against localhost: it writes): Settings → Calls saves a change and puts it back.
  * And the browser saw no console errors, exceptions or failed requests. Exits 1 if anything fails.
  * PARTS=2 runs only some parts.
  */
@@ -38,7 +39,7 @@ import { launchChrome, sleep } from "./lib/chrome.mjs";
 const BASE = (process.env.BASE ?? "http://localhost:3000").replace(/\/$/, "");
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE);
 const WIDTHS = [360, 390, 768, 1024, 1280, 1440];
-const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7,8,9").split(",").map((s) => s.trim()));
+const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7,8,9,10").split(",").map((s) => s.trim()));
 const part = (n) => PARTS.has(String(n));
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -715,6 +716,24 @@ try {
     }
   } else if (part(9)) {
     console.log("SKIP  Forms and onboarding (it writes data): only runs against localhost");
+  }
+
+  // 10. Calls (writes, so only locally).
+  if (part(10) && LOCAL) {
+    await p.viewport(1280);
+    await open("/settings");
+    check("Settings has Calls, with what callers hear", await p.eval(`!!document.getElementById("calls") && document.querySelector("#notice-in")?.value.length > 10`));
+    const before = await p.eval(`document.querySelector("#ring-seconds").value`);
+    await choose("#ring-seconds", before === "30" ? "25" : "30");
+    await click("section:has(#calls) button", "Save changes");
+    check("a change to Calls is saved", await waitText("Saved"));
+    await open("/settings");
+    check("and stays after a reload", await p.eval(`document.querySelector("#ring-seconds").value === ${JSON.stringify(before === "30" ? "25" : "30")}`));
+    await choose("#ring-seconds", before);
+    await click("section:has(#calls) button", "Save changes");
+    await waitText("Saved");
+  } else if (part(10)) {
+    console.log("SKIP  Calls (it writes data): only runs against localhost");
   }
 
   // Cleanup: the test lead and the test template.

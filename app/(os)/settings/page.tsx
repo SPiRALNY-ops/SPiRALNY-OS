@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { AutomationsSection } from "@/components/settings/automations-section";
+import { CallsSection } from "@/components/settings/calls-section";
 import { FormsSection } from "@/components/settings/forms-section";
 import { FieldsSection } from "@/components/settings/fields-section";
 import { HighLevelSection } from "@/components/settings/highlevel-section";
@@ -26,6 +27,7 @@ import { ceilingFrom, effectiveModes, readSettings } from "@/lib/messaging/setti
 import { listAutomations } from "@/lib/automations/queries";
 import { ensureLibrary } from "@/lib/automations/server";
 import { ensureForms } from "@/lib/forms/server";
+import { voiceConfig, voiceUrl } from "@/lib/calls/server";
 import { listForms } from "@/lib/forms/store";
 
 export const metadata: Metadata = { title: "Settings" };
@@ -53,7 +55,7 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
   const db = await getDb();
   const e = env();
   await Promise.all([ensureLibrary(db), ensureForms(db)]);
-  const [settings, profile, templates, tags, fieldDefs, optOuts, highLevel, automations, forms] = await Promise.all([
+  const [settings, profile, templates, tags, fieldDefs, optOuts, highLevel, automations, forms, ringable] = await Promise.all([
     readSettings(db),
     readProfile(db, user.id),
     listTemplates(db),
@@ -63,7 +65,11 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
     highLevelStatus(db, { configured: Boolean(highLevelConfig()), storageReady: Boolean(storageFromEnv()) }),
     listAutomations(db),
     listForms(db),
+    db.query<{ user_id: string; name: string; cell_phone: string | null }>(
+      "select user_id, coalesce(full_name, email) as name, cell_phone from spiral.profiles where role in ('owner', 'team') order by lower(coalesce(full_name, email))",
+    ),
   ]);
+  const voice = voiceConfig();
   const modes = effectiveModes(ceilingFrom(e), settings);
   const manager = user.role === "owner" || user.role === "opslabs";
   return (
@@ -79,6 +85,12 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
       <HighLevelSection status={highLevel} canEdit={manager} labels={timeLabels(highLevel, e.TIMEZONE)} />
       <AutomationsSection automations={automations} canEdit={manager} sendingOff={modes.email === "outbox" && modes.sms === "outbox"} />
       <FormsSection forms={forms} />
+      <CallsSection
+        calls={settings.calls}
+        people={ringable.map((r) => ({ id: r.user_id, name: r.name, cell: r.cell_phone }))}
+        canEdit={manager}
+        status={{ ready: Boolean(voice), number: voice?.number ?? null, webhook: voice ? voiceUrl("") : null }}
+      />
       <ProfileSection profile={profile} email={user.email} />
       <TemplatesSection templates={templates} />
       <TagsSection tags={tags} canEdit={manager} />

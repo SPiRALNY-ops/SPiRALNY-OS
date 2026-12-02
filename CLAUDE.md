@@ -210,6 +210,27 @@ With Cache Components: anything that reads cookies, search params or the databas
   when HighLevel imported the same meeting. Files: `lib/storage` uses a private Supabase Storage bucket in production
   (`SUPABASE_SECRET_KEY` on the apikey header only; Storage's real error code is in the body). Data: `0014_public_forms.sql`
   (forms, form_submissions, form_hits; the WPForms table `form_entries` is Analytics'), `0015_onboarding.sql`.
+- Calls (Leads v2 R5): `lib/calls/` — a call is a message (channel "call") like HighLevel's; recordings and voicemails
+  are its attachments. In (`/api/webhooks/twilio/voice`, the number's "A call comes in" webhook): `startInboundCall`
+  (a new number becomes a lead through `personForPhone`, the same lock texts use; withheld numbers never do; a call is
+  `message.received`), the recording notice, then `<Dial>` rings the assignee's cell, else Settings' chosen person,
+  else every owner/team cell at once (`ringTargets`), recorded `record-from-answer-dual`, each phone screened
+  (`/screen`: press 1, because a phone's own voicemail answering counts as an answer); the Dial action (`/after`) ends
+  it (connected only when `DialBridged` isn't "false") or plays the voicemail greeting and `<Record>` (`/voicemail`
+  texts the team: missed call, voicemail length). Withheld callers ("anonymous", or keypad spellings like 266696687)
+  are never leads, and the team sees Spiral NY's number for them (error 13214 otherwise).
+  Out (click to call, `app/(os)/leads/call-actions.ts`): `mayCall` (calls follow the texting switch: never a real lead
+  from a test copy; your cell is needed) → a "call" message → Twilio rings your cell (`placeCall`, never retried) →
+  `/bridge` asks you to press 1 (so your own voicemail never calls the lead) → `/bridge-go` `<Dial>`s the lead from
+  `TWILIO_VOICE_NUMBER` with `/whisper` (the lead hears the outbound notice) → a connected call is
+  `countAsContact`. `<Dial timeout>` is the ring minus Twilio's own 5 seconds. Needs a paid Twilio account (a trial
+  blocks `<Record>`, `<Dial><Number>` and recording). `/status` follows your leg; `call_state`
+  (ringing, calling_you, calling_them, voicemail, ended) shows "Calling your phone…" in the conversation.
+  `/recording` queues each RE… once in `call_recordings`; `recordings.ts` downloads the MP3, keeps it (storage +
+  `message_attachments`), then deletes Twilio's copy. `/api/cron/calls` (every minute) keeps what failed and settles
+  calls Twilio never finished (a hang-up during the greeting is a missed call). Every voice webhook checks Twilio's
+  signature against APP_URL + path + query (`lib/calls/hooks.ts`). TwiML is built escaped in `twiml.ts`. Settings →
+  Calls: who rings, for how long, and the three things people hear (Marcel approves them). Data: `0016_calls.sql`.
 - `app/sign-in/` — Supabase email + password sign-in (team logins land on Leads, Marcel and OpsLabs on
   Analytics). `proxy.ts` refreshes the session (`getClaims`) and lets Server Action POSTs through when signed
   out (the action's own `requireUser()` redirects; a proxy redirect would hand the page HTML).

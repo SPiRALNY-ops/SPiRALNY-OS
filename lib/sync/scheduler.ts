@@ -24,8 +24,9 @@ const ONBOARDING_EVERY_MS = 60 * 1000;
  *    checks HighLevel for changes every 10 minutes (read-only) until Spiral NY cancels it;
  *  - and every 30 seconds ask /api/cron/automations, which starts and stops automation runs and
  *    takes their due steps (what they send goes through the outbox above);
- *  - every minute ask /api/cron/onboarding (approved agents' accounts) and /api/cron/calendar
- *    (Marcel's calendar: new, moved and canceled meetings).
+ *  - every minute ask /api/cron/onboarding (approved agents' accounts), /api/cron/calendar
+ *    (Marcel's calendar: new, moved and canceled meetings) and /api/cron/calls (recordings to keep,
+ *    calls Twilio never finished telling us about).
  * Asking repeatedly (instead of firing at one fixed minute) means a restart or
  * deploy at the wrong moment never skips a day.
  */
@@ -111,6 +112,7 @@ export function startScheduler(): void {
     try {
       await callSelf("/api/cron/onboarding", 120_000);
       await callSelf("/api/cron/calendar", 120_000);
+      await callSelf("/api/cron/calls", 120_000);
     } catch {
       // Tried again in a minute; the routes log real failures themselves.
     } finally {

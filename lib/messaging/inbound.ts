@@ -51,6 +51,41 @@ export async function unsuppress(tx: Tx, s: { channel: "email" | "sms" | "call";
 }
 
 /**
+ * The lead a phone number belongs to, made when it's new (origin "phone"). Takes a lock on the
+ * number first, so two texts or calls from a new number at the same moment make one lead.
+ */
+export async function personForPhone(tx: Tx, from: string): Promise<{ id: string; full_name: string | null; origin: string; removed_at: Date | null }> {
+  await tx.query("select pg_advisory_xact_lock(hashtext($1))", [`phone:${from}`]);
+  const stored = toStoredPhone(from);
+  let [person] = await tx.query<{ id: string; full_name: string | null; origin: string; removed_at: Date | null }>(
+    "select id, full_name, origin, removed_at from spiral.people where phone = $1 order by (origin = 'lead_sheet'), first_seen_at limit 1",
+    [stored],
+  );
+  if (!person) {
+    [person] = await tx.query(
+      `insert into spiral.people (phone, origin, source, stage, stage_changed_at, first_seen_at)
+       values ($1, 'phone', 'unknown', 'new', now(), now()) returning id, full_name, origin, removed_at`,
+      [stored],
+    );
+    await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, 'created', $2::jsonb)", [
+      person.id,
+      JSON.stringify({ via: "phone" }),
+    ]);
+    await emit(tx, { type: "lead.created", personId: person.id, data: { via: "phone" } });
+  } else if (person.origin === "lead_sheet") {
+    // Known only from the old lead sheet: texting Spiral NY puts them on the board.
+    await tx.query("update spiral.people set origin = 'phone', stage = 'new', stage_changed_at = now(), updated_at = now() where id = $1", [person.id]);
+    await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, 'created', $2::jsonb)", [
+      person.id,
+      JSON.stringify({ via: "phone" }),
+    ]);
+    await emit(tx, { type: "lead.created", personId: person.id, data: { via: "phone" } });
+  }
+
+  return person;
+}
+
+/**
  * Texts the team about a new message: the lead's assignee, or everyone with alerts on when nobody
  * is assigned. At most one alert per lead per person every 10 minutes, so a burst of texts is one
  * buzz, not five.
@@ -103,33 +138,7 @@ export async function receiveSms(db: Db, m: InboundSms, opts: { appUrl: string |
   return db.transaction(async (tx) => {
     const [dup] = await tx.query("select 1 from spiral.messages where provider = 'twilio' and provider_id = $1", [m.sid]);
     if (dup) return { status: "duplicate" };
-    // One lead per number, even when two texts from a new number arrive at the same moment.
-    await tx.query("select pg_advisory_xact_lock(hashtext($1))", [`phone:${from}`]);
-    const stored = toStoredPhone(from);
-    let [person] = await tx.query<{ id: string; full_name: string | null; origin: string; removed_at: Date | null }>(
-      "select id, full_name, origin, removed_at from spiral.people where phone = $1 order by (origin = 'lead_sheet'), first_seen_at limit 1",
-      [stored],
-    );
-    if (!person) {
-      [person] = await tx.query(
-        `insert into spiral.people (phone, origin, source, stage, stage_changed_at, first_seen_at)
-         values ($1, 'phone', 'unknown', 'new', now(), now()) returning id, full_name, origin, removed_at`,
-        [stored],
-      );
-      await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, 'created', $2::jsonb)", [
-        person.id,
-        JSON.stringify({ via: "phone" }),
-      ]);
-      await emit(tx, { type: "lead.created", personId: person.id, data: { via: "phone" } });
-    } else if (person.origin === "lead_sheet") {
-      // Known only from the old lead sheet: texting Spiral NY puts them on the board.
-      await tx.query("update spiral.people set origin = 'phone', stage = 'new', stage_changed_at = now(), updated_at = now() where id = $1", [person.id]);
-      await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, 'created', $2::jsonb)", [
-        person.id,
-        JSON.stringify({ via: "phone" }),
-      ]);
-      await emit(tx, { type: "lead.created", personId: person.id, data: { via: "phone" } });
-    }
+    const person = await personForPhone(tx, from);
 
     const [row] = await tx.query<{ id: string }>(
       `insert into spiral.messages (person_id, channel, direction, status, from_address, to_address, body_text, snippet, provider, provider_id, sent_at)

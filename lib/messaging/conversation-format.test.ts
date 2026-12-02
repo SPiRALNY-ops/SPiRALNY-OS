@@ -48,6 +48,14 @@ describe("the conversation", () => {
     expect(call("in", "voicemail")).toBe("Missed call, went to voicemail");
     expect(call("out", "voicemail")).toBe("Left a voicemail");
     expect(call("in", "busy")).toBe("Missed call (busy)");
+    // A call through Spiral NY's number that's still going says where it is; its result wins once known.
+    const live = (direction: "in" | "out", state: NonNullable<ConversationMessage["call"]>["state"]) => callLabel({ direction, call: { seconds: null, result: null, state } });
+    expect(live("out", "calling_you")).toBe("Calling your phone…");
+    expect(live("out", "calling_them")).toBe("Calling them…");
+    expect(live("in", "ringing")).toBe("Ringing the team…");
+    expect(live("in", "voicemail")).toBe("Leaving a voicemail…");
+    expect(live("out", "ended")).toBe("Call");
+    expect(callLabel({ direction: "in", call: { seconds: 0, result: "voicemail", state: "voicemail" } })).toBe("Missed call, went to voicemail");
     expect(call("out", "failed")).toBe("Call didn't go through");
     expect(call("in", "canceled")).toBe("Missed call (they hung up)");
     expect(call("out", null, 30)).toBe("Call, 30 s");

@@ -17,7 +17,7 @@ import * as fields from "@/lib/leads/custom-fields";
 import { queueMessage } from "@/lib/messaging/outbox";
 import { personalEmailHtml, personalEmailText } from "@/lib/messaging/render";
 import { sendNow } from "@/lib/messaging/server";
-import { MessagingSettings, normalizeAddress, writeSettings } from "@/lib/messaging/settings";
+import { readSettings, MessagingSettings, normalizeAddress, writeSettings } from "@/lib/messaging/settings";
 import type { MessageStatus } from "@/lib/messaging/types";
 
 const isManager = (u: User) => u.role === "owner" || u.role === "opslabs";
@@ -50,7 +50,11 @@ export async function saveSending(input: unknown): Promise<ActionResult> {
   if (bad.length) return { ok: false, error: `“${bad[0]}” isn't an email or a phone number.` };
   if (lines.length > 20) return { ok: false, error: "Keep the test list to 20 addresses." };
   if (p.data.quietEnd <= p.data.quietStart) return { ok: false, error: "Texts must be allowed for at least an hour a day." };
+  const db = await getDb();
+  // Everything this form doesn't change (the call settings) stays as it is.
+  const current = await readSettings(db);
   const parsed = MessagingSettings.safeParse({
+    ...current,
     modes: p.data.modes,
     paused: p.data.paused,
     quietHours: { start: p.data.quietStart, end: Math.min(p.data.quietEnd, 23) },
@@ -59,7 +63,32 @@ export async function saveSending(input: unknown): Promise<ActionResult> {
     testAddresses: lines.map((l) => normalizeAddress(l)!),
   });
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Something in that wasn't right." };
-  await writeSettings(await getDb(), user.id, parsed.data);
+  await writeSettings(db, user.id, parsed.data);
+  refresh();
+  return { ok: true };
+}
+
+const CallsInput = z.object({
+  ringUserId: z.uuid().nullable(),
+  ringSeconds: z.number().int().min(10).max(60),
+  recordingNotice: z.string().trim().min(10, "The recording notice is too short.").max(300),
+  outboundNotice: z.string().trim().min(10, "The notice for leads you call is too short.").max(300),
+  voicemailGreeting: z.string().trim().min(10, "The voicemail greeting is too short.").max(400),
+});
+
+/** Who calls to Spiral NY's number ring, and what callers and called leads hear (Marcel approves the words). */
+export async function saveCalls(input: unknown): Promise<ActionResult> {
+  const user = await signedIn();
+  if (!isManager(user)) return NOT_YOURS;
+  const p = parse(CallsInput, input);
+  if (!p.ok) return p;
+  const db = await getDb();
+  if (p.data.ringUserId) {
+    const [u] = await db.query<{ cell_phone: string | null }>("select cell_phone from spiral.profiles where user_id = $1 and role in ('owner', 'team')", [p.data.ringUserId]);
+    if (!u?.cell_phone) return { ok: false, error: "That person has no cell in Spiral OS yet: they add it under Your alerts and signature." };
+  }
+  const current = await readSettings(db);
+  await writeSettings(db, user.id, { ...current, calls: p.data });
   refresh();
   return { ok: true };
 }

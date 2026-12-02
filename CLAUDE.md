@@ -117,7 +117,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   hours prompt, drafts kept per lead and channel in `draft-store.ts`; full email in a sandboxed iframe with
   remote images off), `/inbox` (`components/inbox/`, list + conversation; sidebar unread count), `/settings`
   (`components/settings/`: sending switches, your alert cell and signature, templates, tags, lead fields,
-  opt-outs). Imports and syncs must never send: anything they do is emitted with `replay: false` (R3).
+  opt-outs). Imports and syncs must never start an automation: their events are emitted with `starts: false`.
 - HighLevel import (Leads v2 R2): read-only. `lib/sources/highlevel.ts` sends only GET plus POST `/contacts/search`
   (anything else throws `HighLevelRefused`), paces 8 a second (each parallel request takes its own slot), waits out a
   429, stops at 20,000 requests left today (`HighLevelBudgetError` → the run pauses until the window resets), and
@@ -151,6 +151,28 @@ With Cache Components: anything that reads cookies, search params or the databas
   before; a refused address fails at once (no retries).
   `lib/storage` = file bytes (`.data/files` locally; production returns null until Supabase Storage is added, and
   copies wait). Never stored: "Create your Password" or any field/answer named like a password, PIN or SSN.
+- Automations (Leads v2 R3): `lib/automations/`. An automation is a zod-checked JSON definition (`definition.ts`:
+  trigger event + match + optional condition, exits, `oncePerPerson`, `subjectKey`, steps: email, text, alert, wait
+  (minutes/hours/days keep the New York clock across DST; `at` = a time of day), before_appointment (minutes, negative
+  = after), if/else, tags, stage, task, end), compiled to a flat program; each run is pinned to its version. The 11 in
+  `library.ts` (wording copied from what HighLevel sent; Marcel approves before any is On) are kept in step with the
+  code by `syncLibrary` (new ones start Off; a changed definition publishes a new version). Events: `emit(tx, …)` in
+  the same transaction as the change (`events.ts`; people, forms, Leads mutations, tags, opt-outs, texts and mail in,
+  HighLevel replies); `starts: false` for imports and syncs; a run's own events carry `cause` + depth (an automation
+  never starts itself, chains stop at 3). `engine.ts`: `processEvents` (one at a time under a lease) stops runs whose
+  exit happened, re-times or ends appointment runs, and starts runs only from events at or after the automation was
+  switched to Test/On; `runDue` claims due runs (`for update skip locked` + a 2-minute `locked_until`), one transaction
+  per step, checks the exits again before every action, defers a stop-on-reply send 60 s if info@ wasn't read in the
+  last 90 s, skips a send past its `maxLateMinutes` ("missed"), and retries a failing step every 5 minutes, 3 times.
+  Emails and texts go through the outbox (`queueMessage`) as Spiral NY from info@, branded, with the address and an
+  unsubscribe link. Modes: Off, Test (logs "Would email …", changes nothing, sends nothing), On; switching ends runs
+  of the other kind. `/api/cron/automations` every 30 s from the scheduler; `/api/dev/automations` (dev only) runs a
+  tick or skips a lead's wait. UI: Settings → Automations (`automations-section.tsx`: Off/Test/On, On asks first;
+  owner/OpsLabs only), `/settings/automations/<key>` (steps in words, "Read the email" in the branded layout with
+  merge fields as labelled blanks from `preview.ts`, exits, runs with their step log), and the record's Automations
+  panel (what each does next; "Stop for this lead" asks first). Test runs leave no lead history. Data:
+  `0013_automations.sql` (automations, automation_versions, automation_events, automation_runs with one active run
+  per automation + person + subject, automation_run_log; lead_events `automation_started`/`automation_ended`).
 - `app/sign-in/` — Supabase email + password sign-in (team logins land on Leads, Marcel and OpsLabs on
   Analytics). `proxy.ts` refreshes the session (`getClaims`) and lets Server Action POSTs through when signed
   out (the action's own `requireUser()` redirects; a proxy redirect would hand the page HTML).
@@ -180,7 +202,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   connect. `scheduler.ts` (started by `instrumentation.ts` in production) asks `/api/cron/sync?when=due`
   every 10 minutes (once a day after 6 am New York), asks `?only=forms` every minute (`checkForms`: new form
   emails only, shares the lease, logs a run only when it stored something, so empty checks never clear the
-  Analytics cache), and warms the cache on start; `self.ts` calls the server's own `/api/cron/*` routes,
+  Analytics cache), asks `/api/cron/automations` every 30 seconds, and warms the cache on start; `self.ts` calls the server's own `/api/cron/*` routes,
   because cached work must run inside a request.
 - Speed: `lib/analytics/index.ts` caches views with `"use cache"`, keyed by range + New York day + data
   version (newest *finished* `sync_runs` time; running steps never clear the cache): `cachedView` per range,
@@ -207,6 +229,7 @@ With Cache Components: anything that reads cookies, search params or the databas
 - `npm run typecheck`, `npm run build`
 - `npm run ui:check` (Analytics) and `npm run ui:leads` (Leads, Inbox, Settings: every width and theme; the team's
   day end to end, Settings, a conversation and the Inbox, which write "UI check …" data, so only against
-  localhost; part 7 checks what HighLevel brought over, read-only) — real headless Chrome, no packages
+  localhost; part 7 checks what HighLevel brought over, read-only; part 8 walks an automation in Test mode and puts
+  it back) — real headless Chrome, no packages
 - `DATABASE_URL=… npm run db:migrate` — apply migrations to Supabase
 - `DATABASE_URL=… npm run grant -- <email> <owner|team|opslabs> ["Name"]` — give a Supabase Auth user access

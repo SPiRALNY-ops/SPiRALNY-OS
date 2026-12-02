@@ -4,6 +4,7 @@
  * opt-outs. Each change runs in one transaction; sending itself happens after it commits (the
  * caller sends a "send now" message straight away, see lib/messaging/server.ts sendNow).
  */
+import { emit } from "@/lib/automations/events";
 import type { Db } from "@/lib/db/types";
 import { formatE164, toE164 } from "@/lib/phone";
 import { clockLabel } from "@/lib/time";
@@ -494,6 +495,7 @@ export async function addTag(db: Db, actorId: string, input: { id: string; name:
         actorId,
         JSON.stringify({ tagId: tag.id, tag: tag.name }),
       ]);
+      await emit(tx, { type: "tag.added", personId: input.id, data: { tag: tag.name }, actorId });
     }
     return { ok: true, tagId: tag.id };
   });
@@ -512,6 +514,7 @@ export async function removeTag(db: Db, actorId: string, input: { id: string; ta
         actorId,
         JSON.stringify({ tagId: input.tagId, tag: gone.name }),
       ]);
+      await emit(tx, { type: "tag.removed", personId: input.id, data: { tag: gone.name }, actorId });
     }
     return { ok: true };
   });

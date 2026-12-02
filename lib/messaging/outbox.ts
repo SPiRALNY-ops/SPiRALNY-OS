@@ -14,6 +14,7 @@
  * to decide. Only failures that prove nothing was sent (rate limits, access not set up) are tried
  * again, a few times, later.
  */
+import { emit } from "@/lib/automations/events";
 import { randomUUID } from "node:crypto";
 import type { Db } from "@/lib/db/types";
 import { allowlist, effectiveModes, readSettings, type Ceiling } from "./settings";
@@ -273,14 +274,16 @@ async function sendOne(deps: DispatchDeps, row: Row): Promise<SendOutcome> {
 }
 
 /** A person's first message to a lead counts as the first contact, and moves a New lead along. */
-async function countAsContact(tx: Tx, row: Pick<Row, "person_id" | "sender_id" | "purpose">) {
+async function countAsContact(tx: Tx, row: Pick<Row, "person_id" | "sender_id" | "purpose" | "channel">) {
   if (!row.person_id || !row.sender_id || row.purpose !== "conversation") return;
   const [p] = await tx.query<{ stage: string }>(
     `update spiral.people set first_contacted_at = coalesce(first_contacted_at, now()), last_contacted_at = now(), updated_at = now()
       where id = $1 returning stage`,
     [row.person_id],
   );
+  await emit(tx, { type: "contact.made", personId: row.person_id, data: { channel: row.channel }, actorId: row.sender_id });
   if (p?.stage === "new") {
+    await emit(tx, { type: "stage.changed", personId: row.person_id, data: { from: "new", to: "contacted", reason: "message" }, actorId: row.sender_id });
     await tx.query("update spiral.people set stage = 'contacted', stage_changed_at = now() where id = $1", [row.person_id]);
     await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, $2, 'stage', $3::jsonb)", [
       row.person_id,
@@ -301,6 +304,8 @@ export async function suppress(
     [s.channel, s.address, s.reason, s.detail ?? null, s.actorId ?? null],
   );
   if (rows.length && s.personId) {
+    // Stops automations that stop on an opt-out (an imported opt-out never starts one).
+    await emit(tx, { type: "opted_out", personId: s.personId, data: { channel: s.channel, reason: s.reason }, actorId: s.actorId ?? null, starts: s.reason !== "imported" });
     await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, $2, 'opted_out', $3::jsonb)", [
       s.personId,
       s.actorId ?? null,
@@ -495,6 +500,6 @@ export async function applySmsStatus(
       await suppress(tx, { channel: "sms", address: m.to_address, reason: "stop", detail: "Twilio error 21610", personId: m.person_id });
     }
     // An unconfirmed text that Twilio now reports on did go out: it counts like any sent text.
-    if (forward && m.status === "unknown" && next !== "failed") await countAsContact(tx, m);
+    if (forward && m.status === "unknown" && next !== "failed") await countAsContact(tx, { ...m, channel: "sms" });
   });
 }

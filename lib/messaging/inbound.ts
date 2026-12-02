@@ -12,6 +12,7 @@
  * so they never count as a reply. Emails the team sends from Gmail itself are kept too, so the
  * conversation is whole.
  */
+import { emit } from "@/lib/automations/events";
 import type { Db } from "@/lib/db/types";
 import { isAutomatedSender, toE164, toStoredPhone } from "@/lib/phone";
 import { HistoryExpired, type GmailFullMessage, type Mailbox } from "@/lib/sources/gmail-workspace";
@@ -119,6 +120,7 @@ export async function receiveSms(db: Db, m: InboundSms, opts: { appUrl: string |
         person.id,
         JSON.stringify({ via: "phone" }),
       ]);
+      await emit(tx, { type: "lead.created", personId: person.id, data: { via: "phone" } });
     } else if (person.origin === "lead_sheet") {
       // Known only from the old lead sheet: texting Spiral NY puts them on the board.
       await tx.query("update spiral.people set origin = 'phone', stage = 'new', stage_changed_at = now(), updated_at = now() where id = $1", [person.id]);
@@ -126,6 +128,7 @@ export async function receiveSms(db: Db, m: InboundSms, opts: { appUrl: string |
         person.id,
         JSON.stringify({ via: "phone" }),
       ]);
+      await emit(tx, { type: "lead.created", personId: person.id, data: { via: "phone" } });
     }
 
     const [row] = await tx.query<{ id: string }>(
@@ -144,6 +147,8 @@ export async function receiveSms(db: Db, m: InboundSms, opts: { appUrl: string |
     }
 
     const intent = optOutIntent(m.optOutType, m.body);
+    // A text from them (not STOP or START) is a reply: automations that stop on a reply stop.
+    if (!intent && !m.optOutType) await emit(tx, { type: "message.received", personId: person.id, data: { channel: "sms", messageId: row.id } });
     if (intent === "stop") await suppress(tx, { channel: "sms", address: from, reason: "stop", detail: m.body.slice(0, 40), personId: person.id });
     if (intent === "start") await unsuppress(tx, { channel: "sms", address: from, personId: person.id, via: "text" });
     if (!intent && !m.optOutType && !person.removed_at) {
@@ -317,6 +322,8 @@ async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }
       ],
     );
     if (!row) return "skipped";
+    // Their reply (not an out-of-office) stops automations that stop on a reply.
+    if (!outgoing && !auto) await emit(tx, { type: "message.received", personId: person!.id, data: { channel: "email", messageId: row.id }, at });
     for (const a of read.attachments) {
       await tx.query(
         "insert into spiral.message_attachments (message_id, filename, content_type, size_bytes, provider_ref) values ($1, $2, $3, $4, $5)",

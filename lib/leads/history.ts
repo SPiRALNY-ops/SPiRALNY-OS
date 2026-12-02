@@ -97,6 +97,7 @@ function eventText(e: EventRow): { text: string; kind: HistoryItem["kind"] } | n
       if (d.reason === "message") return { text: `moved them from ${from} to ${to} with the first message`, kind: "stage" };
       if (d.reason === "highlevel") return { text: `moved them to ${to}${str(d.why) ? `: ${str(d.why)}` : " (from HighLevel)"}`, kind: "stage" };
       if (d.reason === "highlevel_message") return { text: `moved them from ${from} to ${to} with a message sent from HighLevel`, kind: "stage" };
+      if (d.reason === "automation") return { text: `moved them from ${from} to ${to} (automation “${str(d.automation) ?? ""}”)`, kind: "stage" };
       return { text: `moved them from ${from} to ${to}`, kind: "stage" };
     }
     case "field": {
@@ -132,7 +133,7 @@ function eventText(e: EventRow): { text: string; kind: HistoryItem["kind"] } | n
     case "note_deleted":
       return { text: "deleted a note", kind: "note" };
     case "task_added":
-      return { text: `added a task: ${str(d.title) ?? "a task"}`, kind: "task" };
+      return { text: `added a task: ${str(d.title) ?? "a task"}${str(d.automation) ? ` (automation “${str(d.automation)}”)` : ""}`, kind: "task" };
     case "task_done":
       return { text: `finished a task: ${str(d.title) ?? "a task"}`, kind: "task" };
     case "task_reopened":
@@ -142,7 +143,7 @@ function eventText(e: EventRow): { text: string; kind: HistoryItem["kind"] } | n
     case "assigned":
       return { text: str(d.toName) ? `assigned them to ${str(d.toName)}` : "took the assignment off", kind: "edit" };
     case "tag_added":
-      return { text: `tagged them “${str(d.tag) ?? "a tag"}”`, kind: "edit" };
+      return { text: `tagged them “${str(d.tag) ?? "a tag"}”${str(d.automation) ? ` (automation “${str(d.automation)}”)` : ""}`, kind: "edit" };
     case "tag_removed":
       return { text: `took off the tag “${str(d.tag) ?? "a tag"}”`, kind: "edit" };
     case "opted_out": {
@@ -163,6 +164,14 @@ function eventText(e: EventRow): { text: string; kind: HistoryItem["kind"] } | n
       const what = d.channel === "email" ? "emails" : d.channel === "call" ? "calls" : "texts";
       if (d.via === "highlevel") return { text: `started ${what} to them again (HighLevel no longer blocks them)`, kind: "edit" };
       return { text: d.via === "text" ? `started ${what} again (they texted START)` : `started ${what} to them again`, kind: "edit" };
+    }
+    case "automation_started":
+      return { text: `started the automation “${str(d.automation) ?? "an automation"}”`, kind: "other" };
+    case "automation_ended": {
+      const name = `“${str(d.automation) ?? "an automation"}”`;
+      if (d.status === "done") return { text: `finished the automation ${name}`, kind: "other" };
+      if (d.status === "failed") return { text: `stopped the automation ${name}: a step kept failing`, kind: "other" };
+      return { text: `stopped the automation ${name}${str(d.reason) ? `: ${str(d.reason)}` : ""}`, kind: "other" };
     }
     case "imported": {
       if (d.matched) return { text: "matched them with their HighLevel contact and added its history", kind: "other" };

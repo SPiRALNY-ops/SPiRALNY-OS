@@ -7,6 +7,7 @@
  *    (`edited_fields`) are never overwritten;
  *  - the first-seen date only moves earlier.
  */
+import { emit } from "@/lib/automations/events";
 import type { Db } from "@/lib/db/types";
 import type { Plan } from "@/lib/plans";
 
@@ -90,7 +91,12 @@ export async function upsertPerson(tx: Tx, p: PersonInput): Promise<string | nul
        returning id`,
       [p.fullName, email, phone, p.licenseNumber, stage, p.seenAt.toISOString(), p.origin, p.origin, setStage ? (p.plan ?? null) : null],
     );
-    if (row) return row.id;
+    if (row) {
+      // A new lead from the website may start automations; the old lead sheet never does.
+      await emit(tx, { type: "lead.created", personId: row.id, data: { via: p.origin }, at: p.seenAt, starts: p.origin === "website" });
+      if (stage === "signed") await emit(tx, { type: "stage.changed", personId: row.id, data: { from: null, to: "signed", reason: "signed_up" }, at: p.seenAt, starts: p.origin === "website" });
+      return row.id;
+    }
     // Someone else (Add lead, or a second sync) created them a moment ago: update that one instead.
     existing = await findPerson(tx, { email, phone });
     if (!existing) throw new Error("A person with this email exists but couldn't be read back.");
@@ -134,12 +140,15 @@ export async function upsertPerson(tx: Tx, p: PersonInput): Promise<string | nul
   if (stageClock) set.push("stage_changed_at = now()");
 
   await tx.query(`update spiral.people set ${set.join(", ")} where id = $1`, params);
+  const starts = p.origin === "website";
   for (const e of events) {
     await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, $2, $3::jsonb)", [
       existing.id,
       e.kind,
       JSON.stringify(e.data),
     ]);
+    if (e.kind === "created") await emit(tx, { type: "lead.created", personId: existing.id, data: { via: "website" }, at: p.seenAt, starts });
+    else await emit(tx, { type: "stage.changed", personId: existing.id, data: e.data, at: p.seenAt, starts });
   }
   return existing.id;
 }

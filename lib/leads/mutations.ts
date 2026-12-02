@@ -3,6 +3,7 @@
  * to the lead's history (spiral.lead_events) saying who did what. Inputs arrive already checked
  * (lib/leads/schemas.ts); the actor is the signed-in user's id.
  */
+import { emit } from "@/lib/automations/events";
 import type { Db } from "@/lib/db/types";
 import { findPerson } from "@/lib/people";
 import { writeMarker } from "@/lib/sync/lease";
@@ -85,6 +86,7 @@ export async function createLead(db: Db, actorId: string, input: CreateLeadInput
       id = row.id;
     }
     await event(tx, id, actorId, "created", { via: "manual" });
+    await emit(tx, { type: "lead.created", personId: id, data: { via: "manual" }, actorId });
     if (input.note) {
       const [note] = await tx.query<{ id: string }>(
         "insert into spiral.lead_notes (person_id, body, author_id) values ($1, $2, $3) returning id",
@@ -119,6 +121,7 @@ export async function moveStage(db: Db, actorId: string, input: { id: string; fr
       return { ok: false, code: "moved", error: `${who} moved this lead to ${stageLabel(now.stage)} a moment ago.` };
     }
     await event(tx, input.id, actorId, "stage", { from: input.from, to: input.to });
+    await emit(tx, { type: "stage.changed", personId: input.id, data: { from: input.from, to: input.to, reason: "hand" }, actorId });
     return { ok: true };
   });
 }
@@ -169,10 +172,12 @@ export async function logContact(
     );
     if (!p) return NOT_ON_BOARD;
     await event(tx, input.id, actorId, "contact", { channel: input.channel, outcome: input.outcome });
+    await emit(tx, { type: "contact.made", personId: input.id, data: { channel: input.channel, outcome: input.outcome }, actorId });
     // The first call, text or email moves a new lead along on its own.
     if (p.stage === "new") {
       await tx.query("update spiral.people set stage = 'contacted', stage_changed_at = now() where id = $1", [input.id]);
       await event(tx, input.id, actorId, "stage", { from: "new", to: "contacted", reason: "contact" });
+      await emit(tx, { type: "stage.changed", personId: input.id, data: { from: "new", to: "contacted", reason: "contact" }, actorId });
     }
     return { ok: true };
   });
@@ -294,7 +299,10 @@ export async function removeLead(db: Db, actorId: string, input: { id: string })
       `update spiral.people set removed_at = now(), removed_by = $2, updated_at = now() where id = $1 and ${ON_BOARD} returning id`,
       [input.id, actorId],
     );
-    if (rows.length) await event(tx, input.id, actorId, "removed");
+    if (rows.length) {
+      await event(tx, input.id, actorId, "removed");
+      await emit(tx, { type: "lead.removed", personId: input.id, actorId });
+    }
     return { ok: true };
   });
 }

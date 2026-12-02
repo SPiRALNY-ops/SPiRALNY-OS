@@ -1,8 +1,9 @@
 /**
  * What embedded Postgres can't show (it runs one transaction at a time): several servers sending
  * at once never send a message twice (FOR UPDATE SKIP LOCKED), two texts from a new number
- * arriving together make one lead (the advisory lock), and two servers starting a HighLevel
- * import together start one (a unique index on running runs). Runs only against a real, throwaway Postgres:
+ * arriving together make one lead (the advisory lock), two servers starting a HighLevel import
+ * together start one (a unique index on running runs), and three servers running automations at once
+ * start each run once and take each step once. Runs only against a real, throwaway Postgres:
  *
  *   TEST_DATABASE_URL=postgres://localhost:5499/spiral_test npm test
  *
@@ -12,6 +13,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openPostgres } from "@/lib/db/drivers";
 import { runMigrations } from "@/lib/db/migrate";
 import type { Db } from "@/lib/db/types";
+import { processEvents, runDue, setMode, syncLibrary, type EngineDeps } from "@/lib/automations/engine";
+import { emit } from "@/lib/automations/events";
 import { startRun } from "@/lib/highlevel/run";
 import { receiveSms } from "./inbound";
 import { dispatch, queueMessage, type DispatchDeps } from "./outbox";
@@ -102,5 +105,48 @@ describe.skipIf(!safe)("on a real Postgres", () => {
     const results = await Promise.all([receiveSms(b, text, { appUrl: null }), receiveSms(c, text, { appUrl: null })]);
     expect(results.map((r) => r.status).sort()).toEqual(["duplicate", "stored"]);
     expect(await a.query("select count(*)::int as n from spiral.messages where provider_id = 'SMtwice'")).toEqual([{ n: 1 }]);
+  });
+
+  it("three servers running automations at once start each run once and send each step once", async () => {
+    await syncLibrary(a, [
+      {
+        key: "race",
+        name: "Race",
+        description: "A test automation.",
+        definition: {
+          trigger: { event: "tag.added", match: { tag: "race" } },
+          exits: [],
+          oncePerPerson: true,
+          steps: [
+            { id: "hello", type: "email", subject: "Hello", body: "Hi {{first_name|there}}", maxLateMinutes: 60 },
+            { id: "tag", type: "add_tag", tag: "raced" },
+          ],
+        },
+      },
+    ]);
+    await setMode(a, "race", "on", null);
+    const people: string[] = [];
+    for (let i = 0; i < 30; i++) {
+      const [p] = await a.query<{ id: string }>("insert into spiral.people (email, origin) values ($1, 'manual') returning id", [`auto${i}@x.com`]);
+      people.push(p.id);
+      await a.transaction((tx) => emit(tx, { type: "tag.added", personId: p.id, data: { tag: "race" } }));
+      // The same event twice: still one run.
+      if (i % 5 === 0) await a.transaction((tx) => emit(tx, { type: "tag.added", personId: p.id, data: { tag: "race" } }));
+    }
+    const deps = (db: Db): EngineDeps => ({ db, timeZone: "America/New_York", appUrl: null, encryptionKey: null, mailFrom: "info@spiralny.com", mailboxConnected: false });
+    // Events: one server at a time (the others find the lease taken and come back next tick).
+    for (let round = 0; round < 5; round++) await Promise.all([processEvents(deps(a)), processEvents(deps(b)), processEvents(deps(c))]);
+    expect(await a.query("select count(*)::int as n from spiral.automation_events where processed_at is null")).toEqual([{ n: 0 }]);
+    expect(await a.query("select count(*)::int as n from spiral.automation_runs")).toEqual([{ n: 30 }]);
+    // Steps: all three at once, each claiming its own runs.
+    const done = await Promise.all([runDue(deps(a), { batch: 4 }), runDue(deps(b), { batch: 4 }), runDue(deps(c), { batch: 4 })]);
+    expect(done.reduce((n, r) => n + r.sent, 0)).toBe(30);
+    expect(done.filter((r) => r.claimed > 0).length).toBeGreaterThan(1);
+    expect(
+      await a.query("select count(*)::int as n from spiral.messages where subject = 'Hello' group by person_id having count(*) <> 1"),
+    ).toEqual([]);
+    expect(await a.query("select count(*)::int as n from spiral.messages where subject = 'Hello'")).toEqual([{ n: 30 }]);
+    expect(await a.query("select count(*)::int as n from spiral.automation_run_log where kind = 'sent'")).toEqual([{ n: 30 }]);
+    expect(await a.query("select count(*)::int as n from spiral.automation_runs where status = 'done'")).toEqual([{ n: 30 }]);
   });
 });

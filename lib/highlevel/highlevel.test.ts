@@ -47,7 +47,9 @@ import { currentRun, eventWindows, runSlice, startRun, stopRun, type ImportDeps 
 import { submissionAnswers } from "./store";
 import type { Ref } from "./types";
 
-const NOW = new Date("2026-12-02T15:00:00Z");
+// The real time (to the minute): runs stamp their markers with the database's own clock, so a
+// fixed date here would make the change check's window depend on when the tests run.
+const NOW = new Date(Math.floor(Date.now() / 60_000) * 60_000);
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString();
 const label = (iso: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" }).format(new Date(iso));
 

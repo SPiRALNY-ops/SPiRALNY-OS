@@ -4,6 +4,7 @@
  */
 import { todayIn } from "@/lib/analytics/range";
 import { upsertPerson } from "@/lib/people";
+import { emit } from "@/lib/automations/events";
 import { normalizePlan } from "@/lib/plans";
 import { getMessage, listMessageIds, readMessage } from "@/lib/sources/gmail";
 import { parseSpiralEntry } from "@/lib/sources/wpforms-email";
@@ -67,12 +68,13 @@ export async function syncForms(ctx: SyncContext): Promise<SourceResult> {
         plan: normalizePlan(entry.plan),
         origin: "website",
       });
-      await tx.query(
+      const inserted = await tx.query(
         `insert into spiral.form_entries
            (gmail_message_id, form_id, form_name, entry_id, entry_type, received_at, full_name, email, phone,
             license_number, plan, amount_cents, page_url, fields, person_id)
          values ($1, $2, $3, $4, $5, $6::timestamptz, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15)
-         on conflict (gmail_message_id) do nothing`,
+         on conflict (gmail_message_id) do nothing
+         returning id`,
         [
           message.id,
           entry.formId,
@@ -91,6 +93,15 @@ export async function syncForms(ctx: SyncContext): Promise<SourceResult> {
           personId,
         ],
       );
+      // A form filled on the website (finished or not) may start automations: welcome emails,
+      // "you didn't finish". Its own time, so an old entry read late never starts anything new.
+      if (inserted.length && personId)
+        await emit(tx, {
+          type: "form.submitted",
+          personId,
+          at: message.receivedAt,
+          data: { formId: entry.formId, formName: entry.formName, formKind: "signup", entryType: entry.entryType, plan: normalizePlan(entry.plan) },
+        });
     });
     written++;
     days.push(todayIn(config.timezone, message.receivedAt));

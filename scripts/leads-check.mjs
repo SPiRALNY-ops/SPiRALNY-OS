@@ -21,6 +21,10 @@
  *  7. HighLevel (read-only; needs people already brought over): Settings says what came across, the
  *     "Came in through: HighLevel" filter, and an imported lead's record (its history line, folded
  *     automated emails, calls, appointments, form answers) at every width. Never starts an import.
+ *  8. Automations (only against localhost: it writes): Settings lists them, On asks first, Test on
+ *     "100% benefits", a test lead tagged into it, what it would send (nothing is sent), the run on the
+ *     lead and on the automation's page at every width, and stopping it for the lead. Puts the
+ *     automation back the way it was.
  * And the browser saw no console errors, exceptions or failed requests. Exits 1 if anything fails.
  * PARTS=2 runs only some parts.
  */
@@ -29,7 +33,7 @@ import { launchChrome, sleep } from "./lib/chrome.mjs";
 const BASE = (process.env.BASE ?? "http://localhost:3000").replace(/\/$/, "");
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE);
 const WIDTHS = [360, 390, 768, 1024, 1280, 1440];
-const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7").split(",").map((s) => s.trim()));
+const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7,8").split(",").map((s) => s.trim()));
 const part = (n) => PARTS.has(String(n));
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -495,6 +499,111 @@ try {
         }
       }
     }
+  }
+
+  // 8. Automations (writes, so only locally).
+  if (part(8) && LOCAL) {
+    const KEY = "benefits_100";
+    const mode = `fieldset:has(input[name="mode-${KEY}"])`;
+    const autoName = `UI check auto ${stamp}`;
+    const dev = (body) => p.eval(`fetch("/api/dev/automations", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify(body))} }).then((r) => r.json())`);
+    await p.viewport(1280);
+    await open("/settings");
+    const listed = await p.eval(`document.querySelectorAll('section:has(#automations) fieldset').length`);
+    check("Settings lists the automations, each with Off, Test and On", listed >= 10, `${listed} switches`);
+    const before = await p.eval(`document.querySelector('${mode} input:checked')?.value ?? null`);
+    await click(`${mode} label`, "On");
+    check("switching one On asks first", await p.waitFor(`!!${find('[role="group"]', "This sends real emails and texts")}`, 4000));
+    await click('[role="group"] button', "Cancel");
+    check("and Cancel leaves it as it was", await p.eval(`document.querySelector('${mode} input:checked')?.value === ${JSON.stringify(before)}`));
+    if (before !== "test") {
+      await click(`${mode} label`, "Test");
+      check("Test switches it to testing", await waitText("“100% benefits” email is testing"));
+    }
+
+    // A test lead tagged into it.
+    await open("/leads");
+    await click("button", "Add lead");
+    await p.waitFor(`!!document.querySelector('#lead-name')`);
+    await type("#lead-name", autoName);
+    await type("#lead-email", `ui-check-auto-${stamp}@example.com`);
+    await click("button[type=submit]", "Add lead");
+    await p.waitFor(`/^\\/leads\\/[0-9a-f-]{36}$/.test(location.pathname)`, 20000);
+    const autoId = (await p.eval("location.pathname")).split("/")[2];
+    await open(`/leads/${autoId}`);
+    await click("button", "Add a tag");
+    await type(`#tag-${autoId}`, "100% benefits");
+    await p.press("Enter", "Enter");
+    await p.waitFor(`document.body.innerText.includes("tagged them “100% benefits”")`);
+    const tick = await dev({ kind: "tick" });
+    check("the tag starts the automation (the tick reads the event)", tick?.events?.started >= 1, JSON.stringify(tick?.events));
+    await open(`/leads/${autoId}`);
+    const panel = `document.querySelector('[aria-labelledby="automations-${autoId}"]')?.innerText ?? ""`;
+    const shown = await p.eval(panel);
+    check(
+      "the lead shows the automation, marked as a test, with what it does next",
+      shown.includes("“100% benefits” email") && shown.includes("Test: sends nothing") && shown.includes("Next: Email “Keep More of What You Earn"),
+      shown.replace(/\s+/g, " ").slice(0, 160),
+    );
+
+    // Past the one-minute wait: it would send the email, and sends nothing.
+    const skipped = await dev({ kind: "skip-wait", personId: autoId });
+    check("after the wait, the test run takes its step", skipped?.moved === 1 && skipped?.tick?.runs?.steps >= 1, JSON.stringify(skipped));
+    await open(`/leads/${autoId}`);
+    check("the next step is the tag a day later", (await p.eval(panel)).includes("Next: Add the tag “2025 campaign”"));
+    check("nothing was sent or kept in the conversation", await p.eval(`document.body.innerText.includes("No emails or texts yet")`));
+
+    // The automation's own page lists the run and its steps.
+    await open(`/settings/automations/${KEY}`);
+    const item = find("li", autoName);
+    check("the automation's page lists the test lead, in progress", await p.eval(`(${item})?.innerText.includes("In progress") && (${item})?.innerText.includes("Test")`));
+    await p.eval(`(${item})?.querySelector("summary")?.click()`);
+    check("its steps say what it would have sent", await p.eval(`(${item})?.innerText.includes("Would email “Keep More of What You Earn")`));
+    await click("summary", "Read the email");
+    const frame = `document.querySelector('iframe[title="The email as a lead gets it"]')`;
+    await p.waitFor(`!!${frame}?.contentDocument?.body?.innerText.includes("Success in real estate")`, 8000);
+    check(
+      "the whole email can be read before switching it on, its blanks labelled",
+      await p.eval(`(() => { const t = ${frame}?.contentDocument?.body?.innerText ?? ""; return t.includes("Sign Up Now") && t.includes("first name") && !t.includes("{{"); })()`),
+    );
+    for (const theme of ["light", "dark"]) {
+      await p.colorScheme(theme);
+      const failures = [];
+      for (const width of WIDTHS) {
+        await p.viewport(width);
+        for (const path of [`/settings/automations/${KEY}`, `/leads/${autoId}`]) {
+          await open(path);
+          const o = await p.eval(OVERFLOW);
+          const broken = await p.eval(BROKEN);
+          if (o.sideways > 0 || o.bad.length) failures.push(`${width} ${path}: sideways ${o.sideways}px ${o.bad.join(",")}`);
+          if (broken) failures.push(`${width} ${path}: ${broken} broken values`);
+        }
+      }
+      check(`${theme}: the automation's page and the lead's panel at every width, no sideways scroll`, failures.length === 0, failures.join(" | "));
+    }
+    await p.colorScheme("light");
+
+    // Stopping it for the lead.
+    await p.viewport(1280);
+    await open(`/leads/${autoId}`);
+    await click(`[aria-labelledby="automations-${autoId}"] button`, "Stop for this lead");
+    check("stopping asks first", await p.waitFor(`!!${find('[role="group"]', "Stop this test for them?")}`, 4000));
+    await click('[role="group"] button', "Stop it");
+    check("Stop it stops it, and the panel goes (a test leaves no history)", await p.waitFor(`!document.querySelector('[aria-labelledby="automations-${autoId}"]')`));
+
+    // Put things back.
+    await open("/settings");
+    if (before && before !== "test") {
+      await click(`${mode} label`, before === "on" ? "On" : "Off");
+      if (before === "on") await click('[role="group"] button', "Switch on");
+      await waitText(`“100% benefits” email is ${before === "on" ? "on" : "off"}`);
+    }
+    await open(`/leads/${autoId}`);
+    await click("button", "More actions");
+    await click('[role="menuitem"]', "Remove from Leads");
+    await waitText("was removed from Leads.");
+  } else if (part(8)) {
+    console.log("SKIP  Automations (it writes data): only runs against localhost");
   }
 
   // Cleanup: the test lead and the test template.

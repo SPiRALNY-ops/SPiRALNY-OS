@@ -5,6 +5,8 @@ import { getDb } from "@/lib/db";
 import type { Db } from "@/lib/db/types";
 import { env } from "@/lib/env";
 import { readMarker } from "@/lib/sync/lease";
+import { personRuns, type PersonRun } from "@/lib/automations/queries";
+import { momentIn } from "./moment";
 import { connections } from "@/lib/messaging/server";
 import { ceilingFrom } from "@/lib/messaging/settings";
 import type { Conversation } from "@/lib/messaging/view";
@@ -487,6 +489,15 @@ export async function conversationLead(id: string): Promise<{ id: string; name: 
     [id],
   );
   return row ? { id: row.id, name: displayName(row), stage: row.stage, assigned: row.assigned, done: row.done } : null;
+}
+
+/** Automations going on for this lead, with when and what comes next (worded in New York time). */
+export async function automationsFor(id: string): Promise<{ active: (PersonRun & { nextLabel: string | null })[]; earlier: number }> {
+  await connection();
+  const r = await personRuns(await getDb(), id);
+  const tz = env().TIMEZONE;
+  const now = new Date();
+  return { ...r, active: r.active.map((a) => ({ ...a, nextLabel: a.nextAt ? momentIn(new Date(a.nextAt), tz, now) : null })) };
 }
 
 /** The custom fields defined in Settings, with this lead's values. */

@@ -13,6 +13,7 @@
  *
  * Reads only: lib/sources/highlevel.ts refuses anything that could change HighLevel.
  */
+import { emit } from "@/lib/automations/events";
 import type { Db } from "@/lib/db/types";
 import { optOutIntent } from "@/lib/messaging/inbound";
 import { acquireLease, readMarker, releaseLease, renewLease, writeMarker } from "@/lib/sync/lease";
@@ -555,6 +556,7 @@ async function people(ctx: Ctx): Promise<boolean> {
       add(run.counts, "notes", await saveNotes(tx, r.personId, notes, team));
       const saved = await saveMessages(tx, r.personId, emails, team);
       add(run.counts, "emails", saved.length);
+      if (since) await repliesSeen(tx, r.personId, saved);
       await queueMessageFiles(tx, r.personId, emails, ref.locationId);
       if (existedBefore) for (const { m } of saved) if (m.direction === "out" && m.purpose === "conversation") await countImportedContact(tx, r.personId, m.at);
       await settleConversations(tx, [r.personId]);
@@ -563,6 +565,16 @@ async function people(ctx: Ctx): Promise<boolean> {
     run.progress = { done: (run.progress.done ?? 0) + 1, total: run.progress.total };
   }
   return false;
+}
+
+/**
+ * A reply seen in HighLevel (a change check, while both run side by side) still stops Spiral OS's
+ * automations that stop on a reply. It never starts one: an import never does.
+ */
+async function repliesSeen(tx: Pick<Db, "query">, personId: string, saved: { m: ImportedMessage }[]) {
+  for (const { m } of saved)
+    if (m.direction === "in" && !m.isAutoReply && m.channel !== "call")
+      await emit(tx, { type: "message.received", personId, data: { channel: m.channel, via: "highlevel" }, at: m.at, starts: false });
 }
 
 /** What an email adds to the facts: the team writing by hand, or them writing in. */
@@ -601,6 +613,7 @@ async function messages(ctx: Ctx): Promise<boolean> {
       for (const l of links) {
         const msgs = byContact.get(l.contact_id)!;
         const saved = await saveMessages(tx, l.person_id, msgs, team);
+        if (run.cursor.since) await repliesSeen(tx, l.person_id, saved);
         for (const { m } of saved) {
           add(run.counts, m.channel === "call" ? "calls" : "texts");
           if (l.existed && run.cursor.since && m.direction === "out" && m.purpose === "conversation") await countImportedContact(tx, l.person_id, m.at);

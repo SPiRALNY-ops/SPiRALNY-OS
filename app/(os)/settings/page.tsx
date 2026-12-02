@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { connection } from "next/server";
+import { AutomationsSection } from "@/components/settings/automations-section";
 import { FieldsSection } from "@/components/settings/fields-section";
 import { HighLevelSection } from "@/components/settings/highlevel-section";
 import { OptOutsSection } from "@/components/settings/opt-outs-section";
@@ -20,7 +21,9 @@ import { momentIn } from "@/lib/leads/moment";
 import { storageFromEnv } from "@/lib/storage";
 import { listOptOuts, listTemplates, readProfile } from "@/lib/messaging/admin";
 import { connections } from "@/lib/messaging/server";
-import { ceilingFrom, readSettings } from "@/lib/messaging/settings";
+import { ceilingFrom, effectiveModes, readSettings } from "@/lib/messaging/settings";
+import { listAutomations } from "@/lib/automations/queries";
+import { ensureLibrary } from "@/lib/automations/server";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -46,7 +49,8 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
   const optQ = (Array.isArray(sp.optq) ? sp.optq[0] : sp.optq) ?? "";
   const db = await getDb();
   const e = env();
-  const [settings, profile, templates, tags, fieldDefs, optOuts, highLevel] = await Promise.all([
+  await ensureLibrary(db);
+  const [settings, profile, templates, tags, fieldDefs, optOuts, highLevel, automations] = await Promise.all([
     readSettings(db),
     readProfile(db, user.id),
     listTemplates(db),
@@ -54,7 +58,9 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
     listFieldDefs(db, { archived: true }),
     listOptOuts(db, { q: optQ, limit: 100 }),
     highLevelStatus(db, { configured: Boolean(highLevelConfig()), storageReady: Boolean(storageFromEnv()) }),
+    listAutomations(db),
   ]);
+  const modes = effectiveModes(ceilingFrom(e), settings);
   const manager = user.role === "owner" || user.role === "opslabs";
   return (
     <div className="flex flex-col gap-12">
@@ -67,6 +73,7 @@ async function SettingsContent({ searchParams }: { searchParams: PageProps<"/set
         production={e.NODE_ENV === "production"}
       />
       <HighLevelSection status={highLevel} canEdit={manager} labels={timeLabels(highLevel, e.TIMEZONE)} />
+      <AutomationsSection automations={automations} canEdit={manager} sendingOff={modes.email === "outbox" && modes.sms === "outbox"} />
       <ProfileSection profile={profile} email={user.email} />
       <TemplatesSection templates={templates} />
       <TagsSection tags={tags} canEdit={manager} />

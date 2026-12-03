@@ -36,12 +36,13 @@ async function LeadsContent({ searchParams }: { searchParams: Promise<Record<str
     );
   }
   const view = parseLeadsParams(await searchParams);
+  const teamP = teamMembers();
   const [head, team, body] = await Promise.all([
     headline(),
-    teamMembers(),
+    teamP,
     view.view === "list"
-      ? Promise.all([listData(view.filters, user.id, view.sort, view.limit), stageCounts(view.filters, user.id)]).then(([data, counts]) => (
-          <LeadList data={data} view={view} stageCounts={counts} />
+      ? Promise.all([listData(view.filters, user.id, view.sort, view.limit), stageCounts(view.filters, user.id), teamP]).then(([data, counts, team]) => (
+          <LeadList data={data} view={view} stageCounts={counts} team={team} />
         ))
       : boardData(view.filters, user.id, view.limit).then((data) => <Board data={data} view={view} />),
   ]);

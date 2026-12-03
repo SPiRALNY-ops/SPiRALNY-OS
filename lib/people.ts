@@ -9,6 +9,7 @@
  */
 import { emit } from "@/lib/automations/events";
 import type { Db } from "@/lib/db/types";
+import { toE164 } from "@/lib/phone";
 import type { Plan } from "@/lib/plans";
 
 type Tx = Pick<Db, "query">;
@@ -81,6 +82,10 @@ export async function upsertPerson(tx: Tx, p: PersonInput): Promise<string | nul
   const phone = p.phone || null;
   if (!email && !phone) return null; // e.g. an abandoned form with no contact details
   const setStage = p.setStage ?? true;
+  // With no email, nothing unique stops two deliveries at once each adding the same number: take the
+  // same lock a text or call from that number takes (personForPhone), until this transaction ends.
+  const e164 = !email && phone ? toE164(phone) : null;
+  if (e164) await tx.query("select pg_advisory_xact_lock(hashtext($1))", [`phone:${e164}`]);
 
   let existing = await findPerson(tx, { email, phone });
   if (!existing) {

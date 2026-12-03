@@ -12,6 +12,7 @@ import { deleteRecording, recordingAudio, type VoiceAuth } from "@/lib/sources/t
 import { fileKey, type Storage } from "@/lib/storage";
 
 const BACKOFF_MIN = [1, 5, 15, 60];
+const CLAIM_MS = 10 * 60_000;
 
 export type RecordingDeps = { db: Db; storage: Storage | null; fetch: Fetch; voice: VoiceAuth | null; now?: () => Date };
 export type RecordingResult = { stored: number; deleted: number; failed: number };
@@ -20,10 +21,16 @@ export async function storeRecordings(deps: RecordingDeps, limit = 5): Promise<R
   const out: RecordingResult = { stored: 0, deleted: 0, failed: 0 };
   if (!deps.voice || !deps.storage) return out;
   const now = (deps.now ?? (() => new Date()))();
+  // Claimed (pushed 10 minutes ahead) in one statement, so the webhook's own try and the minute's
+  // tick never keep the same recording twice; a server that stops mid-way leaves it for later. Due by
+  // the database's clock too: a recording queued this very millisecond is due (JS has no microseconds).
   const due = await deps.db.query<{ recording_sid: string; message_id: string; kind: "call" | "voicemail"; status: string; attempts: number }>(
-    `select recording_sid, message_id, kind, status, attempts from spiral.call_recordings
-      where next_try_at <= $1 and (status = 'queued' or (status = 'stored' and not twilio_deleted)) order by created_at limit $2`,
-    [now.toISOString(), limit],
+    `with due as (
+       select recording_sid from spiral.call_recordings
+        where next_try_at <= greatest($1::timestamptz, now()) and (status = 'queued' or (status = 'stored' and not twilio_deleted)) order by created_at limit $2 for update skip locked)
+     update spiral.call_recordings r set next_try_at = $3 from due where r.recording_sid = due.recording_sid
+     returning r.recording_sid, r.message_id, r.kind, r.status, r.attempts`,
+    [now.toISOString(), limit, new Date(now.getTime() + CLAIM_MS).toISOString()],
   );
   for (const r of due) {
     try {

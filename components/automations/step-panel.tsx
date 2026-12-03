@@ -55,11 +55,14 @@ export function StepPanel({
         <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted">
           <Icon aria-hidden className="size-4" />
         </span>
+        {/* What kind of step, quietly; then the step in its own words, as the title. */}
         <div className="min-w-0">
-          <h2 id="panel-title" className="text-lg font-bold">
+          <p id="panel-kind" className="text-xs font-semibold text-muted-foreground">
             {stepTypeWords(s.type)}
+          </p>
+          <h2 id="panel-title" className="text-base leading-snug font-bold break-words">
+            {describeStep(s).text}
           </h2>
-          <p className={cn(hint, "break-words")}>{describeStep(s).text}</p>
         </div>
       </header>
       {problem && <p className="rounded-xl border border-bad px-3 py-2 text-sm font-semibold text-bad">{problem}</p>}

@@ -33,11 +33,15 @@ export async function POST(request: Request, ctx: RouteContext<"/api/forms/[slug
   if (data === "too-large") return json({ error: "That's too large to send. Use a photo under 10 MB." }, 413);
   if (data === "unreadable") return json({ error: "The form couldn't be read. Reload the page and try again." }, 400);
 
-  // A bot: thanked, and nothing kept.
+  // The hidden field people never see or fill: a bot. Thanked, and nothing kept.
   const honey = data.get(HONEYPOT);
   if (typeof honey === "string" && honey.trim()) return json({ ok: true });
+  // The page's time. Never a silent "thanks" for these: a person whose browser filled the form in a
+  // click can be quick, and a page from before a key change can't be read. They're asked to send
+  // again (a person can; a bot posting blind doesn't), and nothing is kept until then.
   const stamp = checkStamp(String(data.get("_t") ?? ""), key);
-  if (stamp === "fast" || stamp === "bad") return json({ ok: true });
+  if (stamp === "fast") return json({ error: "That was quick! Check your answers, then press Send again." }, 425);
+  if (stamp === "bad") return json({ error: "This page is out of date. Reload it and send the form again." }, 409);
   if (stamp === "stale") return json({ error: "This page was open for a long time. Reload it and send the form again." }, 409);
 
   // (Under `next dev` every try comes from this computer, so checks and tests aren't rate-limited there.)

@@ -173,6 +173,24 @@ export function readPayload(payload: GmailPayload | undefined): ReadMessage {
   return out;
 }
 
+/**
+ * The first address of a To/Cc list: '"Doe, Jane" <jane@x.com>, bo@y.com' -> Jane's (a comma inside
+ * quotes or angle brackets doesn't end an address).
+ */
+export function firstAddress(value: string | undefined): Address | null {
+  if (!value) return null;
+  let quoted = false;
+  let angle = 0;
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i];
+    if (c === '"' && value[i - 1] !== "\\") quoted = !quoted;
+    else if (!quoted && c === "<") angle++;
+    else if (!quoted && c === ">") angle = Math.max(0, angle - 1);
+    else if (!quoted && angle === 0 && c === ",") return parseAddress(value.slice(0, i));
+  }
+  return parseAddress(value);
+}
+
 /** "Jane Doe <jane@x.com>" -> { name: "Jane Doe", address: "jane@x.com" }; a bare address works too. */
 export function parseAddress(value: string | undefined): Address | null {
   if (!value) return null;

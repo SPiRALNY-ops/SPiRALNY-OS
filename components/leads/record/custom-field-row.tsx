@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { toast } from "sonner";
 import { setLeadCustomField } from "@/app/(os)/leads/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { LeadField } from "@/lib/leads/custom-fields";
 import { selectClass } from "../add-lead-dialog";
-import { holdRefresh, useLeadAction } from "../use-lead-action";
+import { useLeadAction } from "../use-lead-action";
 import { EditButton, NotKnown, Row } from "./details-panel";
+import { useInlineEdit } from "./inline-edit";
 
 function shown(f: LeadField): React.ReactNode {
   const v = f.value!;
@@ -27,15 +29,28 @@ function shown(f: LeadField): React.ReactNode {
 
 /** One custom field on a lead, edited in place like the other details (the input fits the field's kind). */
 export function CustomFieldRow({ id, field }: { id: string; field: LeadField }) {
-  const [editing, setEditing] = useState(false);
+  const { editing, open, close, formProps, triggerRef } = useInlineEdit(`${id}:fields.${field.key}`);
   const [problem, setProblem] = useState<string | null>(null);
   const { pending, run } = useLeadAction();
-  useEffect(() => (editing ? holdRefresh() : undefined), [editing]);
   const inputId = `field-${field.key}-${id}`;
+  const save = (value: string) => {
+    setProblem(null);
+    run(() => setLeadCustomField({ id, key: field.key, value }), {
+      onOk: () => {
+        close(false);
+        // A choice from a list saves as it's picked, so it can be taken back.
+        if (field.kind === "select" && value !== (field.value ?? ""))
+          toast.success(`${field.label}: ${value || "not known"}`, {
+            action: { label: "Undo", onClick: () => run(() => setLeadCustomField({ id, key: field.key, value: field.value ?? "" })) },
+          });
+      },
+      onError: (r) => setProblem(r.error),
+    });
+  };
 
   if (!editing) {
     return (
-      <Row label={field.label} action={<EditButton label={field.label} onClick={() => setEditing(true)} />}>
+      <Row label={field.label} edit={<EditButton ref={triggerRef} label={field.label} onClick={open} />}>
         {field.value ? shown(field) : <NotKnown />}
       </Row>
     );
@@ -44,21 +59,12 @@ export function CustomFieldRow({ id, field }: { id: string; field: LeadField }) 
     <div className="px-3 py-2.5">
       <dt className="sr-only">{field.label}</dt>
       <dd>
-        <form
-          className="flex flex-col gap-2"
-          action={(form) => {
-            setProblem(null);
-            run(() => setLeadCustomField({ id, key: field.key, value: String(form.get("value") ?? "") }), {
-              onOk: () => setEditing(false),
-              onError: (r) => setProblem(r.error),
-            });
-          }}
-        >
+        <form {...formProps} className="flex flex-col gap-2" action={(form) => save(String(form.get("value") ?? ""))}>
           <label htmlFor={inputId} className="text-sm text-muted-foreground">
             {field.label}
           </label>
           {field.kind === "select" ? (
-            <select id={inputId} name="value" defaultValue={field.value ?? ""} className={selectClass} autoFocus>
+            <select id={inputId} name="value" defaultValue={field.value ?? ""} className={selectClass} autoFocus disabled={pending} onChange={(e) => save(e.target.value)}>
               <option value="">Not known yet</option>
               {/* A choice since removed in Settings keeps showing until it's changed. */}
               {field.value && !field.options.includes(field.value) && <option value={field.value}>{field.value}</option>}
@@ -89,10 +95,12 @@ export function CustomFieldRow({ id, field }: { id: string; field: LeadField }) 
             </p>
           )}
           <div className="flex gap-2">
-            <Button type="submit" size="sm" disabled={pending}>
-              Save
-            </Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => (setEditing(false), setProblem(null))}>
+            {field.kind !== "select" && (
+              <Button type="submit" size="sm" disabled={pending}>
+                Save
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="outline" onClick={() => (close(), setProblem(null))}>
               Cancel
             </Button>
           </div>

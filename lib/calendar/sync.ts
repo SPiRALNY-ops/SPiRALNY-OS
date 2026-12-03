@@ -6,7 +6,8 @@
  * canceled (the meeting deleted, or the lead declined).
  *
  * The very first read fills in what's already there and starts nothing. When Google says to read
- * everything again (its 410), the rows are compared and only real changes are events. One read at
+ * everything again (its 410), the rows are compared and only real changes are events; a meeting
+ * still to come that the full read no longer lists was deleted meanwhile, and is canceled. One read at
  * a time (a lease); everything about one meeting is one transaction.
  */
 import { emit } from "@/lib/automations/events";
@@ -87,6 +88,9 @@ export async function syncCalendar(deps: CalendarDeps): Promise<CalendarResult> 
     // The first read ever only fills in; after that every change counts.
     const starts = !out.first;
     let pageToken: string | undefined;
+    // A full read after Google's 410 lists only the meetings that still exist: the ones it no longer
+    // has were deleted while the token was stale.
+    const stillThere = new Set<string>();
     for (let pages = 0; pages < 200; pages++) {
       const page = await deps.calendar.events(deps.calendarId, token ? { syncToken: token, pageToken } : { timeMin: new Date(now.getTime() - LOOKBACK_DAYS * 86400_000), pageToken });
       if (page === "gone") {
@@ -98,6 +102,7 @@ export async function syncCalendar(deps: CalendarDeps): Promise<CalendarResult> 
       }
       for (const e of page.items ?? []) {
         out.events++;
+        if (e.status !== "cancelled") stillThere.add(e.id);
         const r = await db.transaction((tx) => applyEvent(tx, e, starts, now));
         out.booked += r.booked;
         out.changed += r.changed;
@@ -107,6 +112,7 @@ export async function syncCalendar(deps: CalendarDeps): Promise<CalendarResult> 
         pageToken = page.nextPageToken;
         continue;
       }
+      if (out.status === "resynced") out.canceled += await cancelMissing(db, stillThere, now);
       if (page.nextSyncToken) await writeMarker(db, TOKEN, page.nextSyncToken);
       break;
     }
@@ -114,6 +120,24 @@ export async function syncCalendar(deps: CalendarDeps): Promise<CalendarResult> 
   } finally {
     await releaseLease(db, lease);
   }
+}
+
+/** After a complete full read: meetings still to come that the calendar no longer has are canceled. */
+async function cancelMissing(db: Db, stillThere: Set<string>, now: Date): Promise<number> {
+  const upcoming = await db.query<{ id: string; person_id: string; external_id: string }>(
+    "select id, person_id, external_id from spiral.appointments where source = 'google' and status <> 'canceled' and starts_at > $1",
+    [now.toISOString()],
+  );
+  let n = 0;
+  for (const a of upcoming) {
+    if (stillThere.has(a.external_id.split("|")[0])) continue;
+    await db.transaction(async (tx) => {
+      const rows = await tx.query("update spiral.appointments set status = 'canceled', updated_at = now() where id = $1 and status <> 'canceled' returning id", [a.id]);
+      if (rows.length) await emit(tx, { type: "appointment.canceled", personId: a.person_id, data: { appointmentId: a.id }, at: now });
+    });
+    n++;
+  }
+  return n;
 }
 
 type Counts = { booked: number; changed: number; canceled: number };

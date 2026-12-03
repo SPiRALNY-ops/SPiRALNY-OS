@@ -119,11 +119,22 @@ export async function approveOnboarding(db: Db, id: string, input: { googleEmail
   });
 }
 
-export async function declineOnboarding(db: Db, id: string, actorId: string): Promise<ActionResult> {
+/**
+ * Declines: nothing more is set up and the password's hash goes. Accounts already made stay (Spiral
+ * OS never deletes one): `made` lists them, so the team can remove them where they live.
+ */
+export async function declineOnboarding(db: Db, id: string, actorId: string): Promise<{ ok: true; made: string[] } | { ok: false; error: string }> {
   return db.transaction(async (tx) => {
-    const [o] = await tx.query<{ status: OnboardingStatus; person_id: string }>("select status, person_id from spiral.onboardings where id = $1 for update", [id]);
+    const [o] = await tx.query<{ status: OnboardingStatus; person_id: string; steps: Steps; google_email: string | null }>(
+      "select status, person_id, steps, google_email from spiral.onboardings where id = $1 for update",
+      [id],
+    );
     if (!o) return { ok: false, error: "That onboarding doesn't exist." };
     if (o.status !== "waiting" && o.status !== "needs_attention") return { ok: false, error: "This one can't be declined now." };
+    const made = [
+      ...(o.steps.google?.state === "done" && o.google_email ? [`their Google account ${o.google_email} (in the Google Admin console; it's a paid seat)`] : []),
+      ...(o.steps.wordpress?.state === "done" && !o.steps.wordpress.note?.includes("they already had one") ? [`their SPiRALNY Cloud login (in WordPress, Users)`] : []),
+    ];
     await tx.query(
       "update spiral.onboardings set status = 'declined', password_crypt = null, declined_by = $2, declined_at = now(), locked_until = null, updated_at = now() where id = $1",
       [id, actorId],
@@ -133,7 +144,7 @@ export async function declineOnboarding(db: Db, id: string, actorId: string): Pr
       actorId,
       JSON.stringify({ status: "declined" }),
     ]);
-    return { ok: true };
+    return { ok: true, made };
   });
 }
 
@@ -160,9 +171,14 @@ export async function retryOnboarding(db: Db, id: string, input: { googleEmail?:
 
 /** Hashes kept over 30 days without an approval are dropped: the agent gets a new link instead. */
 export async function forgetOldPasswords(db: Tx, now = new Date()): Promise<number> {
-  const rows = await db.query("update spiral.onboardings set password_crypt = null, updated_at = now() where password_crypt is not null and status = 'waiting' and created_at < $1 returning id", [
-    new Date(now.getTime() - 30 * 86400_000).toISOString(),
-  ]);
+  // Waiting for a yes, or stuck waiting on the team: after 30 days the hash goes either way (a set-up
+  // that's still going keeps it; Google takes it, and it's dropped, the moment the account is made).
+  const rows = await db.query(
+    "update spiral.onboardings set password_crypt = null, updated_at = now() where password_crypt is not null and status in ('waiting', 'needs_attention') and created_at < $1 returning id",
+    [
+      new Date(now.getTime() - 30 * 86400_000).toISOString(),
+    ],
+  );
   return rows.length;
 }
 

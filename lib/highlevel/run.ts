@@ -30,6 +30,7 @@ import {
   fieldTarget,
   messageFrom,
   placement,
+  reachedThem,
   reasonsFor,
   skippedKind,
   type Facts,
@@ -72,6 +73,10 @@ const OVERLAP_MS = 15 * 60_000;
 const BEGINNING = "2024-01-01";
 
 const FULL: Phase[] = ["reference", "contacts", "signals", "reasons", "people", "messages", "records", "files", "finish"];
+/** A file is tried this many times (10 minutes, then an hour apart) before it's given up on. */
+const FILE_TRIES = 3;
+/** Attempts for a file Spiral OS refused to read from: never tried again, even by a full read. */
+const FILE_REFUSED = 99;
 
 // ---------------------------------------------------------------------------------------------
 // Runs
@@ -117,20 +122,34 @@ async function startRunIn(db: Db, kind: RunKind, startedBy: string | null, opts:
     if (busy) return { ok: false, error: busy.status === "paused" ? "An import is paused; resume or stop it first." : "HighLevel is being read right now. Wait for it to finish." };
     let plan: Phase[] = kind === "preview" ? ["reference", "contacts", "signals", "reasons"] : FULL;
     let since: string | undefined;
+    let basis: string | undefined;
     if (kind === "import" && !opts.full) {
-      const [fresh] = await tx.query("select 1 from spiral.highlevel_runs where kind in ('preview', 'import', 'changes') and status = 'done' and finished_at > now() - make_interval(hours => $1)", [
-        PREVIEW_FRESH_HOURS,
-      ]);
-      if (fresh) plan = ["reference", "people", "messages", "records", "files", "finish"];
+      // The newest finished read, if it's recent and nothing started since has wiped what it found
+      // (a full read clears every contact's facts as its signals begin; a stopped one leaves them empty).
+      const [fresh] = await tx.query<{ basis: string | Date }>(
+        `select coalesce((r.cursor->>'basis')::timestamptz, r.started_at) as basis from spiral.highlevel_runs r
+          where r.kind in ('preview', 'import', 'changes') and r.status = 'done' and r.finished_at > now() - make_interval(hours => $1)
+            and not exists (select 1 from spiral.highlevel_runs later where later.started_at > r.started_at and later.status <> 'done'
+                              and later.cursor->'plan' ? 'signals' and later.cursor->>'since' is null)
+          order by r.started_at desc limit 1`,
+        [PREVIEW_FRESH_HOURS],
+      );
+      if (fresh) {
+        plan = ["reference", "people", "messages", "records", "files", "finish"];
+        basis = new Date(fresh.basis).toISOString();
+      }
     }
     if (kind === "changes") {
       const marker = await readMarker(tx, CHANGES_MARKER);
       if (!marker) return { ok: false, error: "Bring people over from HighLevel first." };
       since = new Date(Date.parse(marker) - OVERLAP_MS).toISOString();
     }
+    // A full read gives the files that gave up after passing failures another go.
+    if (kind === "import" && plan === FULL)
+      await tx.query(`update spiral.highlevel_file_queue set attempts = 0, retry_at = null where copied_at is null and attempts between 1 and ${FILE_TRIES}`);
     const [row] = await tx.query<{ id: number }>(
       "insert into spiral.highlevel_runs (kind, phase, cursor, started_by) values ($1, $2, $3::jsonb, $4) returning id",
-      [kind, plan[0], JSON.stringify({ plan, since }), startedBy],
+      [kind, plan[0], JSON.stringify({ plan, since, basis }), startedBy],
     );
     return { ok: true, runId: Number(row.id) };
   });
@@ -212,7 +231,8 @@ export async function runSlice(deps: ImportDeps, budgetMs: number): Promise<Slic
         }
       }
       if (!(await save(db, run))) break;
-      await renewLease(db, lease);
+      // A step that ran past the lease (a long wait on HighLevel): another server may hold it now.
+      if (!(await renewLease(db, lease))) break;
     }
     return { status: run.status, runId: run.id };
   } finally {
@@ -225,8 +245,8 @@ function advance(run: RunRow) {
   const i = plan.indexOf(run.phase ?? "reference");
   const next = plan[i + 1];
   // Paging state belongs to one phase.
-  const { ref, plan: p, since } = run.cursor;
-  run.cursor = { ref, plan: p, since };
+  const { ref, plan: p, since, basis } = run.cursor;
+  run.cursor = { ref, plan: p, since, basis };
   run.progress = {};
   if (next) run.phase = next;
   else {
@@ -367,7 +387,7 @@ async function signals(ctx: Ctx): Promise<boolean> {
       return false;
     }
     const events = await hl.calendarEvents({ calendarId: cals[cal], ...windows[win] });
-    for (const e of events) collect(facts, e.contactId, factsFromEvent(e, now));
+    for (const e of events) collect(facts, e.contactId, factsFromEvent(e, now, ctx.timeZone));
     await addFacts(db, facts);
     if (win + 1 < windows.length) run.cursor.win = win + 1;
     else {
@@ -543,6 +563,9 @@ async function people(ctx: Ctx): Promise<boolean> {
     let facts: Facts = row.facts ?? {};
     for (const m of emails) facts = { ...facts, ...mergeEmailFacts(facts, m) };
     const p = placement({ tags: row.tags, lastActivity: row.last_activity ? new Date(row.last_activity).toISOString() : null }, facts, row.opted_out, now, ctx.dayLabel);
+    // One contact that can't be saved (a value the database refuses, an email someone else holds)
+    // is noted and skipped; it never stops the import or the change checks after it.
+    try {
     await db.transaction(async (tx) => {
       const existedBefore = row.person_id
         ? Boolean((await tx.query("select 1 from spiral.people where id = $1 and created_at < $2", [row.person_id, new Date(run.started_at).toISOString()]))[0])
@@ -558,9 +581,13 @@ async function people(ctx: Ctx): Promise<boolean> {
       add(run.counts, "emails", saved.length);
       if (since) await repliesSeen(tx, r.personId, saved);
       await queueMessageFiles(tx, r.personId, emails, ref.locationId);
-      if (existedBefore) for (const { m } of saved) if (m.direction === "out" && m.purpose === "conversation") await countImportedContact(tx, r.personId, m.at);
+      if (existedBefore) for (const { m } of saved) if (reachedThem(m)) await countImportedContact(tx, r.personId, m.at);
       await settleConversations(tx, [r.personId]);
     });
+    } catch (e) {
+      add(run.counts, "failed");
+      console.error(`HighLevel import: contact ${row.contact_id} couldn't be saved:`, e);
+    }
     run.cursor.last = row.contact_id;
     run.progress = { done: (run.progress.done ?? 0) + 1, total: run.progress.total };
   }
@@ -583,6 +610,7 @@ function mergeEmailFacts(f: Facts, m: ImportedMessage): Facts {
   return {
     ...(add.firstOut && (!f.firstOut || add.firstOut < f.firstOut) ? { firstOut: add.firstOut } : {}),
     ...(add.lastOut && (!f.lastOut || add.lastOut > f.lastOut) ? { lastOut: add.lastOut } : {}),
+    ...(add.tried && (!f.tried || add.tried > f.tried) ? { tried: add.tried } : {}),
     ...(add.lastMail && (!f.lastMail || add.lastMail > f.lastMail) ? { lastMail: add.lastMail } : {}),
   };
 }
@@ -603,28 +631,31 @@ async function messages(ctx: Ctx): Promise<boolean> {
     byContact.set(raw.contactId, [...(byContact.get(raw.contactId) ?? []), m]);
   }
   if (byContact.size) {
-    await db.transaction(async (tx) => {
-      const links = await tx.query<{ contact_id: string; person_id: string; existed: boolean }>(
-        `select h.contact_id, h.person_id, (p.created_at < $2) as existed from spiral.highlevel_contacts h join spiral.people p on p.id = h.person_id
-          where h.contact_id = any($1::text[])`,
-        [[...byContact.keys()], new Date(run.started_at).toISOString()],
-      );
-      const team = await teamFor(tx, ref);
-      for (const l of links) {
+    const links = await db.query<{ contact_id: string; person_id: string; existed: boolean }>(
+      `select h.contact_id, h.person_id, (p.created_at < $2) as existed from spiral.highlevel_contacts h join spiral.people p on p.id = h.person_id
+        where h.contact_id = any($1::text[])`,
+      [[...byContact.keys()], new Date(run.started_at).toISOString()],
+    );
+    const team = await teamFor(db, ref);
+    // Each contact's messages in their own transaction: one that can't be saved is noted and skipped.
+    for (const l of links) {
+      try {
+        await db.transaction(async (tx) => {
         const msgs = byContact.get(l.contact_id)!;
         const saved = await saveMessages(tx, l.person_id, msgs, team);
         if (run.cursor.since) await repliesSeen(tx, l.person_id, saved);
         for (const { m } of saved) {
           add(run.counts, m.channel === "call" ? "calls" : "texts");
-          if (l.existed && run.cursor.since && m.direction === "out" && m.purpose === "conversation") await countImportedContact(tx, l.person_id, m.at);
+          if (l.existed && run.cursor.since && reachedThem(m)) await countImportedContact(tx, l.person_id, m.at);
         }
         await queueMessageFiles(tx, l.person_id, msgs, ref.locationId);
+        await settleConversations(tx, [l.person_id]);
+        });
+      } catch (e) {
+        add(run.counts, "failed");
+        console.error(`HighLevel import: messages for contact ${l.contact_id} couldn't be saved:`, e);
       }
-      await settleConversations(
-        tx,
-        links.map((l) => l.person_id),
-      );
-    });
+    }
   }
   run.progress = { done: (run.progress.done ?? 0) + r.messages.length, total: r.total };
   run.cursor.next = r.nextCursor;
@@ -661,7 +692,7 @@ async function records(ctx: Ctx): Promise<boolean> {
     await db.transaction(async (tx) => {
       for (const e of events) {
         const personId = e.contactId ? people.get(e.contactId) : undefined;
-        const startsAt = eventTime(e.startTime);
+        const startsAt = eventTime(e.startTime, ctx.timeZone);
         if (!personId || !startsAt) continue;
         const saved = await saveAppointment(tx, {
           externalId: e.id,
@@ -669,7 +700,7 @@ async function records(ctx: Ctx): Promise<boolean> {
           calendar: ref.calendars[cals[cal]] ?? null,
           title: e.title?.trim() || null,
           startsAt,
-          endsAt: eventTime(e.endTime),
+          endsAt: eventTime(e.endTime, ctx.timeZone),
           status: e.deleted ? "canceled" : appointmentStatus(e.appointmentStatus),
           location: e.address?.trim() || null,
           notes: [e.notes, e.description].map((x) => x?.trim()).filter(Boolean).join("\n\n") || null,
@@ -702,15 +733,21 @@ async function records(ctx: Ctx): Promise<boolean> {
 /** Copies queued files (form uploads, texted pictures) into Spiral OS's own storage. */
 async function files(ctx: Ctx): Promise<boolean> {
   const { run, db, hl, storage } = ctx;
-  const [{ n }] = await db.query<{ n: number }>("select count(*)::int as n from spiral.highlevel_file_queue where copied_at is null and attempts < 3");
-  if (!storage || n === 0) {
+  // Due now: not copied, not given up on, and not waiting out a recent failure.
+  const [{ n, due }] = await db.query<{ n: number; due: number }>(
+    `select count(*)::int as n, (count(*) filter (where retry_at is null or retry_at <= now()))::int as due
+       from spiral.highlevel_file_queue where copied_at is null and attempts < ${FILE_TRIES}`,
+  );
+  if (!storage || due === 0) {
     run.counts.filesWaiting = n;
     return true;
   }
-  if (!run.progress.total) run.progress = { done: 0, total: n };
+  if (!run.progress.total) run.progress = { done: 0, total: due };
   const [q] = await db.query<{ url: string; person_id: string | null; target: { type: "submission" | "message"; id: string; label: string } }>(
-    "select url, person_id, target from spiral.highlevel_file_queue where copied_at is null and attempts < 3 order by created_at, url limit 1",
+    `select url, person_id, target from spiral.highlevel_file_queue
+      where copied_at is null and attempts < ${FILE_TRIES} and (retry_at is null or retry_at <= now()) order by created_at, url limit 1`,
   );
+  if (!q) return true;
   try {
     const f = await hl.file(q.url);
     const id = randomUUID();
@@ -751,12 +788,16 @@ async function files(ctx: Ctx): Promise<boolean> {
     add(run.counts, "files");
   } catch (e) {
     if (e instanceof HighLevelAuthError || e instanceof HighLevelBudgetError) throw e;
-    // An address Spiral OS won't read from never will be: give up on it at once.
+    // An address Spiral OS won't read from never will be: given up on at once, for good (REFUSED).
+    // Anything else waits 10 minutes, then an hour, before its next try (a storage or network blip).
     const [row] = await db.query<{ attempts: number }>(
-      "update spiral.highlevel_file_queue set attempts = case when $3 then 3 else attempts + 1 end, error = $2 where url = $1 returning attempts",
+      `update spiral.highlevel_file_queue
+          set attempts = case when $3 then ${FILE_REFUSED} else attempts + 1 end, error = $2,
+              retry_at = now() + case attempts when 0 then interval '10 minutes' else interval '1 hour' end
+        where url = $1 returning attempts`,
       [q.url, (e as Error).message.slice(0, 300), e instanceof HighLevelRefused],
     );
-    if ((row?.attempts ?? 3) >= 3) add(run.counts, "filesFailed");
+    if ((row?.attempts ?? FILE_TRIES) >= FILE_TRIES) add(run.counts, "filesFailed");
   }
   run.progress = { done: (run.progress.done ?? 0) + 1, total: run.progress.total };
   return false;
@@ -782,7 +823,8 @@ async function fileName(tx: Pick<Db, "query">, q: { target: { type: string; id: 
 /** The run's last word: the marker the next change check starts from. */
 async function finish(ctx: Ctx): Promise<boolean> {
   const { run, db } = ctx;
-  if (run.kind !== "preview") await writeMarker(db, CHANGES_MARKER, new Date(run.started_at).toISOString());
+  // From when the facts were read: a reused check's start, else this run's own.
+  if (run.kind !== "preview") await writeMarker(db, CHANGES_MARKER, run.cursor.basis ?? new Date(run.started_at).toISOString());
   return true;
 }
 

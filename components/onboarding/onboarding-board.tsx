@@ -125,6 +125,12 @@ function Card({ o, connections }: { o: Item; connections: Connections }) {
   const editable = (o.status === "waiting" || (o.status === "needs_attention" && o.steps.google?.state !== "done")) && wantsGoogle;
   const cloudLogin = wantsGoogle ? email || "their new address" : (o.personalEmail ?? "their email");
   const done = o.status === "done";
+  // Accounts already made stay if it's declined (Spiral OS never deletes one).
+  const made = [
+    ...(o.steps.google?.state === "done" && o.googleEmail ? [`the Google account ${o.googleEmail}`] : []),
+    ...(o.steps.wordpress?.state === "done" && !o.steps.wordpress.note?.includes("they already had one") ? ["the SPiRALNY Cloud login"] : []),
+  ];
+  const andList = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : (xs[0] ?? ""));
 
   return (
     <li className="p-4 sm:p-5">
@@ -168,8 +174,10 @@ function Card({ o, connections }: { o: Item; connections: Connections }) {
       )}
 
       <div className="mt-4 border-t pt-3">
-        <p className="text-sm font-semibold">{done ? "What Spiral OS set up" : o.status === "declined" ? "Declined: nothing was set up" : "What Spiral OS sets up"}</p>
-        {o.status !== "declined" && (
+        <p className="text-sm font-semibold">
+          {done ? "What Spiral OS set up" : o.status === "declined" ? (made.length ? "Declined after some was set up" : "Declined: nothing was set up") : "What Spiral OS sets up"}
+        </p>
+        {(o.status !== "declined" || made.length > 0) && (
           <ul className="mt-2 flex flex-col gap-2 text-sm">
             {wantsGoogle && (
               <Step state={o.steps.google?.state}>
@@ -210,8 +218,21 @@ function Card({ o, connections }: { o: Item; connections: Connections }) {
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {declining ? (
             <div role="group" aria-label={`Decline ${o.name}`} className="flex flex-wrap items-center gap-2 text-sm">
-              <span>Decline? Nothing is set up, and their password&apos;s hash is deleted.</span>
-              <Button size="sm" disabled={pending} onClick={() => run(() => declineAction({ id: o.id }), { onOk: () => toast(`${o.name} declined`) })}>
+              <span>
+                {made.length
+                  ? `Decline? Nothing more is set up and their password's hash is deleted; ${andList(made)} stay${made.length === 1 ? "s" : ""} until you remove ${made.length === 1 ? "it" : "them"}.`
+                  : "Decline? Nothing is set up, and their password's hash is deleted."}
+              </span>
+              <Button
+                size="sm"
+                disabled={pending}
+                onClick={() =>
+                  run(() => declineAction({ id: o.id }), {
+                    onOk: (r) =>
+                      toast(`${o.name} declined`, r.made.length ? { description: `Remove ${andList(r.made)} yourself if they're not joining.`, duration: 12_000 } : undefined),
+                  })
+                }
+              >
                 Decline
               </Button>
               <Button size="sm" variant="outline" onClick={() => setDeclining(false)}>

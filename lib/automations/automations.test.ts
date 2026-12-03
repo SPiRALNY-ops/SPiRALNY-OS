@@ -502,6 +502,24 @@ describe("the runner", () => {
     expect(await db.query("select stage from spiral.people where id = $1", [id])).toEqual([{ stage: "new" }]);
   });
 
+  it("counts failures per step: one that went through after two tries leaves the next step its own three", async () => {
+    await syncLibrary(db, [
+      { key: "two_steps", name: "Two", description: "", definition: { trigger: { event: "tag.added", match: { tag: "go" } }, steps: [{ id: "t", type: "add_tag", tag: "ok" }, { id: "s", type: "stage", to: "contacted" }] } },
+    ]);
+    await mode("two_steps", "on");
+    await db.query(
+      `update spiral.automation_versions v set program = '[{"op":"step","step":{"id":"t","type":"add_tag","tag":"ok"}},{"op":"step","step":{"id":"s","type":"stage","to":"bogus"}}]'::jsonb
+        from spiral.automations a where a.id = v.automation_id and a.key = 'two_steps'`,
+    );
+    const id = await person();
+    await emit(db, { type: "tag.added", personId: id, data: { tag: "go" }, at: clock });
+    await processEvents(deps);
+    // As if the tag step had failed twice before going through now.
+    await db.query("update spiral.automation_runs set attempts = 2 where person_id = $1", [id]);
+    await runDue(deps, { budgetMs: 0 });
+    expect(await db.query("select status, attempts from spiral.automation_runs where person_id = $1", [id])).toEqual([{ status: "active", attempts: 1 }]);
+  });
+
   it("can be stopped by hand, and switching an automation Off stops its runs", async () => {
     await mode("unfinished_signup", "on");
     const a = await person({ plan: "100%" });

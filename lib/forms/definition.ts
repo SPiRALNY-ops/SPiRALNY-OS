@@ -85,6 +85,7 @@ export function formProblems(kind: FormKind, d: FormDefinition): string[] {
     if (f.type === "password" && kind !== "welcome") out.push("Only Welcome forms can ask for a password.");
     if (f.type === "sms_consent" && f.required) out.push("Texting consent can't be required: people must be able to send the form without it.");
     if (f.type === "password" && f.target) out.push("A password never goes on the lead's record.");
+    if (f.type === "password" && !f.required) out.push("The password has to be required: their Google account can't be made without it.");
     if (f.target && !targetFits(f.type, f.target)) out.push(`“${f.label}” can't fill ${FIELD_TARGETS.find((t) => t.key === f.target)?.label.toLowerCase()}.`);
   }
   const targets = d.fields.map((f) => f.target).filter(Boolean);

@@ -26,6 +26,7 @@ import {
   queueResend,
   readConversation,
   removeTag,
+  setDone,
   setOptOut,
   type SendContext,
   type SendInput,
@@ -394,6 +395,40 @@ describe("replies on the board (there's no separate Inbox)", () => {
     expect(await unreadConversations(db)).toBe(1);
   });
 
+  it("“need a reply”: their word is the last one, read or not, until someone answers or says no reply is needed", async () => {
+    // Both wrote; reading one doesn't answer it.
+    expect(await listed({ show: "reply" })).toEqual(["Jane Doe", "Sam Agent"]);
+    await markRead(db, ME, { id: sam });
+    expect(await listed({ show: "reply" })).toEqual(["Jane Doe", "Sam Agent"]);
+    // A reply from the team answers Jane; an automated email to Sam doesn't answer anyone.
+    await queueFromComposer(db, ME, input(), ctx());
+    await db.query(
+      `insert into spiral.messages (person_id, channel, direction, status, purpose, body_text, snippet, provider, sent_at, created_at)
+       values ($1, 'email', 'out', 'sent', 'automated', 'Reminder', 'Reminder', 'gmail', now(), now())`,
+      [sam],
+    );
+    expect(await listed({ show: "reply" })).toEqual(["Sam Agent"]);
+    // "No reply needed" (answered on the phone) until they write again.
+    await setDone(db, ME, { id: sam, done: true });
+    expect(await listed({ show: "reply" })).toEqual([]);
+    await db.query(
+      `insert into spiral.messages (person_id, channel, direction, status, body_text, snippet, provider, provider_id, sent_at, created_at)
+       values ($1, 'sms', 'in', 'received', 'One more thing', 'One more thing', 'twilio', 'c', now() + interval '1 minute', now() + interval '1 minute')`,
+      [sam],
+    );
+    expect(await listed({ show: "reply" })).toEqual(["Sam Agent"]);
+    // A missed call waits on a call back; an answered one doesn't.
+    await queueFromComposer(db, ME, input({ id: sam }), ctx());
+    await db.query(
+      `insert into spiral.messages (person_id, channel, direction, status, call_result, body_text, snippet, provider, provider_id, sent_at, created_at)
+       values ($1, 'call', 'in', 'received', 'no_answer', '', 'Call', 'twilio', 'CA1', now() + interval '2 minutes', now() + interval '2 minutes')`,
+      [sam],
+    );
+    expect(await listed({ show: "reply" })).toEqual(["Sam Agent"]);
+    await db.query("update spiral.messages set call_result = 'answered' where provider_id = 'CA1'");
+    expect(await listed({ show: "reply" })).toEqual([]);
+  });
+
   it("filters by tag, whatever its case (Settings, Tags links each count here)", async () => {
     expect(await addTag(db, ME, { id: sam, name: "Hot lead" })).toMatchObject({ ok: true });
     expect(await listed({ tag: "hot LEAD" })).toEqual(["Sam Agent"]);
@@ -427,10 +462,10 @@ describe("replies on the board (there's no separate Inbox)", () => {
     // With nothing but automated email, it's named for what it is.
     const [z] = await db.query<{ id: string }>("insert into spiral.people (email, origin) values ('z@x.com', 'highlevel') returning id");
     await db.query(
-      "insert into spiral.messages (person_id, channel, direction, status, purpose, body_text, snippet, provider, provider_id, sent_at) values ($1, 'email', 'out', 'sent', 'automated', 'Welcome', 'Welcome', 'highlevel', 'h2', now())",
+      "insert into spiral.messages (person_id, channel, direction, status, purpose, subject, body_text, snippet, provider, provider_id, sent_at) values ($1, 'email', 'out', 'sent', 'automated', '✅ Welcome to SPiRALNY', 'Hi , welcome', 'Hi , welcome', 'highlevel', 'h2', now())",
       [z.id],
     );
-    expect((await card(z.id)).lastMessage).toMatchObject({ by: "HighLevel", text: "Welcome" });
+    expect((await card(z.id)).lastMessage).toMatchObject({ by: null, automated: true, text: "✅ Welcome to SPiRALNY" });
     // Imported with no move since: how long they've been in the stage isn't known.
     expect((await card(z.id)).stageKnown).toBe(false);
     expect((await card(sam)).stageKnown).toBe(true);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CircleAlert, Laptop, Loader2, MousePointerClick } from "lucide-react";
 import { toast } from "sonner";
@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { TriggerEditor } from "./conditions";
 import { isMeetingEvent } from "./config";
 import { Flow, type Selection } from "./flow";
+import { FolderPicker } from "./folder-picker";
 import { RunList, StepLog, type LabeledRun } from "./history";
 import { StepPanel } from "./step-panel";
 import { TryIt } from "./try-it";
@@ -45,7 +46,6 @@ export function AutomationWorkspace({
   timeZone,
   companyAddress,
   savedLabel,
-  meetingsBooked,
 }: {
   summary: AutomationSummary;
   published: Definition | null;
@@ -58,7 +58,6 @@ export function AutomationWorkspace({
   timeZone: string;
   companyAddress: string;
   savedLabel: string | null;
-  meetingsBooked: number;
 }) {
   const router = useRouter();
   // What's published, kept here so a publish on this page becomes the new "nothing to save" at once.
@@ -68,6 +67,19 @@ export function AutomationWorkspace({
   const [selected, setSelected] = useState<Selection>(null);
   const [tab, setTab] = useState<TabKey>("builder");
   const [savedAt, setSavedAt] = useState(savedLabel);
+  // The change bar and the tabs stay pinned at the top while the page scrolls; the step panel sits
+  // just under them (their height, measured, is --pinned).
+  const root = useRef<HTMLDivElement>(null);
+  const pinned = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = pinned.current;
+    if (!el) return;
+    const set = () => root.current?.style.setProperty("--pinned", `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [busy, start] = useTransition();
   const baseline = saved ?? live;
   const dirty = !same(doc, baseline);
@@ -135,7 +147,7 @@ export function AutomationWorkspace({
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div ref={root} className="flex flex-col gap-5">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex items-start gap-1">
@@ -146,7 +158,7 @@ export function AutomationWorkspace({
               </span>
             )}
           </div>
-          <p className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+          <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
             {doc.folder && <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">{doc.folder}</span>}
             <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">
               {summary.unpublished ? "Never published" : `Version ${summary.version}`}
@@ -163,13 +175,14 @@ export function AutomationWorkspace({
             name={summary.name}
             mode={summary.mode}
             canEdit={canSwitch}
-            meetingsBooked={published?.trigger.event === "appointment.booked" ? meetingsBooked : 0}
           />
         )}
       </header>
 
+      {/* Pinned under the phone's top bar (the page itself scrolls). */}
+      <div ref={pinned} className="sticky top-14 z-20 -mx-1 flex flex-col gap-3 bg-background px-1 pt-2 lg:top-0">
       {hasDraft && (
-        <div className="sticky top-2 z-20 flex flex-col gap-3 rounded-2xl border bg-card p-3 shadow-lg sm:flex-row sm:items-center sm:justify-between sm:p-4" role="region" aria-label="Changes">
+        <div className="flex flex-col gap-3 rounded-2xl border bg-card p-3 shadow-lg sm:flex-row sm:items-center sm:justify-between sm:p-4" role="region" aria-label="Changes">
           <div className="min-w-0 text-sm">
             <p className="font-semibold">{dirty ? "Changes not saved yet." : `Draft saved ${savedAt ?? ""}. It isn't live until it's published.`}</p>
             {problems.length > 0 ? (
@@ -213,7 +226,6 @@ export function AutomationWorkspace({
         </div>
       )}
 
-      <div className="flex flex-col gap-6">
         <UnderlineTabs
           label="This automation"
           base={`automation-${summary.key}`}
@@ -227,10 +239,13 @@ export function AutomationWorkspace({
             { key: "log", label: "Every step taken" },
           ]}
         />
+      </div>
+
+      <div className="flex flex-col gap-6">
 
         {tab === "builder" && (
           <Panel base={`automation-${summary.key}`} tab="builder">
-          <div className="hidden gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] 3xl:grid-cols-[minmax(0,1fr)_minmax(0,32rem)]">
+          <div className="hidden gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] 2xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] 3xl:grid-cols-[minmax(0,1fr)_minmax(0,36rem)]">
             {/* The flow sits on a quiet canvas, so a short automation doesn't float in empty space. */}
             <div className="min-w-0 rounded-2xl border bg-muted/40 px-6 py-8">
               <Flow
@@ -245,7 +260,10 @@ export function AutomationWorkspace({
                 }}
               />
             </div>
-            <aside aria-label="The chosen step" className="sticky top-24 max-h-[calc(100svh-7rem)] self-start overflow-y-auto rounded-2xl border bg-card p-5">
+            <aside
+              aria-label="The chosen step"
+              className="sticky top-[calc(var(--pinned,4rem)+1rem)] max-h-[calc(100svh-var(--pinned,4rem)-2rem)] self-start overflow-y-auto rounded-2xl border bg-card p-5"
+            >
               {selected === "trigger" ? (
                 <section aria-labelledby="trigger-title" className="flex flex-col gap-4">
                   <h2 id="trigger-title" className="text-lg font-bold">
@@ -413,19 +431,7 @@ function SettingsTab({
           <label htmlFor="a-folder" className="text-sm font-semibold">
             Folder <span className="font-normal text-muted-foreground">(optional)</span>
           </label>
-          <input
-            id="a-folder"
-            list="a-folders"
-            value={doc.folder ?? ""}
-            maxLength={60}
-            onChange={(e) => setDoc((x) => ({ ...x, folder: e.target.value.trim() ? e.target.value : null }))}
-            className="h-9 rounded-md border border-input bg-card px-3 text-sm"
-          />
-          <datalist id="a-folders">
-            {folders.map((f) => (
-              <option key={f} value={f} />
-            ))}
-          </datalist>
+          <FolderPicker id="a-folder" value={doc.folder} folders={folders} onChange={(folder) => setDoc((x) => ({ ...x, folder: folder?.trim() ? folder : null }))} />
         </div>
         <p className="text-sm text-muted-foreground">
           {summary.source === "custom"

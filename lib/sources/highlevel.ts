@@ -214,7 +214,8 @@ export function highLevel(fetchFn: Fetch, cfg: HighLevelConfig, opts: HighLevelO
       let res: Response;
       try {
         requests++;
-        res = await fetchFn(url.toString(), { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body), signal: AbortSignal.timeout(timeoutMs) });
+        // Never follow a redirect: a POST /contacts/search must only ever reach that exact address.
+        res = await fetchFn(url.toString(), { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body), signal: AbortSignal.timeout(timeoutMs), redirect: "error" });
       } catch (error) {
         if (attempt >= 3) throw new Error(`HighLevel could not be reached: ${(error as Error).message}`);
         await sleep(1000 * 2 ** attempt);
@@ -226,7 +227,7 @@ export function highLevel(fetchFn: Fetch, cfg: HighLevelConfig, opts: HighLevelO
       dailyResetAt = res.headers.has("x-ratelimit-daily-reset") && Number.isFinite(reset) ? now() + reset : now() + 60 * 60_000;
       if (res.ok) {
         const text = await res.text();
-        return (text ? JSON.parse(text) : {}) as T;
+        return (text ? cleanStrings(JSON.parse(text)) : {}) as T;
       }
       const text = await res.text().catch(() => "");
       if (res.status === 401 || res.status === 403) throw new HighLevelAuthError(res.status, text);
@@ -347,8 +348,38 @@ export function highLevel(fetchFn: Fetch, cfg: HighLevelConfig, opts: HighLevelO
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (bytes.byteLength > MAX_FILE_BYTES) throw new Error("That file is over 25 MB.");
       const disposition = res.headers.get("content-disposition") ?? "";
-      const filename = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition)?.[1] ?? null;
-      return { bytes, contentType: (res.headers.get("content-type") ?? "application/octet-stream").split(";")[0].trim(), filename: filename ? decodeURIComponent(filename) : null };
+      return { bytes, contentType: (res.headers.get("content-type") ?? "application/octet-stream").split(";")[0].trim(), filename: dispositionName(disposition) };
     },
   };
+}
+
+/**
+ * Every string HighLevel sends, made safe to store: no NUL characters (Postgres refuses them in text)
+ * and no half of an emoji (a lone surrogate, which JSON in Postgres refuses).
+ */
+export function cleanStrings<T>(v: T): T {
+  if (typeof v === "string") return v.replace(/\u0000/g, "").toWellFormed() as T;
+  if (Array.isArray(v)) return v.map(cleanStrings) as T;
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanStrings(x)])) as T;
+  return v;
+}
+
+/**
+ * The file's name from a Content-Disposition header (RFC 6266): `filename*=UTF-8''…` is
+ * percent-encoded; a plain `filename="…"` is taken as written ("100% Benefits.pdf" stays so).
+ * Path parts and control characters are dropped.
+ */
+export function dispositionName(header: string): string | null {
+  const star = /filename\*\s*=\s*(?:UTF-8|utf-8)?'[^']*'([^;]+)/.exec(header)?.[1];
+  let name: string | null = null;
+  if (star) {
+    try {
+      name = decodeURIComponent(star.trim().replace(/^"|"$/g, ""));
+    } catch {
+      name = null;
+    }
+  }
+  if (!name) name = /filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]+))/i.exec(header)?.slice(1).find((x) => x !== undefined)?.replace(/\\(.)/g, "$1").trim() ?? null;
+  const clean = name?.split(/[\\/]/).pop()?.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  return clean || null;
 }

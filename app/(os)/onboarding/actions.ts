@@ -27,7 +27,7 @@ export async function approveAction(input: unknown): Promise<ActionResult> {
   return r;
 }
 
-export async function declineAction(input: unknown): Promise<ActionResult> {
+export async function declineAction(input: unknown): Promise<ActionResult<{ made: string[] }>> {
   const user = await requireUser();
   const p = parse(Id, input);
   if (!p.ok) return p;

@@ -13,6 +13,7 @@ import type { MessageStatus, Purpose } from "@/lib/messaging/types";
 import type { Stage } from "@/lib/people";
 import { toE164, toStoredPhone } from "@/lib/phone";
 import type { Plan } from "@/lib/plans";
+import { zonedInstant } from "@/lib/time";
 import { parseAddress } from "@/lib/sources/mime";
 import type { HlContact, HlCustomField, HlEvent, HlMessage } from "@/lib/sources/highlevel";
 import { AGENT_TAGS, DORMANT_DAYS, KEY_TAGS, type Reason } from "./rules";
@@ -162,8 +163,9 @@ export type Facts = {
   next?: string; // next upcoming appointment
   appt?: string; // latest appointment of any kind
   booked?: string; // HighLevel sent them an appointment confirmation (a meeting booked through Calendly or Cal.com)
-  firstOut?: string; // the team's first message or call by hand
+  firstOut?: string; // the team's first message or call by hand that reached them
   lastOut?: string;
+  tried?: string; // the team's latest try by hand that didn't (a failed text, a call nobody answered)
   lastIn?: string; // they texted or called (not a STOP reply)
   lastMail?: string; // they emailed (counts as activity, but email alone doesn't make a lead)
 };
@@ -178,11 +180,12 @@ export function mergeFacts(a: Facts, b: Facts): Facts {
     ...(a.welcome || b.welcome ? { welcome: true } : {}),
     ...(a.opp || b.opp ? { opp: !a.opp ? b.opp : !b.opp ? a.opp : a.opp.at >= b.opp.at ? a.opp : b.opp } : {}),
   };
-  const set = (k: "met" | "appt" | "booked" | "lastOut" | "lastIn" | "lastMail", v?: string) => v && (out[k] = v);
+  const set = (k: "met" | "appt" | "booked" | "lastOut" | "tried" | "lastIn" | "lastMail", v?: string) => v && (out[k] = v);
   set("met", max(a.met, b.met));
   set("appt", max(a.appt, b.appt));
   set("booked", max(a.booked, b.booked));
   set("lastOut", max(a.lastOut, b.lastOut));
+  set("tried", max(a.tried, b.tried));
   set("lastIn", max(a.lastIn, b.lastIn));
   set("lastMail", max(a.lastMail, b.lastMail));
   const firstOut = min(a.firstOut, b.firstOut);
@@ -194,7 +197,7 @@ export function mergeFacts(a: Facts, b: Facts): Facts {
 
 /** The latest moment anything real happened (HighLevel's own "last activity" counts too). */
 export function lastActivity(f: Facts, hlLastActivity?: string | null): string | null {
-  return [f.lastIn, f.lastMail, f.lastOut, f.met, f.appt, f.booked, f.next, f.opp?.at, hlLastActivity ?? undefined].reduce<string | undefined>((m, v) => max(m, v), undefined) ?? null;
+  return [f.lastIn, f.lastMail, f.lastOut, f.tried, f.met, f.appt, f.booked, f.next, f.opp?.at, hlLastActivity ?? undefined].reduce<string | undefined>((m, v) => max(m, v), undefined) ?? null;
 }
 
 
@@ -210,7 +213,7 @@ export function reasonsFor(c: Pick<HlContact, "tags">, f: Facts): Reason[] {
   if (f.opp) r.push("pipeline");
   if (tags.some((t) => KEY_TAGS.includes(t))) r.push("tag");
   if (f.lastIn) r.push("reached_out");
-  if (f.firstOut) r.push("by_hand");
+  if (f.firstOut || f.tried) r.push("by_hand");
   return r;
 }
 
@@ -271,15 +274,24 @@ export function appointmentStatus(raw: string | null | undefined): ApptStatus {
   }
 }
 
-/** HighLevel sends times as ISO text with an offset, or epoch milliseconds. */
-export function eventTime(v: string | number | undefined | null): Date | null {
+/**
+ * HighLevel sends times as ISO text with an offset, or epoch milliseconds. A time written without
+ * an offset ("2026-12-05 10:00:00") is the calendar's own clock, so it's read in Spiral NY's time
+ * zone, never the server's (UTC on Railway, which would move every meeting by hours).
+ */
+export function eventTime(v: string | number | undefined | null, timeZone = "America/New_York"): Date | null {
   if (v === undefined || v === null || v === "") return null;
+  const local = typeof v === "string" ? /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(v.trim()) : null;
+  if (local) {
+    const at = zonedInstant(local[1], Number(local[2]), Number(local[3]), timeZone);
+    return new Date(at.getTime() + Number(local[4] ?? 0) * 1000);
+  }
   const d = typeof v === "number" || /^\d+$/.test(String(v)) ? new Date(Number(v)) : new Date(String(v));
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-export function factsFromEvent(e: HlEvent, now: Date): Facts {
-  const start = eventTime(e.startTime);
+export function factsFromEvent(e: HlEvent, now: Date, timeZone?: string): Facts {
+  const start = eventTime(e.startTime, timeZone);
   if (!start || e.deleted) return {};
   const at = start.toISOString();
   const status = appointmentStatus(e.appointmentStatus);
@@ -441,9 +453,15 @@ export function factsFromMessage(m: ImportedMessage, stopReply: boolean): Facts 
     // Emails to Spiral NY alone don't make a lead (vendors and spam write in too).
     return m.channel === "email" ? { lastMail: at } : { lastIn: at };
   }
-  // The team's own messages and calls; automations and newsletters don't count.
-  return m.purpose === "conversation" ? { firstOut: at, lastOut: at } : {};
+  // The team's own messages and calls; automations and newsletters don't count. Only one that
+  // reached them is contact (as in Spiral OS: a connected call, a text or email that didn't fail).
+  if (m.purpose !== "conversation") return {};
+  return reachedThem(m) ? { firstOut: at, lastOut: at } : { tried: at };
 }
+
+/** A message or call the team sent by hand that reached the person: it counts as contact. */
+export const reachedThem = (m: Pick<ImportedMessage, "direction" | "purpose" | "status" | "channel" | "callResult">) =>
+  m.direction === "out" && m.purpose === "conversation" && m.status !== "failed" && (m.channel !== "call" || m.callResult === "answered");
 
 /** Whether an inbound HighLevel email counts as their reply (for "last contact" and unread replies). */
 export const isTheirReply = (m: ImportedMessage) => m.direction === "in" && !m.isAutoReply;

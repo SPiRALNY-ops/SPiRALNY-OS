@@ -15,7 +15,8 @@ import type { Mode } from "@/lib/automations/engine";
 import type { AutomationSummary } from "@/lib/automations/queries";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
-import { hint, Panel, Section } from "./section";
+import { FolderPicker } from "@/components/automations/folder-picker";
+import { hint, Section } from "./section";
 
 const MODES: { key: Mode; label: string }[] = [
   { key: "off", label: "Off" },
@@ -46,7 +47,6 @@ export function ModeSwitch({
   name,
   mode,
   canEdit,
-  meetingsBooked = 0,
   className,
 }: {
   automationKey: string;
@@ -54,11 +54,10 @@ export function ModeSwitch({
   mode: Mode;
   canEdit: boolean;
   className?: string;
-  /** For an automation started by a booked meeting: meetings already booked (offered on going live). */
-  meetingsBooked?: number;
 }) {
   const [asking, setAsking] = useState(false);
-  const [catchUp, setCatchUp] = useState(false);
+  // Going live with a meeting automation: the meetings already booked it could start for.
+  const [catchUp, setCatchUp] = useState(0);
   const { pending, run } = useLeadAction();
   // On is only ever confirmed by the "Switch on" button, never by choosing On a second time.
   const change = (m: Mode, confirmed = false) => {
@@ -70,7 +69,7 @@ export function ModeSwitch({
         toast.success(m === "on" ? `${name} is on` : m === "test" ? `${name} is testing` : `${name} is off`, {
           description: r.canceled ? `${r.canceled} ${r.canceled === 1 ? "run" : "runs"} in progress ended.` : undefined,
         });
-        setCatchUp(m !== "off" && meetingsBooked > 0);
+        setCatchUp(m !== "off" ? r.meetings : 0);
       },
     });
   };
@@ -84,10 +83,10 @@ export function ModeSwitch({
         manual
         options={MODES.map((m) => ({ key: m.key, label: m.label }))}
       />
-      {catchUp && (
+      {catchUp > 0 && (
         <div role="group" aria-label={`Start ${name} for meetings already booked`} className="flex max-w-xs flex-col gap-2 rounded-xl border bg-card p-3 text-sm sm:items-end sm:text-right">
           <p>
-            {meetingsBooked === 1 ? "1 meeting is" : `${meetingsBooked} meetings are`} already booked. Start it for {meetingsBooked === 1 ? "it" : "them"} too?
+            {catchUp === 1 ? "1 meeting is" : `${catchUp} meetings are`} already booked. Start it for {catchUp === 1 ? "it" : "them"} too?
             {mode === "test" ? " (Test sends nothing.)" : " Reminders whose time has passed are skipped."}
           </p>
           <div className="flex gap-2">
@@ -97,15 +96,16 @@ export function ModeSwitch({
               onClick={() =>
                 run(() => catchUpMeetingsAction({ key: automationKey }), {
                   onOk: (r) => {
-                    setCatchUp(false);
-                    toast.success(`Starting it for ${r.queued} ${r.queued === 1 ? "meeting" : "meetings"}`, { description: "Within half a minute; each lead's record shows it." });
+                    setCatchUp(0);
+                    if (r.queued) toast.success(`Starting it for ${r.queued} ${r.queued === 1 ? "meeting" : "meetings"}`, { description: "Within half a minute; each lead's record shows it." });
+                    else toast.success("Every booked meeting has it already");
                   },
                 })
               }
             >
               Start it for them
             </Button>
-            <Button size="sm" variant="outline" onClick={() => setCatchUp(false)}>
+            <Button size="sm" variant="outline" onClick={() => setCatchUp(0)}>
               Not now
             </Button>
           </div>
@@ -138,13 +138,11 @@ export function AutomationsSection({
   canEdit,
   sendingOff,
   folders,
-  meetingsBooked,
 }: {
   automations: AutomationSummary[];
   canEdit: boolean;
   sendingOff: boolean;
   folders: string[];
-  meetingsBooked: number;
 }) {
   const [creating, setCreating] = useState(false);
   const groups = new Map<string, AutomationSummary[]>();
@@ -180,11 +178,12 @@ export function AutomationsSection({
         </p>
       )}
       {creating && <NewAutomation folders={folders} onCancel={() => setCreating(false)} />}
-      {/* One list: a heading per folder, then a row per automation (the whole row opens it). */}
-      <Panel>
+      {/* A panel per folder, a row per automation (the whole row opens it); from 2xl the folders flow
+          into two columns, so each switch sits near its name. */}
+      <div className="2xl:columns-2 2xl:gap-6 [&>*]:mb-6 [&>*]:break-inside-avoid">
         {ordered.map(([folder, list], fi) => (
-          <section key={folder} aria-labelledby={`automation-folder-${fi}`}>
-            <h3 id={`automation-folder-${fi}`} className="flex items-baseline gap-2 border-b bg-muted/40 px-5 py-2 text-xs font-semibold [section:first-child>&]:rounded-t-2xl">
+          <section key={folder} aria-labelledby={`automation-folder-${fi}`} className="rounded-2xl border bg-card">
+            <h3 id={`automation-folder-${fi}`} className="flex items-baseline gap-2 border-b px-5 py-3 text-sm font-bold">
               {folder}
               <span className="font-normal text-muted-foreground tabular">{list.length}</span>
             </h3>
@@ -226,7 +225,6 @@ export function AutomationsSection({
                         name={a.name}
                         mode={a.mode}
                         canEdit={canEdit}
-                        meetingsBooked={a.definition.trigger?.event === "appointment.booked" ? meetingsBooked : 0}
                       />
                     )}
                     <ChevronRight aria-hidden className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 max-lg:hidden" />
@@ -236,7 +234,7 @@ export function AutomationsSection({
             </ul>
           </section>
         ))}
-      </Panel>
+      </div>
     </Section>
   );
 }
@@ -291,12 +289,7 @@ function NewAutomation({ folders, onCancel }: { folders: string[]; onCancel: () 
           <label htmlFor="new-a-folder" className="text-sm font-semibold">
             Folder <span className="font-normal text-muted-foreground">(optional)</span>
           </label>
-          <input id="new-a-folder" list="new-a-folders" value={folder} maxLength={60} onChange={(e) => setFolder(e.target.value)} className="h-9 rounded-md border border-input bg-card px-3 text-sm" />
-          <datalist id="new-a-folders">
-            {folders.map((f) => (
-              <option key={f} value={f} />
-            ))}
-          </datalist>
+          <FolderPicker id="new-a-folder" value={folder || null} folders={folders} onChange={(f) => setFolder(f ?? "")} />
         </div>
       </div>
       <p className={hint}>It starts with one email to write, Off and unpublished, so nothing runs until it&apos;s ready.</p>

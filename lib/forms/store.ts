@@ -148,12 +148,16 @@ export async function submitEntry(db: Db, storage: Storage | null, input: Submit
     const who = personFrom(d, values);
     let personId: string | null;
     if (input.link) {
-      const [p] = await tx.query<{ id: string }>("select id from spiral.people where id = $1 for update", [input.link.personId]);
+      // A lead the team removed from Leads isn't set up: their link no longer works.
+      const [p] = await tx.query<{ id: string }>("select id from spiral.people where id = $1 and removed_at is null for update", [input.link.personId]);
       if (!p) return { ok: false, reason: "unknown_person" } as const;
       personId = p.id;
-      // Only blanks are filled: the team's record stays as they keep it.
+      // Only blanks are filled: the team's record stays as they keep it. An email another record
+      // already has stays off this one (the set-up still uses it as their personal address).
       await tx.query(
-        `update spiral.people set full_name = coalesce(full_name, $2), email = coalesce(email, $3), phone = coalesce(phone, $4), updated_at = now() where id = $1`,
+        `update spiral.people set full_name = coalesce(full_name, $2), phone = coalesce(phone, $4), updated_at = now(),
+                email = coalesce(email, case when not exists (select 1 from spiral.people o where lower(o.email) = lower($3) and o.id <> $1) then $3 end)
+          where id = $1`,
         [personId, who.fullName, who.email, who.phone],
       );
     } else {

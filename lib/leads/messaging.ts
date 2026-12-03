@@ -104,8 +104,8 @@ function statusOf(m: MessageRow, now: Date, timeZone: string): { label: string; 
  * to the team and test sends aren't part of the conversation.
  */
 export async function readConversation(db: Tx, personId: string, viewerId: string, ctx: Omit<SendContext, "mailSender">): Promise<Conversation | null> {
-  const [person] = await db.query<{ id: string; full_name: string | null; email: string | null; phone: string | null; removed_at: Date | null; origin: string }>(
-    "select id, full_name, email, phone, removed_at, origin from spiral.people where id = $1",
+  const [person] = await db.query<{ id: string; full_name: string | null; email: string | null; phone: string | null; plan: Plan | null; removed_at: Date | null; origin: string }>(
+    "select id, full_name, email, phone, plan, removed_at, origin from spiral.people where id = $1",
     [personId],
   );
   if (!person || person.origin === "lead_sheet") return null;
@@ -195,7 +195,7 @@ export async function readConversation(db: Tx, personId: string, viewerId: strin
 
 async function composerInfo(
   db: Tx,
-  person: { id: string; full_name: string | null; email: string | null; phone: string | null },
+  person: { id: string; full_name: string | null; email: string | null; phone: string | null; plan: Plan | null },
   viewerId: string,
   ctx: Omit<SendContext, "mailSender">,
 ): Promise<ComposerInfo> {
@@ -203,7 +203,7 @@ async function composerInfo(
   const modes = effectiveModes(ctx.ceiling, settings);
   const e164 = toE164(person.phone);
   const addresses = [person.email?.toLowerCase(), e164].filter(Boolean) as string[];
-  const [sups, templates, [me], [last]] = await Promise.all([
+  const [sups, templates, [me], [last], [theirs]] = await Promise.all([
     addresses.length
       ? db.query<{ channel: Channel; reason: SuppressionReason; created_at: Date | string }>(
           "select channel, reason, created_at from spiral.suppressions where address = any($1::text[]) and channel in ('email', 'sms')",
@@ -213,11 +213,22 @@ async function composerInfo(
     db.query<ComposerTemplate>(
       "select id, name, channel, subject, body, format from spiral.message_templates where archived_at is null order by lower(name)",
     ),
-    db.query<{ email_signature: string | null }>("select email_signature from spiral.profiles where user_id = $1", [viewerId]),
+    db.query<{ email_signature: string | null; full_name: string | null; email: string | null }>(
+      "select email_signature, full_name, email from spiral.profiles where user_id = $1",
+      [viewerId],
+    ),
     db.query<{ id: string; subject: string | null }>(
       `select id, subject from spiral.messages
         where person_id = $1 and channel = 'email' and thread_key is not null and purpose = 'conversation'
           and (direction = 'in' or status in ('sent', 'delivered'))
+        order by coalesce(sent_at, created_at) desc limit 1`,
+      [person.id],
+    ),
+    // Their newest email with a subject (one HighLevel brought over has no thread to reply in): a new
+    // email starts as "Re:" of it, so answering them never needs a subject typed.
+    db.query<{ subject: string }>(
+      `select subject from spiral.messages
+        where person_id = $1 and channel = 'email' and direction = 'in' and not is_auto_reply and coalesce(subject, '') <> ''
         order by coalesce(sent_at, created_at) desc limit 1`,
       [person.id],
     ),
@@ -254,8 +265,13 @@ async function composerInfo(
     quietUntil: until ? { at: until.toISOString(), label: momentIn(until, ctx.timeZone, ctx.now) } : null,
     quietHours: settings.quietHours,
     reply: last ? { id: last.id, subject: last.subject ?? "(no subject)" } : null,
+    suggestedSubject: theirs ? reSubject(theirs.subject) : null,
     templates,
     signature: me?.email_signature ?? null,
+    merge: {
+      lead: { full_name: person.full_name, email: person.email, phone: person.phone, plan: person.plan },
+      sender: { name: me?.full_name ?? null, email: me?.email ?? null },
+    },
     timeZone: ctx.timeZone,
   };
 }

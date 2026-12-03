@@ -1,0 +1,246 @@
+"use client";
+
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Download, Tag, Trash2, UserRound, X } from "lucide-react";
+import { toast } from "sonner";
+import { bulkAssignLeads, bulkMoveStage, bulkRemoveLeads, bulkRestoreLeads, bulkTagLeads } from "@/app/(os)/leads/actions";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { STAGES, type ListSort, type Person, type Stage } from "@/lib/leads/types";
+import { cn } from "@/lib/utils";
+import { STAGE_MARKS } from "./stage-series";
+import { useLeadAction } from "./use-lead-action";
+
+/** What the bar needs to know about each row shown: to move it from its stage, and to undo. */
+export type Row = { id: string; name: string; stage: Stage; assignedId: string | null };
+
+type Ctx = { chosen: Set<string>; toggle: (id: string, on: boolean) => void; setAll: (on: boolean) => void; rows: Row[] };
+const Selection = createContext<Ctx | null>(null);
+
+/**
+ * Choosing leads in the list (a box on each row, one in the header for the page), and the bar that
+ * then acts on all of them: move, assign, tag, export, remove. Only rows on screen can be chosen; a
+ * filter or search that hides one leaves it out.
+ */
+export function SelectionProvider({ rows, team, sort, children }: { rows: Row[]; team: Person[]; sort: ListSort; children: React.ReactNode }) {
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const visible = useMemo(() => new Set(rows.map((r) => r.id)), [rows]);
+  const chosen = useMemo(() => new Set([...picked].filter((id) => visible.has(id))), [picked, visible]);
+  const ctx: Ctx = {
+    chosen,
+    rows,
+    toggle: (id, on) => setPicked((s) => (on ? new Set(s).add(id) : new Set([...s].filter((x) => x !== id)))),
+    setAll: (on) => setPicked(on ? new Set(rows.map((r) => r.id)) : new Set()),
+  };
+  return (
+    <Selection.Provider value={ctx}>
+      {children}
+      {chosen.size > 0 && <BulkBar rows={rows.filter((r) => chosen.has(r.id))} team={team} sort={sort} onDone={() => setPicked(new Set())} />}
+    </Selection.Provider>
+  );
+}
+
+const useSelection = () => useContext(Selection)!;
+
+const box = "size-4 cursor-pointer rounded accent-[var(--primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+
+/** A row's box (above the row's link, so ticking it never opens the lead). */
+export function RowCheck({ id, name, className }: { id: string; name: string; className?: string }) {
+  const { chosen, toggle } = useSelection();
+  return (
+    <span className={cn("relative z-10 inline-flex size-6 shrink-0 items-center justify-center", className)}>
+      <input type="checkbox" checked={chosen.has(id)} onChange={(e) => toggle(id, e.target.checked)} aria-label={`Choose ${name}`} className={box} />
+    </span>
+  );
+}
+
+/** The header's box: all on this page, none, or some (shown half-ticked). */
+export function PageCheck({ className }: { className?: string }) {
+  const { chosen, rows, setAll } = useSelection();
+  const ref = useRef<HTMLInputElement>(null);
+  const all = rows.length > 0 && chosen.size === rows.length;
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = chosen.size > 0 && !all;
+  }, [chosen.size, all]);
+  return (
+    <span className={cn("inline-flex size-6 items-center justify-center", className)}>
+      <input ref={ref} type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} aria-label={all ? "Choose none" : "Choose all on this page"} className={box} />
+    </span>
+  );
+}
+
+function BulkBar({ rows, team, sort, onDone }: { rows: Row[]; team: Person[]; sort: ListSort; onDone: () => void }) {
+  const { pending, run } = useLeadAction();
+  const { setAll } = useSelection();
+  const [confirming, setConfirming] = useState(false);
+  const [tag, setTag] = useState("");
+  const [tagOpen, setTagOpen] = useState(false);
+  const exportForm = useRef<HTMLFormElement>(null);
+  const n = rows.length;
+  const leads = (k: number) => (k === 1 ? "1 lead" : `${k} leads`);
+  const ids = rows.map((r) => r.id);
+
+  const said = (r: { done: number; skipped: number }, words: string) =>
+    `${words.replace("{n}", leads(r.done))}${r.skipped ? ` (${r.skipped} changed by someone else first, left as they are)` : ""}`;
+
+  const move = (to: Stage) => {
+    const items = rows.map((r) => ({ id: r.id, from: r.stage, to }));
+    run(() => bulkMoveStage({ items }), {
+      onOk: (r) => {
+        onDone();
+        const back = items.filter((i) => i.from !== i.to).map((i) => ({ id: i.id, from: i.to, to: i.from }));
+        toast.success(said(r, `Moved {n} to ${STAGES.find((s) => s.key === to)!.label}`), {
+          action: back.length ? { label: "Undo", onClick: () => run(() => bulkMoveStage({ items: back })) } : undefined,
+        });
+      },
+    });
+  };
+  const assignTo = (userId: string | null) => {
+    const before = rows.map((r) => ({ id: r.id, was: r.assignedId }));
+    run(() => bulkAssignLeads({ ids, userId }), {
+      onOk: (r) => {
+        onDone();
+        const who = userId ? (team.find((t) => t.id === userId)?.name ?? "them") : null;
+        toast.success(said(r, who ? `Assigned {n} to ${who}` : "{n} not assigned now"), {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              // Back to whoever each had: one change per person they had.
+              const groups = new Map<string | null, string[]>();
+              for (const b of before) groups.set(b.was, [...(groups.get(b.was) ?? []), b.id]);
+              for (const [was, group] of groups) run(() => bulkAssignLeads({ ids: group, userId: was }));
+            },
+          },
+        });
+      },
+    });
+  };
+  const addTag = () => {
+    const name = tag.trim();
+    if (!name) return;
+    run(() => bulkTagLeads({ ids, name }), {
+      onOk: (r) => {
+        setTag("");
+        setTagOpen(false);
+        onDone();
+        toast.success(said(r, `Tagged {n} “${name}”`));
+      },
+    });
+  };
+  const remove = () =>
+    run(() => bulkRemoveLeads({ ids }), {
+      onOk: () => {
+        setConfirming(false);
+        onDone();
+        toast.success(`Removed ${leads(n)} from Leads`, { action: { label: "Undo", onClick: () => run(() => bulkRestoreLeads({ ids })) } });
+      },
+    });
+
+  return (
+    <div
+      role="region"
+      aria-label={`${leads(n)} chosen`}
+      className="fixed inset-x-2 bottom-2 z-40 flex flex-wrap items-center gap-1.5 rounded-2xl border bg-popover p-2 text-sm shadow-lg sm:inset-x-auto sm:bottom-5 sm:left-1/2 sm:w-max sm:max-w-[calc(100vw-2rem)] sm:-translate-x-1/2 sm:pl-4 lg:ml-[116px] lg:rail:ml-8"
+    >
+      {confirming ? (
+        <>
+          <span className="px-1 font-semibold">Remove {leads(n)} from Leads?</span>
+          <span className="text-muted-foreground max-sm:hidden">Their history stays; Undo brings them back.</span>
+          <span className="ml-auto flex gap-1.5">
+            <Button type="button" size="sm" variant="destructive" disabled={pending} onClick={remove}>
+              Remove
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="px-1 font-semibold tabular" aria-live="polite">
+            {n} chosen
+          </span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" size="sm" variant="ghost" disabled={pending}>
+                Move to…
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top" className="w-56">
+              <DropdownMenuLabel className="text-xs text-muted-foreground">Move {leads(n)} to</DropdownMenuLabel>
+              {STAGES.map((s) => (
+                <DropdownMenuItem key={s.key} onSelect={() => move(s.key)}>
+                  <span aria-hidden className="size-2.5 rounded-full" style={{ background: STAGE_MARKS[s.key] }} />
+                  {s.label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" size="sm" variant="ghost" disabled={pending}>
+                <UserRound aria-hidden />
+                Assign…
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top" className="w-56">
+              <DropdownMenuLabel className="text-xs text-muted-foreground">Assign {leads(n)} to</DropdownMenuLabel>
+              {team.map((t) => (
+                <DropdownMenuItem key={t.id} onSelect={() => assignTo(t.id)}>
+                  {t.name}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => assignTo(null)}>Nobody</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Popover open={tagOpen} onOpenChange={setTagOpen}>
+            <PopoverTrigger asChild>
+              <Button type="button" size="sm" variant="ghost" disabled={pending}>
+                <Tag aria-hidden />
+                Tag…
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent side="top" align="start" className="w-72 p-3">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  addTag();
+                }}
+                className="flex flex-col gap-2"
+              >
+                <label htmlFor="bulk-tag" className="text-xs font-semibold">
+                  Tag {leads(n)}
+                </label>
+                <div className="flex gap-2">
+                  <Input id="bulk-tag" autoFocus value={tag} maxLength={60} onChange={(e) => setTag(e.target.value)} placeholder="Tag name" className="h-9" />
+                  <Button type="submit" size="sm" className="h-9" disabled={pending || !tag.trim()}>
+                    Add
+                  </Button>
+                </div>
+              </form>
+            </PopoverContent>
+          </Popover>
+          {/* A form post, so the spreadsheet downloads without leaving the page. */}
+          <form ref={exportForm} method="post" action="/api/leads/export" className="contents">
+            <input type="hidden" name="ids" value={ids.join(",")} />
+            <input type="hidden" name="sort" value={sort} />
+            <Button type="submit" size="sm" variant="ghost">
+              <Download aria-hidden />
+              Export
+            </Button>
+          </form>
+          <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setConfirming(true)}>
+            <Trash2 aria-hidden />
+            Remove…
+          </Button>
+          <Button type="button" size="icon-sm" variant="ghost" aria-label="Choose none" className="ml-auto" onClick={() => setAll(false)}>
+            <X aria-hidden />
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}

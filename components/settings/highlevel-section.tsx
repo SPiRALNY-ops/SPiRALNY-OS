@@ -220,8 +220,9 @@ function soFar(c: Counts): string | null {
     c.submissions ? plural(c.submissions, "form answer") : null,
     c.files ? plural(c.files, "file") : null,
   ].filter(Boolean) as string[];
-  if (!parts.length) return c.contacts ? `${plural(c.contacts, "contact")} read so far.` : null;
-  return `So far ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}.`;
+  const failed = c.failed ? ` ${plural(c.failed, "contact")} couldn't be saved and ${c.failed === 1 ? "was" : "were"} left in HighLevel.` : "";
+  if (!parts.length) return c.contacts ? `${plural(c.contacts, "contact")} read so far.${failed}` : failed.trim() || null;
+  return `So far ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}.${failed}`;
 }
 
 const list = (parts: string[]) => (parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : (parts[0] ?? ""));
@@ -370,13 +371,20 @@ function Imported({ status, run, canEdit, at, day }: { status: HighLevelStatus; 
         description={reread ? `Everything was last read again on ${day(run.finishedAt)}.` : "With their history, all marked read."}
       >
         <Figures rows={came} label="What came across" />
-        {(left || f.waiting > 0 || f.failed > 0) && (
+        {(left || f.waiting > 0 || f.failed > 0 || (c.failed ?? 0) > 0) && (
           <div className="flex flex-col gap-1.5 px-5 py-4 text-sm">
             {left && <p className="text-muted-foreground">Left in HighLevel: {left}. Instagram and Facebook conversations stay in those apps.</p>}
             {f.waiting > 0 && (
               <p className="text-muted-foreground">
                 {plural(f.waiting, "file")} {status.storageReady ? "still being copied" : "waiting for file storage on this server"} (Welcome-form photos, call
                 recordings, texted pictures).
+              </p>
+            )}
+            {(c.failed ?? 0) > 0 && (
+              <p className="flex items-start gap-1.5 text-bad">
+                <AlertCircle aria-hidden className="mt-0.5 size-4 shrink-0" />
+                {plural(c.failed!, "contact")} couldn&apos;t be saved and {c.failed === 1 ? "was" : "were"} left in HighLevel; reading everything again tries
+                {c.failed === 1 ? " it" : " them"} once more.
               </p>
             )}
             {f.failed > 0 && (

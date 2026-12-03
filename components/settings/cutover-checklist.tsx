@@ -6,6 +6,7 @@ import { CircleCheck, CircleDashed } from "lucide-react";
 import { toast } from "sonner";
 import { setLastMarketingAction, tickCutoverAction } from "@/app/(os)/settings/cutover-actions";
 import { useLeadAction } from "@/components/leads/use-lead-action";
+import { InfoTip } from "@/components/analytics/info-tip";
 import { Button } from "@/components/ui/button";
 import type { SideBySide, Stage } from "@/lib/cutover/status";
 import { cn } from "@/lib/utils";
@@ -53,7 +54,10 @@ export function CutoverChecklist({ stages, sideBySide: sbs, canTick, lastMarketi
                       <span className="sr-only">{i.done ? "Done: " : "Not yet: "}</span>
                       {i.title}
                     </p>
-                    <p className="mt-0.5 text-[13px] leading-snug break-words text-muted-foreground">{i.detail}</p>
+                    <p className="mt-0.5 text-[13px] leading-snug break-words text-muted-foreground">
+                      {i.detail}
+                      {i.tech && <InfoTip label={`How: ${i.title}`}>{i.tech}</InfoTip>}
+                    </p>
                     {i.note && <p className="mt-1 text-[13px] leading-snug break-words">{i.note}</p>}
                     {i.id === "marketing_wait" && <LastMarketing value={lastMarketing} canEdit={canTick} />}
                   </div>

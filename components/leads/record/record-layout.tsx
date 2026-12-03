@@ -36,6 +36,19 @@ export function RecordLayout({
   const [side, setSide] = useState<"about" | "activity">("about");
   // Text and Email in the header bring the conversation into view wherever it is.
   useEffect(() => onCompose(personId, () => setPane("conversation")), [personId]);
+  // "R" (when not typing) goes to the reply box, as in mail apps.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "r" || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName))) return;
+      if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+      e.preventDefault();
+      jumpToReply(personId, () => setPane("conversation"));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [personId]);
 
   const base = `lead-${personId}`;
   const panel = (key: Pane) => ({ role: "tabpanel" as const, id: panelId(base, key), "aria-labelledby": tabId(base, key) });
@@ -44,6 +57,17 @@ export function RecordLayout({
     // Exactly the window's height (under the phone's top bar): the header stays, each column scrolls
     // on its own, and on a phone the composer sits at the bottom of the screen.
     <div className="flex h-[calc(100dvh-3.5rem)] flex-col lg:h-dvh">
+      {/* For the keyboard: straight to the reply box, past the header, About and the messages. */}
+      <a
+        href={`#body-${personId}`}
+        onClick={(e) => {
+          e.preventDefault();
+          jumpToReply(personId, () => setPane("conversation"));
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-1/2 focus:z-50 focus:-translate-x-1/2 focus:rounded-full focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-primary-foreground"
+      >
+        Jump to the reply box (R)
+      </a>
       <div className="flex shrink-0 items-start gap-2 border-b bg-background py-2.5 pr-4 pl-2 sm:pr-6 sm:pl-3 lg:pl-4">
         <BackToLeads personId={personId} />
         <div className="min-w-0 flex-1">{header}</div>
@@ -63,7 +87,7 @@ export function RecordLayout({
         ]}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 p-3 sm:px-6 sm:py-4 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:p-6 xl:grid-cols-[280px_minmax(0,1fr)_320px] 2xl:grid-cols-[300px_minmax(0,1fr)_360px] 3xl:grid-cols-[minmax(380px,1fr)_minmax(0,2.4fr)_minmax(440px,1.2fr)]">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 p-3 sm:px-6 sm:py-4 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:p-6 xl:grid-cols-[296px_minmax(0,1fr)_300px] 2xl:grid-cols-[320px_minmax(0,1fr)_360px] 3xl:grid-cols-[minmax(380px,1fr)_minmax(0,2.4fr)_minmax(440px,1.2fr)]">
         <section
           {...panel("about")}
           className={cn("flex min-h-0 flex-col lg:order-2 xl:order-1", pane !== "about" && "max-lg:hidden", side !== "about" && "lg:max-xl:hidden")}
@@ -92,10 +116,23 @@ export function RecordLayout({
   );
 }
 
-/** Between 1024 and 1279 the right column holds About or Activity; this switches it. */
+/** Focuses the reply box (after showing the conversation, on narrower screens). */
+function jumpToReply(personId: string, show: () => void) {
+  show();
+  setTimeout(() => {
+    const box = document.getElementById(`body-${personId}`);
+    box?.scrollIntoView({ block: "nearest" });
+    box?.focus({ preventScroll: true });
+  }, 30);
+}
+
+/**
+ * Between 1024 and 1279 the right column holds About or Activity; this switches it. Drawn like the
+ * phone's tabs (an underline), since that's what it is; the buttons say which is showing.
+ */
 function SideSwitch({ side, onChange }: { side: "about" | "activity"; onChange: (s: "about" | "activity") => void }) {
   return (
-    <div role="group" aria-label="Right column" className="mb-3 hidden gap-1 rounded-full bg-muted p-0.5 lg:max-xl:flex">
+    <div role="group" aria-label="Right column" className="mb-2 hidden gap-5 border-b lg:max-xl:flex">
       {(["about", "activity"] as const).map((k) => (
         <button
           key={k}
@@ -103,8 +140,8 @@ function SideSwitch({ side, onChange }: { side: "about" | "activity"; onChange: 
           aria-pressed={side === k}
           onClick={() => onChange(k)}
           className={cn(
-            "h-8 flex-1 rounded-full text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-            side === k ? "bg-card font-semibold text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+            "-mb-px h-9 border-b-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+            side === k ? "border-brand font-semibold text-foreground" : "border-transparent font-medium text-muted-foreground hover:text-foreground",
           )}
         >
           {k === "about" ? "About" : "Tasks and notes"}

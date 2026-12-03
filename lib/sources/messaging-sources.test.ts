@@ -234,6 +234,13 @@ describe("Gmail mailbox client", () => {
     });
     expect(await gmailMailbox(f.fn, tokens).messagesAddedSince("100")).toEqual({ ids: ["a", "b", "c"], historyId: "205" });
 
+    // More pages than one read takes: next time starts after the last record read, not at the newest.
+    const busy = fakeFetch((url) => {
+      const page = Number(new URL(url).searchParams.get("pageToken") ?? "1");
+      return { body: { history: [{ id: String(100 + page), messagesAdded: [{ message: { id: `m${page}` } }] }], nextPageToken: String(page + 1), historyId: "999" } };
+    });
+    expect(await gmailMailbox(busy.fn, tokens).messagesAddedSince("100", 2)).toEqual({ ids: ["m1", "m2"], historyId: "102" });
+
     const quiet = fakeFetch(() => ({ body: { historyId: "300" } }));
     expect(await gmailMailbox(quiet.fn, tokens).messagesAddedSince("300")).toEqual({ ids: [], historyId: "300" });
 

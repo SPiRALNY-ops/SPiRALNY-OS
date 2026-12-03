@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { cn } from "@/lib/utils";
 import { Plus, X } from "lucide-react";
 import { addLeadTag, removeLeadTag } from "@/app/(os)/leads/message-actions";
 import { Input } from "@/components/ui/input";
@@ -9,9 +10,17 @@ import { useLeadAction } from "../use-lead-action";
 
 type Tag = { id: string; name: string };
 
-/** The lead's tags (as in HighLevel: "100% benefits", "referral agent"), added and removed in place. */
-export function TagsRow({ personId, tags, choices }: { personId: string; tags: Tag[]; choices: (Tag & { people: number })[] }) {
+/** How many tags show below 2xl when `collapse` is on (the rest are one click away). */
+const SHOWN = 2;
+
+/**
+ * The lead's tags (as in HighLevel: "100% benefits", "referral agent"), added and removed in place.
+ * `collapse` (the header): below 2xl only the first two show, then "+N" shows the rest.
+ */
+export function TagsRow({ personId, tags, choices, collapse = false }: { personId: string; tags: Tag[]; choices: (Tag & { people: number })[]; collapse?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [all, setAll] = useState(false);
+  const hiding = collapse && !all && tags.length > SHOWN;
   const [text, setText] = useState("");
   const { pending, run } = useLeadAction();
   const have = new Set(tags.map((t) => t.id));
@@ -29,8 +38,8 @@ export function TagsRow({ personId, tags, choices }: { personId: string; tags: T
 
   return (
     <div className="flex flex-wrap items-center gap-1.5" aria-label="Tags" role="group">
-      {tags.map((t) => (
-        <span key={t.id} className="group/tag inline-flex h-6 max-w-56 items-center rounded-full border bg-card pl-2.5 text-xs font-semibold">
+      {tags.map((t, i) => (
+        <span key={t.id} className={cn("group/tag inline-flex h-6 max-w-56 items-center rounded-full border bg-card pl-2.5 text-xs font-semibold", hiding && i >= SHOWN && "max-2xl:hidden")}>
           <span className="truncate" title={t.name}>
             {t.name}
           </span>
@@ -46,6 +55,16 @@ export function TagsRow({ personId, tags, choices }: { personId: string; tags: T
           </button>
         </span>
       ))}
+      {hiding && (
+        <button
+          type="button"
+          onClick={() => setAll(true)}
+          aria-label={`Show ${tags.length - SHOWN} more ${tags.length - SHOWN === 1 ? "tag" : "tags"}`}
+          className="inline-flex h-6 items-center rounded-full border px-2 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring 2xl:hidden"
+        >
+          +{tags.length - SHOWN}
+        </button>
+      )}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button

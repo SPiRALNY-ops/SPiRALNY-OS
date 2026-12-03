@@ -97,8 +97,9 @@ export async function saveContacts(tx: Tx, contacts: HlContact[], ref: Ref): Pro
     const old = new Set(before?.opted_out ?? []);
     const now = new Set(r.opted_out);
     const address = (ch: OptOutChannel) => (ch === "email" ? r.email : r.phone);
+    // Every channel they're opted out of, at the address they have now (a new email or number while
+    // opted out is blocked too; one already on the list is left as it is).
     for (const ch of now) {
-      if (old.has(ch)) continue;
       const a = address(ch);
       if (a && (await suppress(tx, { channel: ch, address: a, reason: "imported", detail: "Do not disturb in HighLevel", personId: before?.person_id ?? null }))) added++;
     }
@@ -296,7 +297,9 @@ export async function upsertImportedPerson(
       if (row.full_name) assign(`full_name = coalesce(${current}, $v)`, row.full_name);
       else set.push(`full_name = ${current}`);
     }
-    fill("email", email);
+    // An email someone else in Spiral OS already has stays theirs (one record per person).
+    if (email && !edited.has("email"))
+      assign("email = coalesce(email, case when not exists (select 1 from spiral.people o where lower(o.email) = lower($v) and o.id <> $1) then $v end)", email);
     fill("phone", phone);
     fill("license_number", license);
     fill("state", state);
@@ -312,7 +315,12 @@ export async function upsertImportedPerson(
       set.push("stage_changed_at = now()");
       joinedBoard = true;
       stage = p.stage;
-    } else if (p.stage === "signed" && person!.stage !== "signed") {
+    } else if (
+      p.stage === "signed" &&
+      person!.stage !== "signed" &&
+      // Someone moved them out of Signed by hand: HighLevel's old signal never puts them back.
+      !(await tx.query("select 1 from spiral.lead_events where person_id = $1 and kind = 'stage' and data->>'from' = 'signed' and actor_id is not null limit 1", [id]))[0]
+    ) {
       assign("stage = $v", "signed");
       assign("kind = $v", "agent");
       set.push("stage_changed_at = now()");

@@ -215,7 +215,7 @@ function ChannelChip({ optOut: o, who, canRemove }: { optOut: OptOut; who: strin
           <button
             type="button"
             aria-label={`Let ${who} get ${what} again`}
-            className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground transition-opacity hover:bg-background hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/row:opacity-100"
+            className="-my-0.5 -mr-1 inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
             <X aria-hidden className="size-3" />
           </button>

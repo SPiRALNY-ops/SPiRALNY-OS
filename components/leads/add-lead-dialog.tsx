@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { createLead, restoreLead } from "@/app/(os)/leads/actions";
 import { Button } from "@/components/ui/button";
+import { ChoiceSelect, choiceValue } from "@/components/ui/choice-select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -37,8 +38,15 @@ export function AddLeadDialog({ team, viewerId, children }: { team: Person[]; vi
   };
 
   function submit(form: FormData) {
-    const input = Object.fromEntries(form.entries());
+    // The menus send "nothing chosen" as their own mark: back to "".
+    const input = Object.fromEntries([...form.entries()].map(([k, v]) => [k, choiceValue(v)]));
     setProblem(null);
+    // Said beside the two fields that need it, before asking the server.
+    if (!String(input.email ?? "").trim() && !String(input.phone ?? "").trim()) {
+      setProblem({ error: "Add an email or a phone number, so the team can reach them.", code: "no_contact" });
+      document.getElementById("lead-email")?.focus();
+      return;
+    }
     run(() => createLead(input), {
       onOk: (r) => {
         toast.success(`Added ${String(input.fullName || input.email || input.phone)}`);
@@ -77,58 +85,65 @@ export function AddLeadDialog({ team, viewerId, children }: { team: Person[]; vi
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Email" htmlFor="lead-email">
-              <Input id="lead-email" name="email" type="email" inputMode="email" autoComplete="off" maxLength={200} />
+              <Input
+                id="lead-email"
+                name="email"
+                type="email"
+                inputMode="email"
+                autoComplete="off"
+                maxLength={200}
+                aria-invalid={problem?.code === "no_contact" || undefined}
+                aria-describedby={problem?.code === "no_contact" ? "lead-reach" : undefined}
+              />
             </Field>
             <Field label="Phone" htmlFor="lead-phone">
-              <Input id="lead-phone" name="phone" type="tel" inputMode="tel" autoComplete="off" maxLength={30} />
+              <Input
+                id="lead-phone"
+                name="phone"
+                type="tel"
+                inputMode="tel"
+                autoComplete="off"
+                maxLength={30}
+                aria-invalid={problem?.code === "no_contact" || undefined}
+                aria-describedby={problem?.code === "no_contact" ? "lead-reach" : undefined}
+              />
             </Field>
+            {problem?.code === "no_contact" && (
+              <p id="lead-reach" role="alert" className="-mt-2 text-sm font-semibold text-bad sm:col-span-2">
+                {problem.error}
+              </p>
+            )}
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Plan" htmlFor="lead-plan">
-              <select id="lead-plan" name="plan" className={selectClass} defaultValue="">
-                <option value="">Not known yet</option>
-                {PLANS.map((p) => (
-                  <option key={p} value={p}>
-                    {PLAN_LABELS[p]}
-                  </option>
-                ))}
-              </select>
+              <ChoiceSelect id="lead-plan" name="plan" defaultValue="" choices={[{ value: "", label: "Not known yet" }, ...PLANS.map((p) => ({ value: p, label: PLAN_LABELS[p] }))]} />
             </Field>
             <Field label="State" htmlFor="lead-state">
-              <select id="lead-state" name="state" className={selectClass} defaultValue="">
-                <option value="">Not known yet</option>
-                {STATES.map((s) => (
-                  <option key={s} value={s}>
-                    {STATE_LABELS[s]}
-                  </option>
-                ))}
-              </select>
+              <ChoiceSelect id="lead-state" name="state" defaultValue="" choices={[{ value: "", label: "Not known yet" }, ...STATES.map((s) => ({ value: s, label: STATE_LABELS[s] }))]} />
             </Field>
             <Field label="Source" htmlFor="lead-source">
-              <select id="lead-source" name="source" className={selectClass} defaultValue="">
-                {LEAD_SOURCES.map((s) => (
-                  <option key={s.key} value={s.key === "unknown" ? "" : s.key}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+              <ChoiceSelect
+                id="lead-source"
+                name="source"
+                defaultValue=""
+                choices={LEAD_SOURCES.map((s) => ({ value: s.key === "unknown" ? "" : s.key, label: s.label }))}
+              />
             </Field>
           </div>
           <Field label="Assigned to" htmlFor="lead-assigned">
-            <select id="lead-assigned" name="assignedTo" className={selectClass} defaultValue="">
-              <option value="">Nobody yet</option>
-              {team.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.id === viewerId ? `${t.name} (you)` : t.name}
-                </option>
-              ))}
-            </select>
+            {/* Whoever adds a lead by hand usually has them. */}
+            <ChoiceSelect
+              id="lead-assigned"
+              name="assignedTo"
+              defaultValue={team.some((t) => t.id === viewerId) ? viewerId : ""}
+              choices={[{ value: "", label: "Nobody yet" }, ...team.map((t) => ({ value: t.id, label: t.id === viewerId ? `${t.name} (you)` : t.name }))]}
+            />
           </Field>
           <Field label="Note" htmlFor="lead-note" hint="Optional">
             <Textarea id="lead-note" name="note" rows={3} maxLength={5000} placeholder="What they asked about, when to call back…" />
           </Field>
 
-          {problem && (
+          {problem && problem.code !== "no_contact" && (
             <div role="alert" className="rounded-lg border border-bad/40 bg-bad/5 p-3 text-sm">
               <p className="font-semibold text-bad">{problem.error}</p>
               {problem.code === "exists" && problem.id && (

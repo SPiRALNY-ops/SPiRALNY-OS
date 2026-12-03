@@ -8,10 +8,11 @@ import { cn } from "@/lib/utils";
 /**
  * Folding the sidebar to a rail of icons (from 1024 wide), so the board and a lead's page get its
  * width. The choice lives in this browser (localStorage) and on <html data-rail>, which the CSS
- * `rail:` variant reads; RAIL_SCRIPT puts it back before the first paint, so nothing jumps.
+ * `rail:` variant reads; RAIL_SCRIPT puts it back before the first paint, so nothing jumps. Until
+ * someone chooses, a window narrower than 1440 starts folded (the board and a lead need the room).
  */
 const KEY = "spiral-rail";
-export const RAIL_SCRIPT = `try{if(localStorage.getItem("${KEY}")==="1")document.documentElement.dataset.rail="1"}catch(e){}`;
+export const RAIL_SCRIPT = `try{var v=localStorage.getItem("${KEY}");if(v==="1"||(v===null&&innerWidth<1440))document.documentElement.dataset.rail="1"}catch(e){}`;
 
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn));

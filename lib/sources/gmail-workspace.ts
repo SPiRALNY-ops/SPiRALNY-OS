@@ -6,7 +6,7 @@
  *    the Subject matches (https://developers.google.com/workspace/gmail/api/guides/sending).
  *  - users.getProfile: GET .../users/me/profile -> { emailAddress, historyId }.
  *  - users.history.list: GET .../users/me/history?startHistoryId=&historyTypes=messageAdded
- *    -> { history[].messagesAdded[].message, nextPageToken, historyId }; a startHistoryId that's
+ *    -> { history[].id, history[].messagesAdded[].message, nextPageToken, historyId }; a startHistoryId that's
  *    too old answers HTTP 404, and the sync guide says to fall back to a full list.
  *  - users.messages.list (q uses Gmail search, e.g. rfc822msgid:<id>) and users.messages.get
  *    (format=metadata with metadataHeaders, or full).
@@ -80,26 +80,35 @@ export function gmailMailbox(fetchFn: Fetch, tokens: TokenSource) {
     },
 
     /** Every message added since `startHistoryId` (all pages), and the history id to start from next time. */
+    /**
+     * Messages added since the marker, and the marker to read from next time. Past `maxPages`, the
+     * marker is the last history record read (records after it come next time), never the
+     * mailbox's newest: jumping there would skip the pages not read yet.
+     */
     async messagesAddedSince(startHistoryId: string, maxPages = 20): Promise<{ ids: string[]; historyId: string }> {
       const ids = new Set<string>();
       let pageToken: string | undefined;
       let historyId = startHistoryId;
+      let lastRecord: string | null = null;
       for (let page = 0; page < maxPages; page++) {
         const params = new URLSearchParams({ startHistoryId, historyTypes: "messageAdded", maxResults: "500" });
         if (pageToken) params.set("pageToken", pageToken);
-        let res: { history?: { messagesAdded?: { message: { id: string } }[] }[]; nextPageToken?: string; historyId?: string };
+        let res: { history?: { id?: string; messagesAdded?: { message: { id: string } }[] }[]; nextPageToken?: string; historyId?: string };
         try {
           res = await call(`/history?${params}`);
         } catch (error) {
           if (error instanceof HttpError && error.status === 404) throw new HistoryExpired();
           throw error;
         }
-        for (const h of res.history ?? []) for (const m of h.messagesAdded ?? []) ids.add(m.message.id);
+        for (const h of res.history ?? []) {
+          for (const m of h.messagesAdded ?? []) ids.add(m.message.id);
+          if (h.id) lastRecord = h.id;
+        }
         if (res.historyId) historyId = res.historyId;
         pageToken = res.nextPageToken;
-        if (!pageToken) break;
+        if (!pageToken) return { ids: [...ids], historyId };
       }
-      return { ids: [...ids], historyId };
+      return { ids: [...ids], historyId: lastRecord ?? startHistoryId };
     },
 
     async search(q: string, maxResults = 100): Promise<GmailMessageRef[]> {

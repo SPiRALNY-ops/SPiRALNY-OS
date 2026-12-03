@@ -46,6 +46,9 @@ describe("definitions", () => {
     );
     expect(formProblems("welcome", { ...welcome, fields: welcome.fields.filter((f) => f.type !== "password") })).toContain("A Welcome form that sets up a Google account needs a password field.");
     expect(formProblems("contact", with_({ accounts: ["wordpress"] }))).toContain("Only Welcome forms set up accounts.");
+    expect(formProblems("welcome", { ...welcome, fields: welcome.fields.map((f) => (f.type === "password" ? { ...f, required: false } : f)) })).toContain(
+      "The password has to be required: their Google account can't be made without it.",
+    );
     expect(formProblems("contact", with_({ fields: contact.fields.map((f) => (f.key === "message" ? { ...f, target: "email" as const } : f)) }))).toContain(
       "“How can we help you?” can't fill their email.",
     );
@@ -252,6 +255,23 @@ describe("photos", () => {
     expect(out[20]).toBe(0x10); // only "has alpha" left
     expect(out[4] | (out[5] << 8)).toBe(out.length - 8);
   });
+
+  it("keeps only what draws the picture: no C2PA manifest, private chunk or JFXX thumbnail", () => {
+    const png = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], chunk("IHDR", new Array(13).fill(0)), chunk("caBX", bytes("c2pa GPSDATA")), chunk("prVt", bytes("GPSDATA")), chunk("pHYs", new Array(9).fill(0)), chunk("IDAT", [1, 2, 3]), chunk("IEND", []));
+    const p = stripMetadata(png).bytes;
+    expect(has(p, "GPSDATA")).toBe(false);
+    expect(has(p, "pHYs")).toBe(true);
+    const body = [...Buffer.from("WEBP", "latin1"), ...riff("VP8X", new Array(10).fill(0)), ...riff("C2PA", [...Buffer.from("GPSDATA..", "latin1")]), ...riff("VP8L", [1, 2, 3, 4])];
+    const w = stripMetadata(bytes("RIFF", [body.length & 0xff, (body.length >> 8) & 0xff, 0, 0], body)).bytes;
+    expect(has(w, "GPSDATA")).toBe(false);
+    expect(has(w, "VP8L")).toBe(true);
+    const thumb = bytes([0xff, 0xd8], seg(0xe1, bytes("Exif\0\0", "GPSDATA-in-thumbnail")), [0xff, 0xd9]);
+    const jpeg = bytes([0xff, 0xd8], seg(0xe0, bytes("JFIF\0", [1, 2, 0, 0, 1, 0, 1, 0, 0])), seg(0xe0, bytes("JFXX\0", [0x10], thumb)), seg(0xee, bytes("Adobe", [0, 100, 0, 0, 0, 0, 1])), seg(0xdb, new Array(65).fill(1)), [0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0], [0x11, 0x22], [0xff, 0xd9]);
+    const j = stripMetadata(jpeg).bytes;
+    expect(has(j, "GPSDATA")).toBe(false);
+    expect(has(j, "JFIF")).toBe(true);
+    expect(has(j, "Adobe")).toBe(true);
+  });
 });
 
 // ---- submissions -----------------------------------------------------------------------------
@@ -384,5 +404,24 @@ describe("submissions", () => {
     // A picture that isn't one is refused.
     const fake = { ...input, uploads: [{ key: "photo", name: "x.jpg", bytes: bytes("<html>") }], link: { personId, nonce: "another" } };
     expect(await submitEntry(db, storage, fake)).toEqual({ ok: false, reason: "bad_photo", field: "photo" });
+  });
+
+  it("a Welcome link for a lead with no email, typed with an email another record has, still goes through", async () => {
+    const [{ id: p }] = await db.query<{ id: string }>("insert into spiral.people (phone, full_name, origin) values ('6465550134', 'Jane Roe', 'phone') returning id");
+    await db.query("insert into spiral.people (email, full_name, origin) values ('jane.personal@example.com', 'Jane R', 'website')");
+    const form = (await formBySlug(db, "welcome-referral"))!;
+    const values = checked(form.definition, { first_name: "Jane", last_name: "Roe", email: "jane.personal@example.com", phone: "6465550134", bio: "Bio", photo: { name: "a.jpg", type: "image/jpeg", size: 10 } });
+    const r = await submitEntry(db, memoryStorage(), {
+      form: { ...form, definition: { ...form.definition, fields: form.definition.fields.filter((f) => f.type !== "photo") } },
+      values,
+      uploads: [],
+      link: { personId: p, nonce: "abcdef0123456789" },
+      pageUrl: null,
+      now,
+      onboarding: { key: KEY, domain: "spiralny.com" },
+    });
+    expect(r).toMatchObject({ ok: true, personId: p });
+    expect(await db.query("select email from spiral.people where id = $1", [p])).toEqual([{ email: null }]);
+    expect(await db.query("select personal_email from spiral.onboardings where person_id = $1", [p])).toEqual([{ personal_email: "jane.personal@example.com" }]);
   });
 });

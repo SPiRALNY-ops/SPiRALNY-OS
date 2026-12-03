@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { CalendarClock, EllipsisVertical, Mail, MessageSquare, Phone, TriangleAlert } from "lucide-react";
+import { CalendarClock, EllipsisVertical, Mail, MessageSquare, Phone, TriangleAlert, Zap } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -40,12 +40,14 @@ export function LastMessageLine({ card, className }: { card: LeadCard; className
     const contact = card.email && card.email !== card.name ? card.email : card.phone && formatPhone(card.phone) !== card.name ? formatPhone(card.phone) : null;
     return contact ? <p className={cn("truncate text-[13px] text-muted-foreground", className)}>{contact}</p> : null;
   }
-  const Icon = m.channel === "call" ? Phone : m.channel === "sms" ? MessageSquare : Mail;
+  // An automation's message (theirs or HighLevel's) wears a lightning mark instead of a channel.
+  const Icon = m.automated ? Zap : m.channel === "call" ? Phone : m.channel === "sms" ? MessageSquare : Mail;
+  const kind = m.channel === "call" ? "Call" : m.channel === "sms" ? "Text" : "Email";
   const unread = card.unread > 0 && m.direction === "in";
   return (
-    <p className={cn("flex min-w-0 items-center gap-1.5 text-[13px]", unread ? "text-foreground" : "text-muted-foreground", className)}>
+    <p title={m.automated ? "Sent by an automation" : undefined} className={cn("flex min-w-0 items-center gap-1.5 text-[13px]", unread ? "text-foreground" : "text-muted-foreground", className)}>
       <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="sr-only">{m.channel === "call" ? "Call" : m.channel === "sms" ? "Text" : "Email"}:</span>
+      <span className="sr-only">{m.automated ? `Automated ${kind.toLowerCase()}` : kind}:</span>
       <span className={cn("min-w-0 truncate", unread && "font-medium")}>
         {m.by && `${m.by}: `}
         {m.text}

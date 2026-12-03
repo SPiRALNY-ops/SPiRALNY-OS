@@ -1,7 +1,7 @@
 /**
  * What needs the team, on the board itself (there's no separate Inbox): each card's last message and
  * whether a reply is unread, the chips above the board (new leads nobody has contacted, unread
- * replies, tasks due) and the count beside Leads in the sidebar. Plain SQL fragments over `p`
+ * replies, conversations waiting on a reply, tasks due) and the count beside Leads in the sidebar. Plain SQL fragments over `p`
  * (spiral.people), so the board, the list and the counts all ask the same question.
  */
 import type { Db } from "@/lib/db/types";
@@ -10,11 +10,30 @@ import { shortMoment } from "./moment";
 
 type Tx = Pick<Db, "query">;
 
-export const ATTENTION = ["waiting", "unread", "due"] as const;
+export const ATTENTION = ["waiting", "unread", "reply", "due"] as const;
 export type Attention = (typeof ATTENTION)[number];
 
 /** A message that is part of the conversation: not a team alert or a test, not held back, not an out-of-office. */
 const IN_CONVERSATION = `m.purpose not in ('alert', 'test') and m.status not in ('held', 'canceled') and not (m.direction = 'in' and m.is_auto_reply)`;
+
+/**
+ * They're waiting on Spiral NY: of their messages and the team's own replies (automated email
+ * doesn't answer anyone; a scheduled reply does), the newest is theirs (a missed call or a voicemail
+ * counts, an answered call doesn't), and nobody has said "No reply needed" since. HighLevel's history
+ * arrives marked done, so only new conversations count.
+ */
+const NEEDS_REPLY = `coalesce((
+  select r.direction = 'in'
+         and (r.channel <> 'call' or coalesce(r.call_result, '') in ('no_answer', 'voicemail', 'busy', 'canceled', 'failed'))
+         and coalesce(r.sent_at, r.created_at) > coalesce((select cs.done_at from spiral.conversation_state cs where cs.person_id = p.id), '-infinity'::timestamptz)
+    from spiral.messages r
+   where r.person_id = p.id and r.channel in ('email', 'sms', 'call')
+     and r.status not in ('held', 'canceled', 'failed')
+     and ((r.direction = 'in' and not r.is_auto_reply)
+          -- The team's answer: an email or text, or a call they picked up (a call that never reached them isn't one).
+          or (r.direction = 'out' and r.purpose = 'conversation' and (r.channel <> 'call' or r.call_result = 'answered')))
+   order by coalesce(r.sent_at, r.created_at) desc, r.id desc
+   limit 1), false)`;
 
 /** An inbound message nobody has opened yet. */
 const UNREAD = `u.direction = 'in' and u.read_at is null`;
@@ -60,8 +79,10 @@ export type LastMessageRow = {
 export type LastMessage = {
   channel: Channel | "call";
   direction: "in" | "out";
-  /** Who wrote ours, said before the words: "You", a teammate's first name, "HighLevel", "Automated". Null for theirs and calls. */
+  /** Who wrote ours, said before the words: "You", a teammate's first name, "Spiral NY". Null for theirs, calls and automations. */
   by: string | null;
+  /** Sent by an automation (Spiral OS's or HighLevel's): the card shows a mark instead of a name. */
+  automated: boolean;
   /** What the card shows: the words, or what happened on a call. */
   text: string;
   at: string;
@@ -71,13 +92,14 @@ export type LastMessage = {
 
 const firstWord = (s: string | null | undefined) => s?.trim().split(/\s+/)[0] || null;
 
+const isAutomated = (r: LastMessageRow) => r.lm_direction === "out" && (r.lm_purpose === "automated" || r.lm_purpose === "marketing");
+
 /** Who sent one of ours, as the card says it (the same rules as the conversation's own labels). */
 function sentBy(r: LastMessageRow, viewerId: string | undefined): string | null {
   if (r.lm_direction !== "out" || r.lm_channel === "call") return null;
-  const automated = r.lm_purpose === "automated" || r.lm_purpose === "marketing";
+  if (isAutomated(r)) return null;
   if (r.lm_sender_id) return r.lm_sender_id === viewerId ? "You" : (firstWord(r.lm_sender_name) ?? "A teammate");
-  if (r.lm_provider === "highlevel") return automated ? "HighLevel" : (firstWord(r.lm_from_name) ?? "Spiral NY");
-  if (r.lm_provider === "gmail" && !automated) return firstWord(r.lm_from_name) ?? "Spiral NY";
+  if (r.lm_provider === "highlevel" || r.lm_provider === "gmail") return firstWord(r.lm_from_name) ?? "Spiral NY";
   return "Automated";
 }
 
@@ -98,10 +120,22 @@ export function lastMessageOf(r: LastMessageRow, timeZone: string, now: Date, vi
         : missed || r.lm_call_result === "voicemail"
           ? "Called them, no answer"
           : "Called them";
+  } else if (isAutomated(r)) {
+    // Only automations have written (theirs or HighLevel's): an email by its subject, not its
+    // greeting ("Hi , just a quick reminder…" says nothing about the conversation); a text as it is.
+    text = (r.lm_channel === "email" ? r.lm_subject || "an email" : r.lm_snippet || "a text").replace(/\s+/g, " ").trim();
   } else {
     text = (r.lm_snippet || r.lm_subject || (r.lm_channel === "sms" ? "A picture" : "An email with no text")).replace(/\s+/g, " ").trim();
   }
-  return { channel: r.lm_channel, direction: r.lm_direction, by: sentBy(r, viewerId), text, at: at.toISOString(), when: shortMoment(at, timeZone, now) };
+  return {
+    channel: r.lm_channel,
+    direction: r.lm_direction,
+    by: sentBy(r, viewerId),
+    automated: r.lm_channel !== "call" && isAutomated(r),
+    text,
+    at: at.toISOString(),
+    when: shortMoment(at, timeZone, now),
+  };
 }
 
 /**
@@ -114,10 +148,15 @@ export function attentionSql(kind: Attention, param: (value: unknown) => string,
       return `(p.stage = 'new' and p.first_contacted_at is null and p.first_seen_at >= ${param(ctx.liveAt)}::timestamptz)`;
     case "unread":
       return `exists (select 1 from spiral.messages u where u.person_id = p.id and ${UNREAD})`;
+    case "reply":
+      return NEEDS_REPLY;
     case "due":
       return `exists (select 1 from spiral.lead_tasks t where t.person_id = p.id and t.done_at is null and t.due_on <= ${param(ctx.today)}::date)`;
   }
 }
+
+/** Whether this lead (`p`) is waiting on a reply: for SQL that already has `p` in scope. */
+export const NEEDS_REPLY_SQL = NEEDS_REPLY;
 
 /** How many leads have a reply nobody has opened (the count beside Leads in the sidebar). */
 export async function unreadConversations(db: Tx): Promise<number> {

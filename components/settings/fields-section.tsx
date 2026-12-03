@@ -118,9 +118,12 @@ function FieldRow({ field, canEdit }: { field: FieldDef; canEdit: boolean }) {
       <span className="min-w-0 truncate text-[13px] text-muted-foreground max-md:col-start-1 max-md:row-start-2">
         {kindLabel(field.kind)}
         {field.kind === "select" ? `: ${field.options.join(", ")}` : ""}
+        {field.used !== undefined && `, ${field.used === 0 ? "no leads have it" : field.used === 1 ? "1 lead has it" : `${field.used.toLocaleString("en-US")} leads have it`}`}
+        {/* HighLevel's own code names ("Multi Line 5i5q"): worth a real name. */}
+        {/\b(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{4}$/i.test(field.label.trim()) && <span className="text-foreground">. Looks like HighLevel&apos;s code name: worth renaming</span>}
       </span>
       {canEdit && (
-        <span className="flex items-center gap-1 transition-opacity focus-within:opacity-100 max-md:col-start-2 max-md:row-span-2 max-md:row-start-1 [@media(hover:hover)]:md:opacity-0 [@media(hover:hover)]:md:group-hover/row:opacity-100 [@media(hover:hover)]:md:focus-within:opacity-100">
+        <span className="flex items-center gap-1 text-muted-foreground max-md:col-start-2 max-md:row-span-2 max-md:row-start-1">
           <Button type="button" size="icon-sm" variant="ghost" aria-label={`Edit ${field.label}`} onClick={() => setEditing(true)}>
             <Pencil aria-hidden />
           </Button>

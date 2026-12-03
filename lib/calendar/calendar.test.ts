@@ -118,6 +118,15 @@ describe("Marcel's calendar", () => {
     expect(await syncCalendar({ db, calendar: cal.api, calendarId: "primary" })).toMatchObject({ status: "resynced", booked: 0, changed: 0, canceled: 0 });
     expect((await events()).length).toBe(before);
     expect(cal.calls.at(-1)!.timeMin).toBeTruthy();
+
+    // Deleted while the token was stale: Google's full read simply doesn't list it any more.
+    cal.set(meeting("g2", at(40), [{ email: "jane@example.com" }]));
+    await syncCalendar({ db, calendar: cal.api, calendarId: "primary" });
+    cal.remove("g2");
+    cal.expireToken();
+    expect(await syncCalendar({ db, calendar: cal.api, calendarId: "primary" })).toMatchObject({ status: "resynced", canceled: 1 });
+    expect(await db.query("select status from spiral.appointments where external_id like 'g2|%'")).toEqual([{ status: "canceled" }]);
+    expect((await events()).at(-1)).toEqual({ type: "appointment.canceled", starts: true });
     void jane;
   });
 

@@ -39,8 +39,10 @@ export async function attachmentSource(db: Tx, messageId: string, attachmentId: 
     `select a.filename, a.content_type, a.storage_path, a.provider_ref, m.provider, m.provider_id
        from spiral.message_attachments a
        join spiral.messages m on m.id = a.message_id
-       join spiral.people p on p.id = m.person_id and p.removed_at is null and p.origin <> 'lead_sheet'
-      where a.id = $1 and a.message_id = $2`,
+       left join spiral.people p on p.id = m.person_id
+      where a.id = $1 and a.message_id = $2
+        -- A lead's (still on the board), or a call no lead belongs to (a hidden number's voicemail).
+        and (case when m.person_id is null then m.channel = 'call' else p.removed_at is null and p.origin <> 'lead_sheet' end)`,
     [attachmentId, messageId],
   );
   if (!a) return null;

@@ -19,17 +19,27 @@ export const FIELD_KINDS: { key: FieldKind; label: string }[] = [
   { key: "select", label: "A choice from a list" },
 ];
 
-export type FieldDef = { key: string; label: string; kind: FieldKind; options: string[]; position: number; archived: boolean };
+export type FieldDef = { key: string; label: string; kind: FieldKind; options: string[]; position: number; archived: boolean; /** Leads with a value (listFieldDefs with `used`). */ used?: number };
 export type LeadField = FieldDef & { value: string | null };
 
 const ON_BOARD = "removed_at is null and origin <> 'lead_sheet'";
 
-export async function listFieldDefs(db: Tx, opts: { archived?: boolean } = {}): Promise<FieldDef[]> {
-  const rows = await db.query<{ key: string; label: string; kind: FieldKind; options: string[]; position: number; archived_at: Date | null }>(
-    `select key, label, kind, options, position, archived_at from spiral.custom_fields
-      ${opts.archived ? "" : "where archived_at is null"} order by position, lower(label)`,
+export async function listFieldDefs(db: Tx, opts: { archived?: boolean; used?: boolean } = {}): Promise<FieldDef[]> {
+  const rows = await db.query<{ key: string; label: string; kind: FieldKind; options: string[]; position: number; archived_at: Date | null; used: number | null }>(
+    `select c.key, c.label, c.kind, c.options, c.position, c.archived_at,
+            ${opts.used ? `(select count(*)::int from spiral.people p where p.removed_at is null and p.origin <> 'lead_sheet' and coalesce(p.fields->>c.key, '') <> '')` : "null"} as used
+       from spiral.custom_fields c
+      ${opts.archived ? "" : "where c.archived_at is null"} order by c.position, lower(c.label)`,
   );
-  return rows.map((r) => ({ key: r.key, label: r.label, kind: r.kind, options: r.options, position: r.position, archived: Boolean(r.archived_at) }));
+  return rows.map((r) => ({
+    key: r.key,
+    label: r.label,
+    kind: r.kind,
+    options: r.options,
+    position: r.position,
+    archived: Boolean(r.archived_at),
+    ...(r.used === null ? {} : { used: r.used }),
+  }));
 }
 
 /** A key from a label: "Agent LinkedIn" -> "agent_linkedin" (made unique with _2, _3 when needed). */

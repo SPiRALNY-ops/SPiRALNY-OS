@@ -35,17 +35,17 @@ export function TemplatesSection({ templates }: { templates: TemplateRow[] }) {
     <Section
       id="templates"
       title="Templates"
-      intro="Messages the team uses again and again. Fields like {{first_name}} are filled in for each lead when it's sent."
+      intro="Messages the team uses again and again. Details like their first name are filled in for each lead."
       actions={
         !editing && (
           <>
+            <Button type="button" variant="outline" onClick={() => setEditing(blank("email"))}>
+              <Plus aria-hidden />
+              New email
+            </Button>
             <Button type="button" variant="outline" onClick={() => setEditing(blank("sms"))}>
               <Plus aria-hidden />
-              New text template
-            </Button>
-            <Button type="button" onClick={() => setEditing(blank("email"))}>
-              <Plus aria-hidden />
-              New email template
+              New text
             </Button>
           </>
         )

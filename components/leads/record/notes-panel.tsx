@@ -6,6 +6,7 @@ import { addNote, deleteNote, editNote } from "@/app/(os)/leads/actions";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { NoteItem } from "@/lib/leads/types";
+import { cn } from "@/lib/utils";
 import { actionFailed, holdRefresh, useLeadAction } from "../use-lead-action";
 
 /** Holds the page's auto-refresh while there's unsaved text, so a teammate's change never wipes it. */
@@ -88,18 +89,34 @@ export function NotesPanel({ id, notes }: { id: string; notes: NoteItem[] }) {
   );
 }
 
+/** A note longer than this shows its first four lines, then "Show more". */
+const LONG = (body: string) => body.length > 280 || body.split("\n").length > 4;
+
 function Note({ note }: { note: NoteItem }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(note.body);
+  const [open, setOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const { pending, run } = useLeadAction();
   useHoldWhile(editing);
   const saving = note.id === "pending";
+  const long = LONG(note.body);
+  const cancel = () => {
+    setText(note.body);
+    setEditing(false);
+  };
 
   return (
     <li className="px-4 py-3" aria-busy={saving || undefined}>
       {editing ? (
         <form
           className="flex flex-col gap-2"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              cancel();
+            }
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             run(() => editNote({ noteId: note.id, body: text }), { onOk: () => setEditing(false) });
@@ -113,42 +130,56 @@ function Note({ note }: { note: NoteItem }) {
             <Button type="submit" disabled={pending || !text.trim()}>
               Save
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setText(note.body);
-                setEditing(false);
-              }}
-            >
+            <Button type="button" variant="outline" onClick={cancel}>
               Cancel
             </Button>
           </div>
         </form>
       ) : (
-        <p className="text-sm break-words whitespace-pre-wrap">{note.body}</p>
+        <>
+          {/* The words first; who and when quietly under them. A long note shows four lines. */}
+          <p className={cn("text-sm break-words whitespace-pre-wrap", long && !open && "line-clamp-4")}>{note.body}</p>
+          {long && (
+            <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={cn(linkButton, "-ml-1.5 text-xs text-muted-foreground")}>
+              {open ? "Show less" : "Show more"}
+            </button>
+          )}
+        </>
       )}
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span>
-          <span className="font-semibold text-foreground">{note.author}</span>
+          {note.author}
           {note.from ? ` in ${note.from}` : ""}, {note.when}
           {note.edited ? " (edited)" : ""}
         </span>
-        {note.mine && !saving && !editing && (
+        {note.mine && !saving && !editing && !deleting && (
           <span className="ml-auto flex gap-1">
             <button type="button" onClick={() => setEditing(true)} className={linkButton}>
               Edit
             </button>
-            <button
-              type="button"
-              onClick={() => run(() => deleteNote({ noteId: note.id }), { onOk: () => toast("Note deleted") })}
-              className={linkButton}
-            >
+            <button type="button" onClick={() => setDeleting(true)} className={linkButton}>
               Delete
             </button>
           </span>
         )}
       </div>
+      {deleting && (
+        <div role="group" aria-label="Delete this note" className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+          <span>Delete this note?</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            disabled={pending}
+            onClick={() => run(() => deleteNote({ noteId: note.id }), { onOk: () => toast("Note deleted") })}
+          >
+            Delete
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => setDeleting(false)}>
+            Keep it
+          </Button>
+        </div>
+      )}
     </li>
   );
 }

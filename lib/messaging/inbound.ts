@@ -17,9 +17,10 @@ import type { Db } from "@/lib/db/types";
 import { isAutomatedSender, toE164, toStoredPhone } from "@/lib/phone";
 import { HistoryExpired, type GmailFullMessage, type Mailbox } from "@/lib/sources/gmail-workspace";
 import { verifiedSender } from "@/lib/sources/mail-auth";
-import { headerMap, parseAddress, readPayload } from "@/lib/sources/mime";
+import { HttpError } from "@/lib/sources/http";
+import { firstAddress, headerMap, parseAddress, readPayload } from "@/lib/sources/mime";
 import { acquireLease, readMarker, releaseLease, renewLease, writeMarker } from "@/lib/sync/lease";
-import { queueMessage, suppress } from "./outbox";
+import { countAsContact, queueMessage, suppress } from "./outbox";
 import { htmlToText, newPart, snippetOf } from "./render";
 
 type Tx = Pick<Db, "query">;
@@ -91,8 +92,13 @@ export async function personForPhone(tx: Tx, from: string): Promise<{ id: string
  * is assigned. At most one alert per lead per person every 10 minutes, so a burst of texts is one
  * buzz, not five.
  */
-export async function alertTeam(tx: Tx, a: { personId: string; text: string }) {
-  const [p] = await tx.query<{ assigned_to: string | null }>("select assigned_to from spiral.people where id = $1", [a.personId]);
+/**
+ * A text to the lead's assignee (or everyone with alerts on), at most one per lead per cell in 10
+ * minutes. `personId` null is a voicemail no lead belongs to (a hidden number): everyone hears,
+ * each time (there's no lead to look at, so every voicemail is its own news).
+ */
+export async function alertTeam(tx: Tx, a: { personId: string | null; text: string }) {
+  const [p] = a.personId ? await tx.query<{ assigned_to: string | null }>("select assigned_to from spiral.people where id = $1", [a.personId]) : [];
   const recipients = await tx.query<{ cell_phone: string }>(
     `select cell_phone from spiral.profiles
       where cell_phone is not null and text_alerts and role in ('owner', 'team')
@@ -100,11 +106,12 @@ export async function alertTeam(tx: Tx, a: { personId: string; text: string }) {
     [p?.assigned_to ?? null],
   );
   for (const r of recipients) {
-    const [recent] = await tx.query(
-      `select 1 from spiral.messages where purpose = 'alert' and to_address = $1 and person_id = $2
-          and created_at > now() - interval '10 minutes' limit 1`,
-      [r.cell_phone, a.personId],
-    );
+    const [recent] = a.personId
+      ? await tx.query("select 1 from spiral.messages where purpose = 'alert' and to_address = $1 and person_id = $2 and created_at > now() - interval '10 minutes' limit 1", [
+          r.cell_phone,
+          a.personId,
+        ])
+      : [];
     if (recent) continue;
     await queueMessage(tx, {
       personId: a.personId,
@@ -119,6 +126,13 @@ export async function alertTeam(tx: Tx, a: { personId: string; text: string }) {
 }
 
 const alertName = (name: string | null, phone: string) => name ?? phone;
+
+/** A number that is one of the team's own cells (a teammate replying to an alert, or calling in). */
+export async function teamCell(tx: Tx, e164: string | null): Promise<boolean> {
+  if (!e164) return false;
+  const [r] = await tx.query("select 1 from spiral.profiles where cell_phone = $1 limit 1", [e164]);
+  return Boolean(r);
+}
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
 export type InboundSms = {
@@ -139,6 +153,13 @@ export async function receiveSms(db: Db, m: InboundSms, opts: { appUrl: string |
   return db.transaction(async (tx) => {
     const [dup] = await tx.query("select 1 from spiral.messages where provider = 'twilio' and provider_id = $1", [m.sid]);
     if (dup) return { status: "duplicate" };
+    // A teammate's own cell (replying to an alert text) is never a lead; their STOP or START still holds.
+    if (await teamCell(tx, from)) {
+      const intent = optOutIntent(m.optOutType, m.body);
+      if (intent === "stop") await suppress(tx, { channel: "sms", address: from, reason: "stop", detail: m.body.slice(0, 40) });
+      if (intent === "start") await unsuppress(tx, { channel: "sms", address: from, personId: null, via: "text" });
+      return { status: "ignored" };
+    }
     const person = await personForPhone(tx, from);
 
     const [row] = await tx.query<{ id: string }>(
@@ -187,6 +208,7 @@ export type ImportResult = { status: "ok" | "busy" | "started"; checked: number;
 
 const LEASE = { key: "gmail_import_lease", minutes: 2 };
 const MARKER = "gmail_history_id";
+const FAILURES = "gmail_import_failures";
 
 /**
  * Reads what's new in info@ since last time (Gmail's history), keeps what belongs to a lead's
@@ -225,6 +247,10 @@ export async function importMail(deps: { db: Db; mailbox: Mailbox; mailAddress: 
         (r) => r.provider_id,
       ),
     );
+    // One message that can't be read must never hold up the rest: a message Gmail has since deleted
+    // (an autosaved draft replaced by the next, a message deleted for good) is skipped at once; any
+    // other failure is tried again on the next run, and after 3 runs it's skipped too.
+    const failures: Record<string, number> = JSON.parse((await readMarker(db, FAILURES)) ?? "{}");
     for (const id of ids) {
       if (known.has(id)) continue;
       if (Date.now() - started > (deps.budgetMs ?? 40_000)) {
@@ -232,11 +258,25 @@ export async function importMail(deps: { db: Db; mailbox: Mailbox; mailAddress: 
         return result;
       }
       result.checked++;
-      const outcome = await importOne(deps, id);
+      let outcome: Awaited<ReturnType<typeof importOne>>;
+      try {
+        outcome = await importOne(deps, id);
+      } catch (error) {
+        if (error instanceof HttpError && (error.status === 404 || error.status === 410)) outcome = "skipped";
+        else {
+          failures[id] = (failures[id] ?? 0) + 1;
+          await writeMarker(db, FAILURES, JSON.stringify(failures));
+          if (failures[id] < 3) throw error;
+          console.error(`Gmail import: skipping message ${id} after 3 failures:`, error);
+          outcome = "skipped";
+        }
+      }
       if (outcome === "stored") result.stored++;
       if (outcome === "bounced") result.bounced++;
-      await renewLease(db, lease);
+      // Ran past the lease and another server took over: it carries on from the marker; this one stops.
+      if (!(await renewLease(db, lease))) return result;
     }
+    await writeMarker(db, FAILURES, "{}");
     await writeMarker(db, MARKER, next);
     await writeMarker(db, "gmail_import_at", new Date().toISOString());
     return result;
@@ -287,10 +327,31 @@ async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }
     return (await handleBounce(deps, meta, h)) ? "bounced" : "skipped";
   }
 
+  // An email Spiral OS sent itself (its Message-ID is ours): settle that message (a send whose
+  // answer was lost, a crash before it was written) instead of storing a second copy.
+  const messageId = h.get("message-id") ?? null;
+  if (outgoing && messageId) {
+    const settled = await db.transaction(async (tx) => {
+      const [mine] = await tx.query<{ id: string; person_id: string | null; sender_id: string | null; purpose: string; was: string }>(
+        `update spiral.messages m set provider = 'gmail', provider_id = $2, thread_key = coalesce(m.thread_key, $3),
+                status = case when m.status in ('sending', 'unknown') then 'sent' else m.status end,
+                sent_at = coalesce(m.sent_at, now()), error = case when m.status in ('sending', 'unknown') then null else m.error end, updated_at = now()
+           from (select id, status as was from spiral.messages where channel = 'email' and direction = 'out' and rfc_message_id = $1 limit 1 for update) o
+          where m.id = o.id and (m.provider_id is null or m.provider_id = $2)
+          returning m.id, m.person_id, m.sender_id, m.purpose, o.was`,
+        [messageId, id, meta.threadId],
+      );
+      if (!mine) return false;
+      if (mine.was === "sending" || mine.was === "unknown") await countAsContact(tx, { person_id: mine.person_id, sender_id: mine.sender_id, purpose: mine.purpose as never, channel: "email" });
+      return true;
+    });
+    if (settled) return "skipped";
+  }
+
   const refs = [...idsIn(h.get("in-reply-to")), ...idsIn(h.get("references"))];
   let person: PersonRef | null = null;
   if (outgoing) {
-    const to = parseAddress(h.get("to")?.split(",")[0]);
+    const to = firstAddress(h.get("to"));
     if (to) person = await personByEmail(db, to.address);
   } else {
     person = await personByEmail(db, sender.address);
@@ -303,7 +364,7 @@ async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }
   const text = read.text ?? (read.html ? htmlToText(read.html) : "");
   const auto = !outgoing && isAutoReply(read.headers.size ? read.headers : h);
   const at = full.internalDate ? new Date(Number(full.internalDate)) : new Date();
-  const to = parseAddress(h.get("to")?.split(",")[0]);
+  const to = firstAddress(h.get("to"));
 
   return db.transaction(async (tx) => {
     const [row] = await tx.query<{ id: string }>(

@@ -15,7 +15,8 @@ export const metadata: Metadata = { title: { absolute: "SPiRALNY" }, robots: { i
 /**
  * A Spiral OS form, public (no sign-in): the website's contact form, or a Welcome form opened from
  * its single-use link. Always light, like spiralny.com. With ?embed=1 it's the bare form for the
- * frame on spiralny.com, and tells that page its height so the frame never scrolls.
+ * frame on spiralny.com (see-through, so the page around it shows; ?bg=1 keeps the grey), and tells
+ * that page its height so the frame never scrolls.
  */
 export default function FormPage(props: PageProps<"/f/[slug]">) {
   return (
@@ -32,6 +33,8 @@ async function Body({ params, searchParams }: PageProps<"/f/[slug]">) {
   const { slug } = await params;
   const sp = await searchParams;
   const embed = sp.embed === "1";
+  // Embedded, the form sits on spiralny.com's own background (?bg=1 keeps Spiral OS's light grey).
+  const seeThrough = embed && sp.bg !== "1";
   const token = typeof sp.t === "string" ? sp.t : "";
   const db = await getDb();
   await ensureForms(db);
@@ -65,7 +68,15 @@ async function Body({ params, searchParams }: PageProps<"/f/[slug]">) {
     <PublicForm slug={slug} definition={form.definition} stamp={pageStamp(key!)} token={form.kind === "welcome" ? token : ""} prefill={prefill} embed={embed} />
   );
 
-  if (embed) return <div className="px-1 py-2">{content}</div>;
+  // Embedded in a page of spiralny.com: a comfortable reading width, never edge to edge, and no
+  // background of its own (always light, whatever the visitor's device prefers).
+  if (embed)
+    return (
+      <div className="mx-auto w-full max-w-2xl px-4 py-3">
+        {seeThrough && <style>{`html,body,main.force-light{background:transparent!important;color-scheme:light}`}</style>}
+        {content}
+      </div>
+    );
   return (
     <div className="flex min-h-svh items-start justify-center px-4 py-8 sm:items-center sm:py-12">
       <div className="w-full max-w-xl overflow-hidden rounded-2xl border bg-card shadow-sm">

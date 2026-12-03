@@ -39,7 +39,7 @@ export function Flow({
   problems: Map<string, string>;
 }) {
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col items-stretch 3xl:max-w-4xl">
+    <div className="mx-auto flex w-full max-w-3xl flex-col items-stretch 2xl:max-w-4xl 3xl:max-w-5xl">
       <button
         type="button"
         onClick={() => onSelect("trigger")}
@@ -91,8 +91,12 @@ function List({
       <ol className="flex flex-col items-stretch">
       {steps.map((s, i) => (
         <li key={s.id} className="flex flex-col items-stretch">
-          <StepCard step={s} selected={selected === s.id} problem={problems.get(s.id)} onSelect={onSelect} />
-          {s.type === "if" && (
+          {s.type === "if" && chainOf(s).length > 1 ? (
+            <Branches chain={chainOf(s)} depth={depth} meeting={meeting} selected={selected} onSelect={onSelect} onInsert={onInsert} problems={problems} />
+          ) : (
+            <StepCard step={s} selected={selected === s.id} problem={problems.get(s.id)} onSelect={onSelect} />
+          )}
+          {s.type === "if" && chainOf(s).length === 1 && (
             <div className={cn("mt-2 grid items-start gap-3", depth < 1 ? "lg:grid-cols-2" : "")}>
               {(["then", "else"] as const).map((side) => (
                 <section key={side} aria-label={side === "then" ? "When yes" : "Otherwise"} className="rounded-2xl border border-dashed p-2.5">
@@ -120,8 +124,68 @@ function List({
   );
 }
 
+type IfStep = Extract<Step, { type: "if" }>;
+
+/** An "if" whose otherwise is only another "if" (and so on): the checks in order, first to last. */
+function chainOf(s: IfStep): IfStep[] {
+  const out = [s];
+  let at = s;
+  while (at.else?.length === 1 && at.else[0].type === "if") {
+    at = at.else[0] as IfStep;
+    out.push(at);
+  }
+  return out;
+}
+
+/**
+ * Checks in a row ("if… otherwise if… otherwise"): each check's card above its "yes" path, side by
+ * side, then the last otherwise. The first check that fits wins, as it reads left to right. The
+ * steps are the same nested if/otherwise underneath; only the drawing is flatter.
+ */
+function Branches({
+  chain,
+  depth,
+  meeting,
+  selected,
+  onSelect,
+  onInsert,
+  problems,
+}: {
+  chain: IfStep[];
+  depth: number;
+  meeting: boolean;
+  selected: Selection;
+  onSelect: (s: Selection) => void;
+  onInsert: (at: ListRef, index: number, type: Step["type"]) => void;
+  problems: Map<string, string>;
+}) {
+  const last = chain[chain.length - 1];
+  const columns = chain.length + 1;
+  return (
+    <section aria-label={`${chain.length} checks, the first that fits`} className="flex flex-col gap-2">
+      <p className="text-xs font-semibold text-muted-foreground">Checks in order: the first that fits takes its path</p>
+      <div
+        className={cn("grid items-start gap-3", depth < 1 && "lg:grid-cols-[repeat(var(--cols),minmax(0,1fr))]")}
+        style={{ "--cols": columns } as React.CSSProperties}
+      >
+        {chain.map((c, n) => (
+          <section key={c.id} aria-label={`Check ${n + 1}`} className="flex flex-col gap-2 rounded-2xl border border-dashed p-2.5">
+            <StepCard step={c} label={`Check ${n + 1}`} selected={selected === c.id} problem={problems.get(c.id)} onSelect={onSelect} />
+            <p className="px-1 text-xs font-semibold text-muted-foreground">If it fits</p>
+            <List steps={c.then ?? []} at={{ parent: c.id, side: "then" }} depth={depth + 1} meeting={meeting} selected={selected} onSelect={onSelect} onInsert={onInsert} problems={problems} />
+          </section>
+        ))}
+        <section aria-label="Otherwise" className="flex flex-col gap-2 rounded-2xl border border-dashed p-2.5">
+          <p className="px-1 pt-1 text-xs font-semibold text-muted-foreground">Otherwise (none fit)</p>
+          <List steps={last.else ?? []} at={{ parent: last.id, side: "else" }} depth={depth + 1} meeting={meeting} selected={selected} onSelect={onSelect} onInsert={onInsert} problems={problems} />
+        </section>
+      </div>
+    </section>
+  );
+}
+
 // Memoized: typing in the panel changes one step, so only that card draws again.
-const StepCard = memo(function StepCard({ step: s, selected, problem, onSelect }: { step: Step; selected: boolean; problem?: string; onSelect: (id: string) => void }) {
+const StepCard = memo(function StepCard({ step: s, label, selected, problem, onSelect }: { step: Step; label?: string; selected: boolean; problem?: string; onSelect: (id: string) => void }) {
   const Icon = STEP_ICON[s.type];
   // The card's label already says "Email" or "Text": the line under it is what this one says.
   const words = describeStep(s).text.replace(/^(Email \(with unsubscribe\)|Email|Text) (?=“)/, "");
@@ -143,7 +207,7 @@ const StepCard = memo(function StepCard({ step: s, selected, problem, onSelect }
         <Icon aria-hidden className="size-4" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-xs font-semibold text-muted-foreground">{stepTypeWords(s.type)}</span>
+        <span className="block text-xs font-semibold text-muted-foreground">{label ?? stepTypeWords(s.type)}</span>
         <span className="block text-sm font-semibold break-words">{words}</span>
         {problem && (
           <span id={`problem-${s.id}`} className="mt-1 flex items-start gap-1 text-xs font-semibold text-bad">
@@ -166,7 +230,7 @@ function AddStep({ label, meeting, onPick }: { label: string; meeting: boolean; 
           <button
             type="button"
             aria-label={label}
-            className="relative inline-flex size-7 items-center justify-center rounded-full border bg-card text-muted-foreground transition-[color,border-color,opacity] hover:border-foreground hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:border-foreground data-[state=open]:text-foreground data-[state=open]:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/add:opacity-100"
+            className="relative inline-flex size-7 items-center justify-center rounded-full border bg-card text-muted-foreground transition-[color,border-color,opacity] hover:border-foreground hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:border-foreground data-[state=open]:text-foreground data-[state=open]:opacity-100 [@media(hover:hover)]:opacity-60 [@media(hover:hover)]:group-hover/add:opacity-100"
           >
             <Plus aria-hidden className="size-4" />
           </button>

@@ -34,11 +34,13 @@ export async function acquireLease(db: Pick<Db, "query">, opts: { key?: string; 
 }
 
 /** The heartbeat: pushes the expiry out again. */
-export async function renewLease(db: Pick<Db, "query">, lease: Lease): Promise<void> {
-  await db.query(
-    "update spiral.sync_state set expires_at = now() + make_interval(secs => $3), updated_at = now() where key = $1 and value = $2",
+/** Extends the lease; false when it isn't this holder's any more (it ran out and someone took it). */
+export async function renewLease(db: Pick<Db, "query">, lease: Lease): Promise<boolean> {
+  const rows = await db.query(
+    "update spiral.sync_state set expires_at = now() + make_interval(secs => $3), updated_at = now() where key = $1 and value = $2 returning key",
     [lease.key ?? KEY, lease.holder, (lease.minutes ?? LEASE_MINUTES) * 60],
   );
+  return rows.length > 0;
 }
 
 export async function releaseLease(db: Pick<Db, "query">, lease: Lease): Promise<void> {

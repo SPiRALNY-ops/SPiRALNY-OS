@@ -1,6 +1,7 @@
 /**
  * What a lead's conversation and its composer show (server and browser).
  */
+import type { MergeContext } from "./render";
 import type { Channel, MessageStatus, SendMode, SuppressionReason } from "./types";
 
 export type CallState = "ringing" | "calling_you" | "calling_them" | "voicemail" | "ended";
@@ -69,8 +70,12 @@ export type ComposerInfo = {
   quietHours: { start: number; end: number };
   /** The latest email in the conversation, to reply to. */
   reply: { id: string; subject: string } | null;
+  /** "Re: <their newest email's subject>", for a new email when there's no thread to reply in. */
+  suggestedSubject: string | null;
   templates: ComposerTemplate[];
   signature: string | null;
+  /** This lead's and the writer's own values: "Insert" and templates fill them in as words. */
+  merge: MergeContext;
   timeZone: string;
 };
 

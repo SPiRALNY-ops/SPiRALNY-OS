@@ -16,5 +16,5 @@ export default function Page() {
 
 async function Content() {
   const { manager } = await settingsViewer();
-  return <FieldsSection fields={await listFieldDefs(await getDb(), { archived: true })} canEdit={manager} />;
+  return <FieldsSection fields={await listFieldDefs(await getDb(), { archived: true, used: true })} canEdit={manager} />;
 }

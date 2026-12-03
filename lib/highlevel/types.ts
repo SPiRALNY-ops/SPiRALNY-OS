@@ -73,6 +73,8 @@ export type Counts = Partial<{
   files: number;
   filesWaiting: number;
   filesFailed: number;
+  /** Contacts that couldn't be saved (one bad record never stops the rest; the server log has why). */
+  failed: number;
   /** Messages left in HighLevel, by kind (ringless voicemail, instagram, facebook, activity, other). */
   skipped: Partial<Record<string, number>>;
 }>;
@@ -83,6 +85,11 @@ export type RunCursor = {
   plan?: Phase[];
   /** Changes since (ISO), for a change check. */
   since?: string;
+  /**
+   * When the facts this run uses were read (ISO): an import that reuses a recent check starts from
+   * that check's read, so the next change check reaches back to it, not to the import's own start.
+   */
+  basis?: string;
   // Paging state for the current phase.
   after?: unknown[];
   step?: string;

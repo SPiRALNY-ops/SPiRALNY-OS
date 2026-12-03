@@ -4,11 +4,19 @@ import { FORM_KINDS } from "@/lib/forms/definition";
 import type { FormSummary } from "@/lib/forms/store";
 import { Panel, Section } from "./section";
 
-/** "4 sent in the last 30 days, 147 in all." */
+/** "4 answers in the last 30 days, 147 in all." */
 export function sentCounts(f: Pick<FormSummary, "entries" | "recent">): string {
-  if (!f.entries) return "Nothing sent yet.";
-  return `${f.recent} sent in the last 30 days, ${f.entries.toLocaleString("en-US")} in all.`;
+  if (!f.entries) return "No answers yet.";
+  return `${f.recent} ${f.recent === 1 ? "answer" : "answers"} in the last 30 days, ${f.entries.toLocaleString("en-US")} in all.`;
 }
+
+/** Who each library form is for (a form made or renamed later says its kind). */
+const WHO: Record<string, string> = {
+  contact: "The form on spiralny.com's contact page.",
+  welcome: "Sent to new agents on the 90% and 100% plans: sets up their SPiRALNY email and Cloud login.",
+  "welcome-referral": "Sent to new referral agents: sets up their SPiRALNY Cloud login.",
+  "welcome-park-license": "Sent to new Park Your License agents: nothing to set up.",
+};
 
 /** Settings → Forms: the contact form and the Welcome forms, each with how much it's used. */
 export function FormsSection({ forms }: { forms: FormSummary[] }) {
@@ -35,9 +43,9 @@ export function FormsSection({ forms }: { forms: FormSummary[] }) {
                     {f.name}
                   </Link>
                 </h3>
-                {/* What kind of form (unless its name says so); on narrower screens, its use and state too. */}
+                {/* Who it's for; on narrower screens, its use and state too. */}
                 <p className="mt-0.5 text-[13px] text-muted-foreground">
-                  {FORM_KINDS[f.kind] !== f.name && <span>{FORM_KINDS[f.kind]}. </span>}
+                  <span>{WHO[f.slug] ?? (FORM_KINDS[f.kind] !== f.name ? `${FORM_KINDS[f.kind]}.` : "")} </span>
                   <span className="lg:hidden">
                     {sentCounts(f)}
                     {f.status === "paused" && <span className="font-semibold text-foreground"> Paused.</span>}

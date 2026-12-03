@@ -8,7 +8,6 @@ import { AutomationWorkspace } from "@/components/automations/workspace";
 import { Skeleton } from "@/components/ui/skeleton";
 import { requireUser } from "@/lib/auth/session";
 import { automationFolders, automationForBuilder, automationRuns } from "@/lib/automations/queries";
-import { bookedMeetings } from "@/lib/automations/engine";
 import { ensureLibrary } from "@/lib/automations/server";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
@@ -21,7 +20,7 @@ export const metadata: Metadata = { title: "Automation" };
 /** One automation: build it, set it up, try it on a lead, and see who has been through it. */
 export default function Page({ params }: PageProps<"/settings/automations/[key]">) {
   return (
-    <div className="w-full max-w-[1760px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <Link
         href="/settings/automations"
         className="mb-4 inline-flex min-h-6 items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
@@ -43,13 +42,12 @@ async function Content({ params }: { params: PageProps<"/settings/automations/[k
   if (!/^[a-z][a-z0-9_]{1,59}$/.test(key)) notFound();
   const db = await getDb();
   await ensureLibrary(db);
-  const [data, runs, settings, tags, folders, meetingsBooked] = await Promise.all([
+  const [data, runs, settings, tags, folders] = await Promise.all([
     automationForBuilder(db, key),
     automationRuns(db, key),
     readSettings(db),
     allTags(db),
     automationFolders(db),
-    bookedMeetings(db),
   ]);
   if (!data) notFound();
   const tz = env().TIMEZONE;
@@ -69,7 +67,6 @@ async function Content({ params }: { params: PageProps<"/settings/automations/[k
       timeZone={tz}
       companyAddress={settings.companyAddress}
       savedLabel={saved ? saved.charAt(0).toLowerCase() + saved.slice(1) : null}
-      meetingsBooked={meetingsBooked}
       runs={runs.map((r) => ({
         ...r,
         startedLabel: label(r.startedAt)!,

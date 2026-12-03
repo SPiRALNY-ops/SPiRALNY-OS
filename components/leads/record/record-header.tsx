@@ -2,11 +2,12 @@
 
 import { startTransition, useOptimistic, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, CircleDot, Mail, MessageSquareText, MoreHorizontal, Phone, Trash2, UserRound } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Check, CheckCheck, ChevronDown, CircleDot, Mail, MessageSquareText, MoreHorizontal, Phone, Trash2, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { assignLead, logContact, moveStage, removeLead, restoreLead } from "@/app/(os)/leads/actions";
 import { startCall } from "@/app/(os)/leads/call-actions";
-import { markConversationUnread } from "@/app/(os)/leads/message-actions";
+import { markConversationUnread, setConversationDone } from "@/app/(os)/leads/message-actions";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -27,6 +28,7 @@ import {
 } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
 import { initials } from "@/lib/leads/format";
+import { lastBoard } from "../board-memory";
 import { STAGE_MARKS } from "../stage-series";
 import { actionFailed, useLeadAction } from "../use-lead-action";
 import { openComposer } from "../conversation/compose-bus";
@@ -45,8 +47,9 @@ const pill =
 const firstSeen = (label: string) => (label === "Today" || label === "Yesterday" ? label.toLowerCase() : `on ${label}`);
 
 /**
- * Who they are and where they stand, across the top of their page: name, how they came in, then their
- * stage, who has them and their tags; on the right, one tap to call, text or email them.
+ * Who they are and where they stand, across the top of their page. One row: their name; on the right
+ * their stage, who has them, and one tap to call, text or email them. Under it (from `sm`), how they
+ * came in and their tags across the full width (two tags below 2xl, the rest one click away).
  */
 export function RecordHeader({
   rec,
@@ -64,34 +67,31 @@ export function RecordHeader({
 }) {
   const card = rec.card;
   return (
-    // One row where there's room: who they are (with tags) on the left; stage, assignee and the ways to
-    // reach them on the right. On a phone: the name, then the stage and the ways to reach them; how
-    // they came in, the assignee and the tags are under About.
-    <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <div className="flex min-w-0 flex-1 basis-60 items-center gap-3">
-        <span aria-hidden className="hidden size-9 shrink-0 place-items-center rounded-full bg-brand-soft text-[13px] font-bold text-foreground sm:grid">
-          {card.name === "No name yet" || /[@\d]/.test(card.name.charAt(0)) ? "?" : initials(card.name)}
-        </span>
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-lg leading-tight font-bold tracking-tight sm:text-xl" title={card.name}>
+    // On a phone: the name, then the stage and the ways to reach them; how they came in, the assignee
+    // and the tags are under About.
+    <header className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex min-w-0 flex-1 basis-48 items-center gap-2.5">
+          <span aria-hidden className="hidden size-8 shrink-0 place-items-center rounded-full bg-brand-soft text-xs font-bold text-foreground sm:grid">
+            {card.name === "No name yet" || /[@\d]/.test(card.name.charAt(0)) ? "?" : initials(card.name)}
+          </span>
+          <h1 className="min-w-0 truncate text-lg leading-tight font-bold tracking-tight sm:text-xl" title={card.name}>
             {card.name}
           </h1>
-          <div className="mt-0.5 hidden flex-wrap items-center gap-x-2.5 gap-y-1 sm:flex">
-            <p className="text-[13px] text-muted-foreground">
-              Came in {firstSeen(card.firstSeenLabel)}, {ORIGIN[rec.origin] ?? "into Spiral OS"}
-            </p>
-            <TagsRow personId={card.id} tags={rec.tags} choices={tagChoices} />
-          </div>
         </div>
-      </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <StageSelect id={card.id} stage={card.stage} />
+        <StageMenu id={card.id} stage={card.stage} />
         <span className="hidden sm:contents">
-          <AssignSelect id={card.id} assigned={card.assigned} team={team} viewerId={viewerId} />
+          <AssignMenu id={card.id} assigned={card.assigned} team={team} viewerId={viewerId} />
         </span>
+        <span aria-hidden className="mx-0.5 hidden h-6 w-px bg-border xl:block" />
+        <ContactActions id={card.id} name={card.name} phone={card.phone} email={card.email} calling={calling} needsReply={rec.needsReply} />
       </div>
-      <span aria-hidden className="mx-0.5 hidden h-6 w-px bg-border xl:block" />
-      <ContactActions id={card.id} name={card.name} phone={card.phone} email={card.email} calling={calling} />
+      <div className="hidden min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 sm:flex sm:pl-[2.625rem]">
+        <p className="text-[13px] text-muted-foreground">
+          Came in {firstSeen(card.firstSeenLabel)}, {ORIGIN[rec.origin] ?? "into Spiral OS"}
+        </p>
+        <TagsRow personId={card.id} tags={rec.tags} choices={tagChoices} collapse />
+      </div>
     </header>
   );
 }
@@ -117,15 +117,19 @@ export function PhoneLeadDetails({
       <p className="text-[13px] text-muted-foreground">
         Came in {firstSeen(card.firstSeenLabel)}, {ORIGIN[rec.origin] ?? "into Spiral OS"}
       </p>
-      <AssignSelect id={card.id} assigned={card.assigned} team={team} viewerId={viewerId} />
+      <span>
+        <AssignMenu id={card.id} assigned={card.assigned} team={team} viewerId={viewerId} />
+      </span>
       <TagsRow personId={card.id} tags={rec.tags} choices={tagChoices} />
     </section>
   );
 }
 
-function StageSelect({ id, stage }: { id: string; stage: Stage }) {
+/** Their stage: a pill with its dot; the menu lists every stage with its dot (as "Move to…" does). */
+function StageMenu({ id, stage }: { id: string; stage: Stage }) {
   const [shown, setShown] = useOptimistic(stage);
-  const change = (to: Stage) =>
+  const change = (to: Stage) => {
+    if (to === shown) return;
     startTransition(async () => {
       setShown(to);
       try {
@@ -135,54 +139,85 @@ function StageSelect({ id, stage }: { id: string; stage: Stage }) {
         actionFailed(error);
       }
     });
+  };
   return (
-    <label className="relative inline-flex items-center">
-      <span className="sr-only">Stage</span>
-      <span
-        aria-hidden
-        className="pointer-events-none absolute left-3 size-2.5 rounded-full"
-        style={{ background: STAGE_MARKS[shown] }}
-      />
-      <select
-        value={shown}
-        onChange={(e) => change(e.target.value as Stage)}
-        className="h-8 appearance-none rounded-full border bg-card pr-8 pl-7 text-[13px] font-semibold transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-      >
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label={`Stage: ${STAGES.find((s) => s.key === shown)?.label}. Change it`} className={pill}>
+          <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: STAGE_MARKS[shown] }} />
+          {STAGES.find((s) => s.key === shown)?.label}
+          <ChevronDown aria-hidden className="size-3.5 text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-56">
+        <DropdownMenuLabel className="text-xs text-muted-foreground">Stage</DropdownMenuLabel>
         {STAGES.map((s) => (
-          <option key={s.key} value={s.key}>
+          <DropdownMenuItem key={s.key} onSelect={() => change(s.key)} aria-current={s.key === shown ? "true" : undefined}>
+            <span aria-hidden className="size-2.5 rounded-full" style={{ background: STAGE_MARKS[s.key] }} />
             {s.label}
-          </option>
+            {s.key === shown && <Check aria-hidden className="ml-auto" />}
+          </DropdownMenuItem>
         ))}
-      </select>
-      <ChevronDown aria-hidden className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground" />
-    </label>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-/** Who on the team has this lead (anyone can change it). */
-function AssignSelect({ id, assigned, team, viewerId }: { id: string; assigned: Person | null; team: Person[]; viewerId: string }) {
+/** Who on the team has this lead (anyone can change it): "Assign to me" first. */
+function AssignMenu({ id, assigned, team, viewerId }: { id: string; assigned: Person | null; team: Person[]; viewerId: string }) {
   const { pending, run } = useLeadAction();
+  const me = team.find((t) => t.id === viewerId);
+  const assign = (userId: string) => {
+    if (userId === (assigned?.id ?? "")) return;
+    run(() => assignLead({ id, userId }));
+  };
+  // Someone who no longer has a login keeps showing until it's changed.
+  const people = assigned && !team.some((t) => t.id === assigned.id) ? [assigned, ...team] : team;
+  const avatar = (name: string) => (
+    <span aria-hidden className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-[0.625rem] font-semibold text-foreground">
+      {initials(name)}
+    </span>
+  );
   return (
-    <label className="relative inline-flex items-center">
-      <span className="sr-only">Assigned to</span>
-      <UserRound aria-hidden className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
-      <select
-        value={assigned?.id ?? ""}
-        disabled={pending}
-        onChange={(e) => run(() => assignLead({ id, userId: e.target.value }))}
-        className="h-8 max-w-52 appearance-none truncate rounded-full border bg-card pr-8 pl-7 text-[13px] font-medium transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-      >
-        <option value="">Not assigned</option>
-        {/* Someone who no longer has a login keeps showing until it's changed. */}
-        {assigned && !team.some((t) => t.id === assigned.id) && <option value={assigned.id}>{assigned.name}</option>}
-        {team.map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.id === viewerId ? `${t.name} (you)` : t.name}
-          </option>
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          disabled={pending}
+          aria-label={assigned ? `Assigned to ${assigned.name}. Change it` : "Not assigned. Assign someone"}
+          className={cn(pill, "max-w-56 font-medium", assigned && "pl-1.5 sm:pl-1.5")}
+        >
+          {assigned ? avatar(assigned.name) : <UserRound aria-hidden className="size-3.5 text-muted-foreground" />}
+          <span className="truncate">{assigned ? (assigned.id === viewerId ? "You" : assigned.name) : "Not assigned"}</span>
+          <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-60">
+        <DropdownMenuLabel className="text-xs text-muted-foreground">Assigned to</DropdownMenuLabel>
+        {me && assigned?.id !== me.id && (
+          <>
+            <DropdownMenuItem onSelect={() => assign(me.id)}>
+              {avatar(me.name)}
+              Assign to me
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
+        {people.map((t) => (
+          <DropdownMenuItem key={t.id} onSelect={() => assign(t.id)} aria-current={t.id === assigned?.id ? "true" : undefined}>
+            {avatar(t.name)}
+            <span className="truncate">{t.id === viewerId ? `${t.name} (you)` : t.name}</span>
+            {t.id === assigned?.id && <Check aria-hidden className="ml-auto" />}
+          </DropdownMenuItem>
         ))}
-      </select>
-      <ChevronDown aria-hidden className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground" />
-    </label>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => assign("")}>
+          <UserRound aria-hidden className="text-muted-foreground" />
+          Nobody
+          {!assigned && <Check aria-hidden className="ml-auto" />}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -215,15 +250,18 @@ function ContactActions({
   phone,
   email,
   calling,
+  needsReply,
 }: {
   id: string;
   name: string;
   phone: string | null;
   email: string | null;
   calling?: { ready: boolean; myCell: string | null };
+  needsReply: boolean;
 }) {
   const [asking, setAsking] = useState<ContactChannel | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const router = useRouter();
   const firstName = name.split(" ")[0] || "them";
   const { pending, run } = useLeadAction();
   const tel = phone ? (phone.length === 10 ? `+1${phone}` : phone) : null;
@@ -240,12 +278,15 @@ function ContactActions({
       },
     });
 
+  // Removed: back to the board as it was left, with Undo in the toast (no dead page to click away from).
   const remove = () =>
     run(() => removeLead({ id }), {
-      onOk: () =>
+      onOk: () => {
         toast(`${name} was removed from Leads`, {
           action: { label: "Undo", onClick: () => undoRemove(id) },
-        }),
+        });
+        router.push(lastBoard());
+      },
     });
   const primary =
     "inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-[13px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4";
@@ -287,7 +328,7 @@ function ContactActions({
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-64">
-            <DropdownMenuLabel>Made some other way</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-xs text-muted-foreground">Log a contact made outside Spiral OS</DropdownMenuLabel>
             {CONTACT_CHANNELS.map((c) => (
               <DropdownMenuItem key={c.key} onSelect={() => setAsking(c.key)}>
                 {c.key === "call" ? <Phone aria-hidden /> : c.key === "text" ? <MessageSquareText aria-hidden /> : <Mail aria-hidden />}
@@ -295,12 +336,20 @@ function ContactActions({
               </DropdownMenuItem>
             ))}
             <DropdownMenuSeparator />
+            {needsReply && (
+              // Answered another way (a call, in person) or nothing to say: off "need a reply" until they write again.
+              <DropdownMenuItem onSelect={() => run(() => setConversationDone({ id, done: true }), { onOk: () => toast.success("Marked as answered") })}>
+                <CheckCheck aria-hidden />
+                No reply needed
+              </DropdownMenuItem>
+            )}
             {/* Back on the board with its unread dot, for whoever picks it up next. */}
             <DropdownMenuItem onSelect={() => run(() => markConversationUnread({ id }), { onOk: () => toast.success("Marked unread") })}>
               <CircleDot aria-hidden />
               Mark as unread
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={remove}>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onSelect={remove}>
               <Trash2 aria-hidden />
               Remove from Leads (spam or a test)
             </DropdownMenuItem>

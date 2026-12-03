@@ -188,7 +188,7 @@ try {
       await open(href);
       await click("button", "More actions");
       await click('[role="menuitem"]', "Remove from Leads");
-      await waitText("was removed from Leads.");
+      await p.waitFor(`location.pathname === "/leads"`, 15000);
     }
     await open("/leads");
 
@@ -196,7 +196,8 @@ try {
     await p.waitFor(`!!document.querySelector('#lead-name')`);
     await type("#lead-name", name);
     await type("#lead-email", email);
-    await choose("#lead-source", "referral");
+    await click("#lead-source");
+    await click('[role="option"]', "Referral");
     await type("#lead-note", "Asked about the 100% plan on the phone.");
     await click("button[type=submit]", "Add lead");
     const opened = await p.waitFor(`${sheetOpen} && document.querySelector('main h1')?.innerText === ${JSON.stringify(name)}`, 20000);
@@ -204,7 +205,8 @@ try {
     const id = (await p.eval("location.pathname")).split("/")[2];
     // Below 1280 some columns sit behind tabs, so these read the whole page's text, shown or not.
     const has = (t) => `(document.querySelector('main')?.textContent ?? "").includes(${JSON.stringify(t)})`;
-    check("the new lead starts in New, with its note and source", await p.eval(`document.querySelector('main select')?.value === "new" && ${has("Asked about the 100% plan")} && ${has("Referral")}`));
+    const stageIs = (label) => `(document.querySelector('main button[aria-label^="Stage: "]')?.getAttribute("aria-label") ?? "").startsWith("Stage: ${label}.")`;
+    check("the new lead starts in New, with its note and source", await p.eval(`${stageIs("New")} && ${has("Asked about the 100% plan")} && ${has("Referral")}`));
     check(
       "at 1440 the page has three columns: About, the conversation, and Tasks / Notes / History",
       await p.eval(`["About them", "Tasks, notes and history"].every((t) => [...document.querySelectorAll("main h2")].some((h) => h.textContent === t && h.closest("section")?.getBoundingClientRect().width > 200)) && !!document.querySelector('form[aria-label^="Write to"]')`),
@@ -214,7 +216,7 @@ try {
     await click("main button", "More actions");
     await click('[role="menuitem"]', "Log a call");
     await click("main button", "No answer");
-    const contacted = await p.waitFor(`document.querySelector('main select')?.value === "contacted" && ${has("called: no answer")}`);
+    const contacted = await p.waitFor(`${stageIs("Contacted")} && ${has("called: no answer")}`);
     check("logging a call moves a new lead to Contacted and adds it to the history", contacted);
 
     // A task, due today, then ticked off.
@@ -232,10 +234,9 @@ try {
     await click("main button[type=submit]", "Save note");
     check("a note is saved", await p.waitFor(`${has("added a note")} && ${has("Wants to start in January.")}`));
 
-    // An edit in place, in About.
+    // An edit in place, in About: a choice from a list saves as it's picked.
     await click("main button", "Edit plan");
     await choose(`#plan-${id}`, "90%");
-    await click("main button[type=submit]", "Save");
     check("editing the plan saves it and says so in the history", await p.waitFor(has("set the plan to 90% plan")));
     check("History lists what happened", await p.waitFor(`[...document.querySelectorAll('main section[aria-labelledby="history-${id}"] li')].some((li) => li.innerText.includes("set the plan to 90% plan"))`));
 
@@ -285,17 +286,25 @@ try {
 
     // The lead's own page (a shared link or a refresh).
     await open(`/leads/${id}`);
-    check("a lead's own page shows the whole record", await p.eval(`document.querySelector('main h1')?.innerText === ${JSON.stringify(name)} && !!document.querySelector('main section[aria-labelledby="history-${id}"]')`));
+    check(
+      "a lead's own page shows the whole record",
+      await p.waitFor(`document.querySelector('main h1')?.innerText === ${JSON.stringify(name)} && !!document.querySelector('main section[aria-labelledby="history-${id}"]')`, 15000),
+    );
 
-    // Remove, Undo, remove again (cleanup).
+    // Remove (back to the board, with Undo), Undo, remove again (cleanup).
     await click("button", "More actions");
     await click('[role="menuitem"]', "Remove from Leads");
-    check("Remove takes them off the board", await waitText("was removed from Leads."));
+    check(
+      "Remove goes back to the board, with Undo",
+      await p.waitFor(`location.pathname === "/leads" && document.body.innerText.includes("was removed from Leads")`, 15000),
+    );
+    await p.waitFor(READY);
     await click("[data-sonner-toast] button", "Undo");
-    check("Undo puts them back", await p.waitFor(`!document.body.innerText.includes("was removed from Leads.") && !!document.querySelector('main select')`));
+    check("Undo puts them back", await p.waitFor(`document.querySelector('main').innerText.includes(${JSON.stringify(name)})`, 15000));
+    await open(`/leads/${id}`);
     await click("button", "More actions");
     await click('[role="menuitem"]', "Remove from Leads");
-    await waitText("was removed from Leads.");
+    await p.waitFor(`location.pathname === "/leads"`, 15000);
     await open("/leads");
     check("a removed lead isn't on the board", !(await p.eval(`document.querySelector('main').innerText.includes(${JSON.stringify(name)})`)));
   } else if (part(2)) {
@@ -354,7 +363,7 @@ try {
     check("your signature is saved", await waitText("Saved"));
 
     await open("/settings/templates");
-    await click("button", "New text template");
+    await click("button", "New text");
     await p.waitFor(`!!document.querySelector('#template-body')`);
     await type('form[aria-label="New template"] input', templateName);
     await type("#template-body", "Hi {{frist_name}}");
@@ -406,8 +415,8 @@ try {
     convoId = (await p.eval("location.pathname")).split("/")[2];
     await open(`/leads/${convoId}`);
     check("the lead's page has the conversation and the composer", await p.eval(`!!document.querySelector('form[aria-label^="Write to"]') && document.body.innerText.includes("No messages yet")`));
-    // The composer's one-word mode note ("Not sending"), the rest behind its "?".
-    check("the composer says sending is switched off here", await p.eval(`document.querySelector('form[aria-label^="Write to"]')?.innerText.includes("Not sending")`));
+    // The composer says plainly, above the words, that what's sent here is kept, not sent.
+    check("the composer says sending is switched off here", await p.eval(`/switched off, so this is kept here, not sent/.test(document.querySelector('form[aria-label^="Write to"]')?.innerText ?? "")`));
 
     await type('textarea[id^="body-"]', "Hi {{first_name}}, do you have 10 minutes today?");
     check("the composer counts the text's length", await p.eval(`[...document.querySelectorAll('[aria-live="polite"]')].some((e) => e.textContent.includes("characters, 1 text"))`));
@@ -422,7 +431,11 @@ try {
 
     await click('form[aria-label^="Write to"] button', "Templates");
     await click("[data-slot=popover-content] button", templateName);
-    check("a template fills the message", await p.waitFor(`document.querySelector('textarea[id^="body-"]')?.value.startsWith("Hi {{first_name|there}}")`));
+    // Written to one person, a template arrives with their details already filled in (never {{codes}}).
+    check(
+      "a template fills the message, with their details as words",
+      await p.waitFor(`(() => { const v = document.querySelector('textarea[id^="body-"]')?.value ?? ""; return v.startsWith("Hi UI, it's ") && !v.includes("{{"); })()`),
+    );
     await click("button", "Send later");
     await click("[data-slot=popover-content] button", "9:00 AM");
     await click('form[aria-label^="Write to"] button[type=submit]', "Schedule");
@@ -656,7 +669,7 @@ try {
     await open(`/leads/${autoId}`);
     await click("button", "More actions");
     await click('[role="menuitem"]', "Remove from Leads");
-    await waitText("was removed from Leads.");
+    await p.waitFor(`location.pathname === "/leads"`, 15000);
   } else if (part(8)) {
     console.log("SKIP  Automations (it writes data): only runs against localhost");
   }
@@ -767,7 +780,7 @@ try {
       await open(href);
       await click("button", "More actions");
       await click('[role="menuitem"]', "Remove from Leads");
-      await waitText("was removed from Leads.");
+      await p.waitFor(`location.pathname === "/leads"`, 15000);
     }
   } else if (part(9)) {
     console.log("SKIP  Forms and onboarding (it writes data): only runs against localhost");
@@ -821,7 +834,10 @@ try {
     await click("main button", "New automation");
     await type("#new-a-name", flowName);
     await choose("#new-a-event", "tag.added");
-    await type("#new-a-folder", "UI check");
+    // Folder: picked from the list, or "New folder…" and its name.
+    await click("#new-a-folder");
+    await click('[role="option"]', "New folder…");
+    await type('input[aria-label="New folder\'s name"]', "UI check");
     await click("form[aria-label='New automation'] button", "Create and open");
     check("New automation opens it in the builder, never published", await p.waitFor(`/^\\/settings\\/automations\\/ui_check_flow_/.test(location.pathname) && document.body.innerText.includes("Never published")`, 20000));
     const flowPath = await p.eval("location.pathname");
@@ -832,11 +848,11 @@ try {
     await type("#match-tag-input", "ui check tag");
     await click("button", "Add a step at the end of this path");
     await click('[role="menuitem"]', "Wait");
-    check("+ adds a step there and opens it", await p.waitFor(`document.querySelector("#panel-title")?.innerText === "Wait"`, 5000));
+    check("+ adds a step there and opens it", await p.waitFor(`document.querySelector("#panel-kind")?.innerText === "Wait"`, 5000));
     await type('input[id^="amount-wait"]', "2");
     await click("main ol > li:last-child button", "Add a step at the end of this path");
     await click('[role="menuitem"]', "If / otherwise");
-    await p.waitFor(`document.querySelector("#panel-title")?.innerText === "If / otherwise"`, 5000);
+    await p.waitFor(`document.querySelector("#panel-kind")?.innerText === "If / otherwise"`, 5000);
     await click('section[aria-label="When yes"] button', "Add a step at the end of this path");
     await click('[role="menuitem"]', "Text");
     check("an if has its own paths, each with its +", await p.waitFor(`!!document.querySelector('section[aria-label="When yes"] button[aria-pressed="true"]')`, 5000));
@@ -896,7 +912,7 @@ try {
     await open(`/leads/${builderLead}`);
     await click("button", "More actions");
     await click('[role="menuitem"]', "Remove from Leads");
-    await waitText("was removed from Leads.");
+    await p.waitFor(`location.pathname === "/leads"`, 15000);
   } else if (part(11)) {
     console.log("SKIP  The automation builder (it writes data): only runs against localhost");
   }
@@ -946,7 +962,7 @@ try {
     await open(`/leads/${convoId}`);
     await click("button", "More actions");
     await click('[role="menuitem"]', "Remove from Leads");
-    await waitText("was removed from Leads.");
+    await p.waitFor(`location.pathname === "/leads"`, 15000);
   }
   if (LOCAL && part(4)) {
     await open("/settings/templates");

@@ -19,7 +19,7 @@ export const metadata: Metadata = { title: "Form" };
 /** One form: its questions and wording (with a live preview), where it lives, and what was sent. */
 export default function Page({ params }: PageProps<"/settings/forms/[slug]">) {
   return (
-    <div className="w-full max-w-[1760px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <Link
         href="/settings/forms"
         className="mb-4 inline-flex min-h-6 items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"

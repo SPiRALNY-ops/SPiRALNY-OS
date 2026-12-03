@@ -57,10 +57,19 @@ export function wordpress(fetchFn: Fetch, cfg: WordPressConfig) {
         });
       } catch (error) {
         if (error instanceof HttpError && /"code"\s*:\s*"existing_user_(login|email)"/.test(error.body)) return "exists";
+        // WP_REST_Users_Controller::check_role_update: a role the site doesn't have, or may not give.
+        if (error instanceof HttpError && /"code"\s*:\s*"rest_(user_invalid_role|cannot_edit_roles)"/.test(error.body)) throw new WordPressRoleRefused(u.role);
         throw error;
       }
     },
   };
+}
+
+/** The site refused the role logins are made with: only a person can fix that (WORDPRESS_ROLE). */
+export class WordPressRoleRefused extends Error {
+  constructor(role: string) {
+    super(`SPiRALNY Cloud won't give new logins the “${role}” role (the site doesn't have it, or this login may not give it). Set WORDPRESS_ROLE to a role it has, then try again.`);
+  }
 }
 
 export type WordPress = ReturnType<typeof wordpress>;

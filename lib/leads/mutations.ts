@@ -228,16 +228,17 @@ export async function deleteNote(db: Db, actorId: string, input: { noteId: strin
 export async function addTask(
   db: Db,
   actorId: string,
-  input: { id: string; title: string; dueOn: string | null; assignedTo: string | null },
+  input: { id: string; title: string; dueOn: string | null; dueTime?: string | null; assignedTo: string | null },
 ): Promise<ActionResult> {
   return db.transaction(async (tx) => {
     if (!(await onBoard(tx, input.id))) return NOT_ON_BOARD;
     if (input.assignedTo && !(await memberName(tx, input.assignedTo))) return { ok: false, error: "That teammate can't be found." };
+    const dueTime = input.dueOn ? (input.dueTime ?? null) : null;
     const [task] = await tx.query<{ id: string }>(
-      "insert into spiral.lead_tasks (person_id, title, due_on, assigned_to, created_by) values ($1, $2, $3::date, $4, $5) returning id",
-      [input.id, input.title, input.dueOn, input.assignedTo, actorId],
+      "insert into spiral.lead_tasks (person_id, title, due_on, due_time, assigned_to, created_by) values ($1, $2, $3::date, $4::time, $5, $6) returning id",
+      [input.id, input.title, input.dueOn, dueTime, input.assignedTo, actorId],
     );
-    await event(tx, input.id, actorId, "task_added", { taskId: task.id, title: input.title, dueOn: input.dueOn });
+    await event(tx, input.id, actorId, "task_added", { taskId: task.id, title: input.title, dueOn: input.dueOn, ...(dueTime ? { dueTime } : {}) });
     return { ok: true };
   });
 }

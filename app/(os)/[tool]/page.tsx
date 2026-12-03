@@ -17,7 +17,7 @@ export async function generateMetadata({ params }: PageProps<"/[tool]">): Promis
 export default function ComingSoonPage({ params }: PageProps<"/[tool]">) {
   // Reading the URL sits inside Suspense, as Cache Components requires; known tools are still prerendered.
   return (
-    <Suspense fallback={<div className="mx-auto max-w-2xl px-4 py-10" />}>
+    <Suspense fallback={<div className="max-w-2xl px-4 py-10 sm:px-6 lg:px-8" />}>
       <ComingSoon params={params} />
     </Suspense>
   );
@@ -29,7 +29,7 @@ async function ComingSoon({ params }: Pick<PageProps<"/[tool]">, "params">) {
   if (!tool || tool.live) notFound();
 
   return (
-    <div className="mx-auto max-w-2xl px-4 py-10 sm:px-6 lg:py-16">
+    <div className="max-w-2xl px-4 py-10 sm:px-6 lg:px-8 lg:py-12">
       <span className="inline-flex items-center rounded-full bg-brand-soft px-2.5 py-1 text-xs font-semibold text-foreground">
         Coming in Step {tool.step}: {STEP_NAMES[tool.step]}
       </span>

@@ -7,6 +7,7 @@
  * Expected problems come back as { ok: false, error } for the page to show; only a missing login throws.
  */
 import { run } from "@/lib/leads/action-kit";
+import * as bulk from "@/lib/leads/bulk";
 import * as change from "@/lib/leads/mutations";
 import { setLeadField } from "@/lib/leads/custom-fields";
 import * as S from "@/lib/leads/schemas";
@@ -57,4 +58,22 @@ export async function restoreLead(input: unknown) {
 }
 export async function setLeadCustomField(input: unknown) {
   return run(S.SetCustomField, input, setLeadField);
+}
+
+// ---- Many leads at once (the list) ---------------------------------------------------------------
+
+export async function bulkMoveStage(input: unknown) {
+  return run(S.BulkMove, input, bulk.bulkMove);
+}
+export async function bulkAssignLeads(input: unknown) {
+  return run(S.BulkAssign, input, bulk.bulkAssign);
+}
+export async function bulkTagLeads(input: unknown) {
+  return run(S.BulkTag, input, bulk.bulkTag);
+}
+export async function bulkRemoveLeads(input: unknown) {
+  return run(S.BulkIds, input, bulk.bulkRemove);
+}
+export async function bulkRestoreLeads(input: unknown) {
+  return run(S.BulkIds, input, bulk.bulkRestore);
 }

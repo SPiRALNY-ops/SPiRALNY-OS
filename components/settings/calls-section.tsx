@@ -7,6 +7,7 @@ import { useLeadAction } from "@/components/leads/use-lead-action";
 import { CircleCheck, CircleDashed } from "lucide-react";
 import { selectClass } from "@/components/leads/add-lead-dialog";
 import { Textarea } from "@/components/ui/textarea";
+import type { HiddenCall } from "@/lib/calls/store";
 import type { MessagingSettings } from "@/lib/messaging/settings";
 import { cn } from "@/lib/utils";
 import { Panel, PANELS, ROW, SaveBar, Section, SettingRow } from "./section";
@@ -23,11 +24,14 @@ export function CallsSection({
   people,
   canEdit,
   status,
+  hidden,
 }: {
   calls: Calls;
   people: Ringable[];
   canEdit: boolean;
   status: { ready: boolean; number: string | null; webhook: string | null };
+  /** Calls no lead belongs to (hidden and toll-free numbers), newest first, with when in words. */
+  hidden: (HiddenCall & { when: string })[];
 }) {
   const [v, setV] = useState(calls);
   const { pending, run } = useLeadAction();
@@ -111,9 +115,48 @@ export function CallsSection({
         </fieldset>
         {canEdit && <SaveBar dirty={dirty} pending={pending} onUndo={() => setV(calls)} />}
       </form>
+      {hidden.length > 0 && <CallsWithoutALead calls={hidden} />}
     </Section>
   );
 }
+
+/** Hidden and toll-free callers never become leads; their calls and voicemails are kept here. */
+function CallsWithoutALead({ calls }: { calls: (HiddenCall & { when: string })[] }) {
+  return (
+    <Panel
+      id="calls-without-a-lead"
+      title="Calls without a lead"
+      description="Hidden and toll-free numbers never become leads. Their last 20 calls, with any voicemail they left."
+    >
+      {calls.map((c) => (
+        <div key={c.id} className="flex flex-col gap-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">{c.from}</p>
+            <p className="text-sm text-muted-foreground">{callWords(c)}</p>
+          </div>
+          {c.voicemail && (
+            <audio
+              controls
+              preload="none"
+              src={`/api/leads/messages/${c.id}/attachments/${c.voicemail.id}`}
+              aria-label={`Voicemail from ${c.from}, ${c.when}`}
+              className="h-10 w-full shrink-0 sm:w-72"
+            />
+          )}
+        </div>
+      ))}
+    </Panel>
+  );
+}
+
+const callWords = (c: HiddenCall & { when: string }) => {
+  const secs = c.seconds;
+  // "Today, 3:12 PM" reads as "today, 3:12 PM" inside a sentence.
+  const when = /^(Today|Yesterday)\b/.test(c.when) ? c.when.charAt(0).toLowerCase() + c.when.slice(1) : c.when;
+  if (c.result === "answered") return `Answered ${when}${secs ? ` (${secs < 60 ? `${secs} s` : `${Math.round(secs / 60)} min`})` : ""}`;
+  if (c.result === "voicemail") return `Left a voicemail ${when}`;
+  return `Missed ${when}`;
+};
 
 function Words({ id, label, value, onChange, max }: { id: string; label: string; value: string; onChange: (v: string) => void; max: number }) {
   return (

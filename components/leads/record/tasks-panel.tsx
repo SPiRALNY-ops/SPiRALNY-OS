@@ -5,10 +5,12 @@ import { CalendarClock, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { addTask, completeTask, deleteTask, reopenTask } from "@/app/(os)/leads/actions";
 import { Button } from "@/components/ui/button";
+import { ChoiceSelect, choiceValue } from "@/components/ui/choice-select";
 import { Input } from "@/components/ui/input";
 import type { Person, TaskItem } from "@/lib/leads/types";
+import { todayIn } from "@/lib/analytics/range";
+import { addDaysTo } from "@/lib/time";
 import { cn } from "@/lib/utils";
-import { selectClass } from "../add-lead-dialog";
 import { actionFailed, holdRefresh, useLeadAction } from "../use-lead-action";
 
 /** Follow-ups for this lead: what to do, by when, and who does it. Tick one off when it's done. */
@@ -106,9 +108,20 @@ function TaskRow({ task, onToggle }: { task: TaskItem; onToggle: () => void }) {
   );
 }
 
+/** Quick due dates, in New York's days. */
+const PRESETS = [
+  { label: "Today", days: 0 },
+  { label: "Tomorrow", days: 1 },
+  { label: "In 3 days", days: 3 },
+  { label: "Next week", days: 7 },
+] as const;
+
 function AddTask({ id, team, viewerId }: { id: string; team: Person[]; viewerId: string }) {
   const [open, setOpen] = useState(false);
   const [round, setRound] = useState(0);
+  const [due, setDue] = useState("");
+  const [time, setTime] = useState("");
+  const today = todayIn("America/New_York");
   const release = useRef<(() => void) | null>(null);
   const { pending, run } = useLeadAction();
   useEffect(() => () => release.current?.(), []); // closed with the lead mid-way: let the page refresh again
@@ -116,6 +129,8 @@ function AddTask({ id, team, viewerId }: { id: string; team: Person[]; viewerId:
     release.current?.();
     release.current = null;
     setOpen(false);
+    setDue("");
+    setTime("");
   };
   if (!open) {
     return (
@@ -135,9 +150,15 @@ function AddTask({ id, team, viewerId }: { id: string; team: Person[]; viewerId:
   return (
     <form
       key={round}
-      className="flex flex-col gap-3 rounded-xl border p-3"
+      className="@container flex flex-col gap-3 rounded-xl border p-3"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          close();
+        }
+      }}
       action={(form) =>
-        run(() => addTask({ id, title: form.get("title"), dueOn: form.get("dueOn"), assignedTo: form.get("assignedTo") }), {
+        run(() => addTask({ id, title: form.get("title"), dueOn: form.get("dueOn"), dueTime: due ? time || null : null, assignedTo: choiceValue(form.get("assignedTo")) }), {
           onOk: () => {
             setRound((n) => n + 1);
             close();
@@ -149,22 +170,63 @@ function AddTask({ id, team, viewerId }: { id: string; team: Person[]; viewerId:
         What needs doing
         <Input id={`new-task-${id}`} name="title" required maxLength={200} autoFocus placeholder="Call back about the 90% plan" />
       </label>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="flex flex-col gap-1.5 text-sm font-medium">
-          Due
-          <Input name="dueOn" type="date" className="h-9" />
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm font-medium">
-          For
-          <select name="assignedTo" className={selectClass} defaultValue={team.some((t) => t.id === viewerId) ? viewerId : ""}>
-            <option value="">Anyone</option>
-            {team.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.id === viewerId ? `${t.name} (you)` : t.name}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="grid gap-3 @[26rem]:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <label htmlFor={`due-${id}`} className="text-sm font-medium">
+            Due
+          </label>
+          <Input id={`due-${id}`} name="dueOn" type="date" value={due} onChange={(e) => setDue(e.target.value)} className="h-9 w-full min-w-0" />
+          <div role="group" aria-label="Quick due dates" className="flex flex-wrap gap-1">
+            {PRESETS.map((p) => {
+              const day = addDaysTo(today, p.days);
+              return (
+                <button
+                  key={p.label}
+                  type="button"
+                  aria-pressed={due === day}
+                  onClick={() => setDue(day)}
+                  className={cn(
+                    "inline-flex h-7 items-center rounded-full border px-2.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    due === day ? "border-foreground bg-foreground text-background" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+          {/* A time is optional, and only with a day (New York time). */}
+          {due && (
+            <div className="mt-1 flex items-center gap-2">
+              <label htmlFor={`due-time-${id}`} className="shrink-0 text-sm text-muted-foreground">
+                At
+              </label>
+              <Input
+                id={`due-time-${id}`}
+                type="time"
+                step={900}
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+                aria-describedby={`due-time-hint-${id}`}
+                className="h-9 w-36 min-w-0"
+              />
+              <span id={`due-time-hint-${id}`} className="text-xs text-muted-foreground">
+                optional
+              </span>
+            </div>
+          )}
+        </div>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <label htmlFor={`for-${id}`} className="text-sm font-medium">
+            For
+          </label>
+          <ChoiceSelect
+            id={`for-${id}`}
+            name="assignedTo"
+            defaultValue={team.some((t) => t.id === viewerId) ? viewerId : ""}
+            choices={[{ value: "", label: "Anyone" }, ...team.map((t) => ({ value: t.id, label: t.id === viewerId ? `${t.name} (you)` : t.name }))]}
+          />
+        </div>
       </div>
       <div className="flex gap-2">
         <Button type="submit" disabled={pending}>

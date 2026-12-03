@@ -5,6 +5,7 @@ import { getDb } from "@/lib/db";
 import type { Db } from "@/lib/db/types";
 import { env } from "@/lib/env";
 import { readMarker } from "@/lib/sync/lease";
+import { wallTime } from "@/lib/time";
 import { personRuns, type PersonRun } from "@/lib/automations/queries";
 import { momentIn } from "./moment";
 import { connections } from "@/lib/messaging/server";
@@ -12,7 +13,7 @@ import { ceilingFrom } from "@/lib/messaging/settings";
 import type { Conversation } from "@/lib/messaging/view";
 import { allTags, readConversation } from "./messaging";
 import { leadFields, type LeadField } from "./custom-fields";
-import { attentionSql, LAST_MESSAGE_JOINS, LAST_MESSAGE_SELECT, lastMessageOf, unreadConversations, type LastMessageRow } from "./attention";
+import { attentionSql, LAST_MESSAGE_JOINS, LAST_MESSAGE_SELECT, lastMessageOf, NEEDS_REPLY_SQL, unreadConversations, type LastMessageRow } from "./attention";
 import { daysBetween, dayLabel, displayName, dueLabel, momentLabel } from "./format";
 import { buildHistory, type EventRow, type FormRow, type HighLevelFormRow, type InstantlyRow, type MessageRow } from "./history";
 import {
@@ -44,10 +45,17 @@ const ON_BOARD = "p.removed_at is null and p.origin <> 'lead_sheet'";
 
 const iso = (v: Date | string | null | undefined) => (v ? new Date(v).toISOString() : null);
 
-function dueOf(dueOn: string | null, today: string): NextTask["due"] {
+function dueOf(dueOn: string | null, today: string, dueTime: string | null = null, nowTime: string | null = null): NextTask["due"] {
   if (!dueOn) return "none";
+  if (dueOn === today && dueTime && nowTime && dueTime.slice(0, 5) <= nowTime) return "overdue";
   return dueOn < today ? "overdue" : dueOn === today ? "today" : "later";
 }
+
+/** The time now on New York's clock, "16:05" (to tell a task due at 9 AM today is overdue at noon). */
+const nowTimeIn = (tz: string, now: Date) => {
+  const w = wallTime(tz, now);
+  return `${String(w.hour).padStart(2, "0")}:${String(w.minute).padStart(2, "0")}`;
+};
 
 type CardRow = LastMessageRow & {
   id: string;
@@ -65,6 +73,7 @@ type CardRow = LastMessageRow & {
   last_contacted_at: Date | string | null;
   task_title: string | null;
   task_due: string | null;
+  task_time: string | null;
   stage_known?: boolean;
 };
 
@@ -76,6 +85,8 @@ const clock = (): Clock => ({ today: todayIn(env().TIMEZONE), tz: env().TIMEZONE
 
 function toCard(r: CardRow, { today, tz, now, viewerId }: Clock): LeadCard {
   const day = (v: Date | string) => todayIn(tz, new Date(v));
+  const nowTime = nowTimeIn(tz, now ?? new Date());
+  const time = r.task_time ? r.task_time.slice(0, 5) : null;
   return {
     id: r.id,
     name: displayName(r),
@@ -95,7 +106,7 @@ function toCard(r: CardRow, { today, tz, now, viewerId }: Clock): LeadCard {
     lastContactedAt: iso(r.last_contacted_at),
     lastContactedLabel: r.last_contacted_at ? dayLabel(day(r.last_contacted_at), today) : null,
     nextTask: r.task_title
-      ? { title: r.task_title, dueOn: r.task_due, due: dueOf(r.task_due, today), label: dueLabel(r.task_due, today) }
+      ? { title: r.task_title, dueOn: r.task_due, dueTime: time, due: dueOf(r.task_due, today, time, nowTime), label: dueLabel(r.task_due, today, time, nowTime) }
       : null,
     lastMessage: lastMessageOf(r, tz, now ?? new Date(), viewerId),
     unread: r.unread ?? 0,
@@ -107,15 +118,15 @@ const CARD_SELECT = `
   coalesce(pr.full_name, pr.email) as assigned_name,
   p.stage_changed_at, p.first_seen_at, p.last_contacted_at,
   (p.origin <> 'highlevel' or exists (select 1 from spiral.lead_events se where se.person_id = p.id and se.kind = 'stage')) as stage_known,
-  t.title as task_title, t.due_on::text as task_due,
+  t.title as task_title, t.due_on::text as task_due, t.due_time::text as task_time,
   ${LAST_MESSAGE_SELECT}`;
 
 const CARD_JOINS = `
   left join spiral.profiles pr on pr.user_id = p.assigned_to
   left join lateral (
-    select title, due_on from spiral.lead_tasks
+    select title, due_on, due_time from spiral.lead_tasks
      where person_id = p.id and done_at is null
-     order by due_on nulls last, created_at limit 1
+     order by due_on nulls last, due_time nulls last, created_at limit 1
   ) t on true
   ${LAST_MESSAGE_JOINS}`;
 
@@ -217,9 +228,16 @@ export async function readBoard(db: Pick<Db, "query">, filters: Filters, viewerI
   const [counts, rows] = await Promise.all([
     countByStage(db, unstaged, viewerId, ctx),
     db.query<CardRow>(
+      // Signed and Not interested show only their first rows: a reply nobody has read goes first
+      // there, so an agent's question is never below the cut.
       `with shown as (
-         select id from (
-           select p.id, p.stage, row_number() over (partition by p.stage order by p.stage_changed_at desc, p.id) as rn
+         select id, rn from (
+           select p.id, p.stage,
+                  row_number() over (
+                    partition by p.stage
+                    order by (p.stage in ('signed', 'not_interested')
+                              and exists (select 1 from spiral.messages u where u.person_id = p.id and u.direction = 'in' and u.read_at is null)) desc,
+                             p.stage_changed_at desc, p.id) as rn
              from spiral.people p
             where ${where}
          ) x
@@ -227,7 +245,7 @@ export async function readBoard(db: Pick<Db, "query">, filters: Filters, viewerI
        )
        select ${CARD_SELECT}
          from shown s join spiral.people p on p.id = s.id ${CARD_JOINS}
-        order by p.stage_changed_at desc, p.id`,
+        order by s.rn`,
       [CLOSED_COLUMN_CARDS, limit, ...params],
     ),
   ]);
@@ -276,7 +294,7 @@ export async function headline(): Promise<Headline> {
   const monthStart = `${today.slice(0, 7)}-01`;
   const liveAt = (await readMarker(db, "leads_live_at")) ?? new Date().toISOString();
   const [[n], stages] = await Promise.all([
-    db.query<{ waiting: number; due_today: number; overdue: number; unread: number; signed_month: number }>(
+    db.query<{ waiting: number; due_today: number; overdue: number; unread: number; needs_reply: number; signed_month: number }>(
       `select
          (select count(*)::int from spiral.people p
            where ${ON_BOARD} and p.stage = 'new' and p.first_contacted_at is null and p.first_seen_at >= $1::timestamptz) as waiting,
@@ -286,6 +304,7 @@ export async function headline(): Promise<Headline> {
            where ${ON_BOARD} and t.done_at is null and t.due_on < $2::date) as overdue,
          (select count(*)::int from spiral.people p
            where ${ON_BOARD} and exists (select 1 from spiral.messages u where u.person_id = p.id and u.direction = 'in' and u.read_at is null)) as unread,
+         (select count(*)::int from spiral.people p where ${ON_BOARD} and ${NEEDS_REPLY_SQL}) as needs_reply,
          (select count(*)::int from spiral.people p
            where ${ON_BOARD} and p.stage = 'signed' and (p.stage_changed_at at time zone $4)::date >= $3::date) as signed_month`,
       [liveAt, today, monthStart, tz],
@@ -301,6 +320,7 @@ export async function headline(): Promise<Headline> {
     dueToday: n.due_today,
     overdue: n.overdue,
     unread: n.unread,
+    needsReply: n.needs_reply,
     signedThisMonth: n.signed_month,
     monthStart,
     today,
@@ -334,9 +354,10 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
       origin: string;
       first_contacted_at: Date | string | null;
       removed_at: Date | string | null;
+      needs_reply: boolean;
     }
   >(
-    `select ${CARD_SELECT}, p.license_number, p.source_detail, p.origin, p.first_contacted_at, p.removed_at
+    `select ${CARD_SELECT}, p.license_number, p.source_detail, p.origin, p.first_contacted_at, p.removed_at, ${NEEDS_REPLY_SQL} as needs_reply
        from spiral.people p ${CARD_JOINS}
       where p.id = $1 and p.origin <> 'lead_sheet'`,
     [id],
@@ -348,18 +369,19 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
       id: string;
       title: string;
       due_on: string | null;
+      due_time: string | null;
       assigned_to: string | null;
       assigned_name: string | null;
       done_at: Date | string | null;
       done_name: string | null;
     }>(
-      `select t.id, t.title, t.due_on::text as due_on, t.assigned_to, coalesce(a.full_name, a.email) as assigned_name,
+      `select t.id, t.title, t.due_on::text as due_on, t.due_time::text as due_time, t.assigned_to, coalesce(a.full_name, a.email) as assigned_name,
               t.done_at, coalesce(d.full_name, d.email) as done_name
          from spiral.lead_tasks t
          left join spiral.profiles a on a.user_id = t.assigned_to
          left join spiral.profiles d on d.user_id = t.done_by
         where t.person_id = $1
-        order by t.done_at is not null, t.due_on nulls last, t.created_at`,
+        order by t.done_at is not null, t.due_on nulls last, t.due_time nulls last, t.created_at`,
       [id],
     ),
     db.query<{
@@ -442,12 +464,14 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
   const actorName = (actorId: string | null, name: string | null) =>
     actorId === null ? "Spiral OS" : actorId === viewerId ? "You" : (name ?? "A former teammate");
 
+  const nowTime = nowTimeIn(tz, c.now ?? new Date());
   const taskItems: TaskItem[] = tasks.map((t) => ({
     id: t.id,
     title: t.title,
     dueOn: t.due_on,
-    due: t.done_at ? "none" : dueOf(t.due_on, today),
-    dueLabel: dueLabel(t.due_on, today),
+    dueTime: t.due_time ? t.due_time.slice(0, 5) : null,
+    due: t.done_at ? "none" : dueOf(t.due_on, today, t.due_time?.slice(0, 5) ?? null, nowTime),
+    dueLabel: dueLabel(t.due_on, today, t.due_time?.slice(0, 5) ?? null, nowTime),
     assigned: t.assigned_to ? { id: t.assigned_to, name: t.assigned_name ?? "A former teammate" } : null,
     done: t.done_at ? { at: iso(t.done_at)!, by: t.done_name ?? "Someone", label: moment(t.done_at) } : null,
   }));
@@ -495,6 +519,7 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
     firstContactedAt: iso(person.first_contacted_at),
     firstContactedLabel: person.first_contacted_at ? moment(person.first_contacted_at) : null,
     removedAt: iso(person.removed_at),
+    needsReply: Boolean(person.needs_reply),
     tasks: taskItems,
     notes: noteItems,
     tags,
@@ -542,4 +567,37 @@ export async function automationsFor(id: string): Promise<{ active: (PersonRun &
 export async function customFieldsFor(id: string): Promise<LeadField[]> {
   await connection();
   return leadFields(await getDb(), id);
+}
+
+/** A row of the spreadsheet a list exports. */
+export type ExportRow = {
+  full_name: string | null;
+  email: string | null;
+  phone: string | null;
+  stage: Stage;
+  plan: string | null;
+  source: string | null;
+  state: string | null;
+  assigned: string | null;
+  first_seen_at: Date | string | null;
+  last_contacted_at: Date | string | null;
+  stage_changed_at: Date | string | null;
+  tags: string | null;
+};
+
+/**
+ * The leads a list shows (its filters and order, every page of it, up to 10,000), or just the ones
+ * chosen, for a spreadsheet. Only leads on the board.
+ */
+export async function exportRows(db: Pick<Db, "query">, o: { filters: Filters; sort: ListSort; ids: string[] | null }, viewerId: string): Promise<ExportRow[]> {
+  const columns = `p.full_name, p.email, p.phone, p.stage, p.plan, p.source, p.state, coalesce(a.full_name, a.email) as assigned,
+            p.first_seen_at, p.last_contacted_at, p.stage_changed_at,
+            (select string_agg(t.name, '; ' order by lower(t.name)) from spiral.person_tags pt join spiral.tags t on t.id = pt.tag_id where pt.person_id = p.id) as tags
+       from spiral.people p left join spiral.profiles a on a.user_id = p.assigned_to`;
+  if (o.ids) {
+    return db.query<ExportRow>(`select ${columns} where ${ON_BOARD} and p.id = any($2::uuid[]) order by ${LIST_ORDER[o.sort]} limit $1`, [10_000, o.ids]);
+  }
+  const ctx = await contextOf(db, todayIn(env().TIMEZONE));
+  const { where, params } = filterSql(o.filters, viewerId, ctx, 2);
+  return db.query<ExportRow>(`select ${columns} where ${where} order by ${LIST_ORDER[o.sort]} limit $1`, [10_000, ...params]);
 }

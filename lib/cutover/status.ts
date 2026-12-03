@@ -35,6 +35,8 @@ export type Item = {
   done: boolean;
   /** For auto items: what Spiral OS sees. For ticked ones: who and when. */
   note: string | null;
+  /** The technical how, for OpsLabs (shown behind a "?"). */
+  tech?: string;
 };
 export type Stage = { title: string; intro: string; items: Item[] };
 
@@ -43,6 +45,18 @@ const KEY = "cutover";
 export async function readCutover(db: Tx): Promise<CutoverState> {
   const [row] = await db.query<{ value: CutoverState }>("select value from spiral.settings where key = $1", [KEY]);
   return { ticks: row?.value?.ticks ?? {}, lastHighLevelMarketing: row?.value?.lastHighLevelMarketing ?? null };
+}
+
+/**
+ * Changes the checklist as it is now: the row is locked while the change is made, so two people
+ * ticking different steps at the same moment both keep their tick.
+ */
+export async function updateCutover(db: Db, actorId: string, change: (state: CutoverState) => CutoverState): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.query("insert into spiral.settings (key, value) values ($1, '{}'::jsonb) on conflict (key) do nothing", [KEY]);
+    await tx.query("select 1 from spiral.settings where key = $1 for update", [KEY]);
+    await writeCutover(tx, change(await readCutover(tx)), actorId);
+  });
 }
 
 export async function writeCutover(db: Tx, state: CutoverState, actorId: string): Promise<void> {
@@ -95,11 +109,19 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
   );
   const [mailRead, calendarToken, changesSince] = await Promise.all([readMarker(db, "gmail_import_at"), readMarker(db, "calendar_sync_token"), readMarker(db, "highlevel_changes_since")]);
   const ownDomain = Boolean(s.appUrl && /^https:\/\/[^/]*spiralny\.com(\/|$)/.test(s.appUrl));
-  const tick = (id: ManualId, title: string, detail: string): Item => {
+  const tick = (id: ManualId, title: string, detail: string, tech?: string): Item => {
     const t = state.ticks[id];
-    return { id, title, detail, how: "manual", done: Boolean(t), note: t ? `Ticked by ${t.by}, ${day(t.at)}.` : null };
+    return { id, title, detail, how: "manual", done: Boolean(t), note: t ? `Ticked by ${t.by}, ${day(t.at)}.` : null, ...(tech ? { tech } : {}) };
   };
-  const auto = (id: string, title: string, detail: string, done: boolean, note: string | null): Item => ({ id, title, detail, how: "auto", done, note });
+  const auto = (id: string, title: string, detail: string, done: boolean, note: string | null, tech?: string): Item => ({
+    id,
+    title,
+    detail,
+    how: "auto",
+    done,
+    note,
+    ...(tech ? { tech } : {}),
+  });
   // One source with Settings → Bringing leads over: the last finished change check.
   const lastCheck = facts.hl_last_check ? new Date(facts.hl_last_check).toISOString() : null;
   const checkFresh = Boolean(lastCheck && Date.now() - new Date(lastCheck).getTime() < CHECK_STALE_MS);
@@ -113,13 +135,13 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
       items: [
         auto("own_address", "Spiral OS on Spiral NY's own address", "Links in emails, forms and unsubscribe pages use it.", ownDomain, s.appUrl ? `Now: ${s.appUrl}` : "Not set yet: OpsLabs sets it where Spiral OS is hosted."),
         auto("email", "Email as info@spiralny.com", "Sends and reads replies through Spiral NY's Google Workspace.", s.mailbox, mailRead ? `Replies last read ${day(mailRead)}.` : s.mailbox ? "Connected; no replies read yet." : null),
-        auto("texts", "Texts through Spiral NY's Twilio", "The Messaging Service, its webhooks and STOP handling.", s.texts, null),
-        auto("calls", "Calls through Spiral NY's Twilio number", "The number's “A call comes in” webhook points at Spiral OS.", s.calls, null),
+        auto("texts", "Texts through Spiral NY's Twilio", "Texts in and out, and STOP replies, go through Spiral OS.", s.texts, null, "Twilio's Messaging Service, with its incoming and status webhooks pointed at Spiral OS."),
+        auto("calls", "Calls through Spiral NY's Twilio number", "Calls to Spiral NY's number ring through Spiral OS.", s.calls, null, "The number's “A call comes in” webhook points at Spiral OS."),
         auto("calendar", "Marcel's calendar", "Meetings with leads become appointments and reminders.", s.calendar && Boolean(calendarToken), s.calendar && !calendarToken ? "Connected; not read yet." : null),
         auto("google_accounts", "Google accounts for new agents", "Onboarding makes them once someone approves.", s.googleAccounts, null),
         auto("wordpress", "SPiRALNY Cloud logins", "Onboarding makes them on spiralny.com.", s.wordpress, null),
         auto("storage", "File storage", "Photos, recordings and voicemails kept by Spiral OS.", s.production ? s.storage === "supabase" : s.storage !== null, s.storage === "local" ? "On this computer (a test copy)." : null),
-        auto("zapier", "Zapier's secret", "So repointed Zaps are accepted.", s.zapier, facts.zapier_seen ? `A Zap last arrived ${day(new Date(facts.zapier_seen).toISOString())}.` : null),
+        auto("zapier", "Zapier connected", "So the Zaps sent to Spiral OS are accepted.", s.zapier, facts.zapier_seen ? `A Zap last arrived ${day(new Date(facts.zapier_seen).toISOString())}.` : null, "ZAPIER_SECRET set where Spiral OS is hosted."),
       ],
     },
     {
@@ -156,9 +178,19 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
         auto("email_live", "Spiral OS email switched to live", "Settings, Sending; then the automations that were in Test switched On.", s.modes.email === "live" && facts.live > 0, `Email is ${s.modes.email}; ${facts.live} ${facts.live === 1 ? "automation" : "automations"} on.`),
         auto("contact_form", "The website's contact form is Spiral OS's", "The embed code from Settings, Forms, on spiralny.com/contact/.", facts.contact_entries > 0, `${facts.contact_entries} sent through Spiral OS in the last 30 days.`),
         auto("welcome_links", "Welcome links come from Spiral OS", "With the welcome email automation On, each agent gets their own single-use link.", facts.welcome_on, null),
-        tick("zaps_repointed", "Zaps repointed to Spiral OS", "Calendly, Cal.com, the WPForms programs, Stripe and the abandoned-leads sheet: their HighLevel step becomes Webhooks by Zapier to /api/webhooks/zapier/contact."),
+        tick(
+          "zaps_repointed",
+          "Zaps repointed to Spiral OS",
+          "Calendly, Cal.com, the WPForms programs, Stripe and the abandoned-leads sheet send to Spiral OS instead of HighLevel.",
+          "Each Zap's HighLevel step becomes Webhooks by Zapier, to /api/webhooks/zapier/contact with the shared secret.",
+        ),
         tick("wpforms_emails", "Every WPForms form also sends the “Spiral OS entry” email", "That's how sign-ups reach Spiral OS."),
-        tick("numbers_moved", "The three numbers moved to Spiral NY's Twilio", "Through HighLevel Support; texts and calls webhooks set before the move."),
+        tick(
+          "numbers_moved",
+          "The three numbers moved to Spiral NY's Twilio",
+          "Through HighLevel Support. OpsLabs points texts and calls at Spiral OS first.",
+          "The texts and calls webhooks are set on each number before it's ported.",
+        ),
         tick("tollfree_filed", "Toll-free verification filed for the 855 and 888 numbers", "Once they're in Twilio."),
         tick("a2p_approved", "Texting registration (A2P) approved", "Then Settings, Sending: texts to live."),
         auto("sms_live", "Spiral OS texts switched to live", "Only after the registration is approved.", s.modes.sms === "live", `Texts are ${s.modes.sms}.`),
@@ -170,7 +202,12 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
       items: [
         tick("final_import", "A last “Read everything again” from HighLevel", "Settings, Moving off HighLevel: brings across anything still missing."),
         tick("archive_saved", "The archive of every HighLevel contact saved", "The CSV download in Settings, kept by Spiral NY."),
-        tick("mail_domains", "HighLevel's old email domains moved to Google, Mailgun records removed", "mail.spiralnewyork.com, info.spiralny.com and email.spiralnyrealestate.com."),
+        tick(
+          "mail_domains",
+          "HighLevel's old email domains moved to Google",
+          "mail.spiralnewyork.com, info.spiralny.com and email.spiralnyrealestate.com.",
+          "Their Mailgun DNS records removed, so nothing else can send as them.",
+        ),
         auto(
           "marketing_wait",
           "30 days since HighLevel's last marketing email",

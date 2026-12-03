@@ -1,10 +1,12 @@
 import Link from "next/link";
-import { leadsHref, PAGE_SIZE, type LeadsView } from "@/lib/leads/params";
+import { hasFilters, leadsHref, PAGE_SIZE, type LeadsView } from "@/lib/leads/params";
 import { formatPhone } from "@/lib/leads/format";
-import { LIST_SORTS, PLAN_LABELS, sourceLabel, stageLabel, type LeadCard, type ListData } from "@/lib/leads/types";
+import { LIST_SORTS, PLAN_LABELS, sourceLabel, stageLabel, type LeadCard, type ListData, type Person } from "@/lib/leads/types";
 import { Assignee, LastMessageLine, NextTaskLine } from "./lead-card";
 import { LeadLink } from "./lead-link";
+import { NoMatches } from "./no-matches";
 import { ListControls } from "./list-controls";
+import { PageCheck, RowCheck, SelectionProvider } from "./list-selection";
 import { STAGE_MARKS } from "./stage-series";
 
 const dash = <span className="text-muted-foreground">—</span>;
@@ -27,7 +29,7 @@ function sortFigure(card: LeadCard, sort: LeadsView["sort"]): string {
  * Every lead that matches, as rows: a table from `xl` (where every column fits), a list below that.
  * Plan, source, state, next task and assignee only get a column when some lead on the page has one.
  */
-export function LeadList({ data, view, stageCounts }: { data: ListData; view: LeadsView; stageCounts: Record<string, number> }) {
+export function LeadList({ data, view, stageCounts, team }: { data: ListData; view: LeadsView; stageCounts: Record<string, number>; team: Person[] }) {
   const shown = data.rows.length;
   const sortLabel = LIST_SORTS.find((s) => s.key === view.sort)!.label.toLowerCase();
   const has = {
@@ -46,14 +48,20 @@ export function LeadList({ data, view, stageCounts }: { data: ListData; view: Le
       <ListControls view={view} stageCounts={stageCounts} />
 
       {data.total === 0 ? (
-        <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">Nobody matches. Try another stage, or clear the search and filters.</p>
+        hasFilters({ ...view.filters, stage: null }) || view.filters.stage ? (
+          <NoMatches view={view} />
+        ) : (
+          <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">Nobody in Leads yet.</p>
+        )
       ) : (
+        <SelectionProvider rows={data.rows.map((c) => ({ id: c.id, name: c.name, stage: c.stage, assignedId: c.assigned?.id ?? null }))} team={team} sort={view.sort}>
         <div className="overflow-hidden rounded-2xl border bg-card">
           {/* Phones to laptops: a list; the figure it's sorted by on the right. */}
           <ul className="divide-y xl:hidden">
             {data.rows.map((card) => (
               <li key={card.id} className="relative flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-muted/40">
                 <div className="flex items-center gap-2">
+                  <RowCheck id={card.id} name={card.name} className="-ml-1" />
                   <StageDot stage={card.stage} />
                   <LeadLink
                     id={card.id}
@@ -89,7 +97,10 @@ export function LeadList({ data, view, stageCounts }: { data: ListData; view: Le
             <caption className="sr-only">Leads, {sortLabel}</caption>
             <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
-                <th scope="col" className="w-[20%] py-2.5 pr-3 pl-4 font-medium">Name</th>
+                <th scope="col" className="w-11 py-1.5 pl-3">
+                  <PageCheck />
+                </th>
+                <th scope="col" className="w-[20%] py-2.5 pr-3 pl-1 font-medium">Name</th>
                 <th scope="col" className="w-44 py-2.5 pr-3 font-medium">Stage</th>
                 <th scope="col" className="py-2.5 pr-3 font-medium">Last message</th>
                 {has.plan && <th scope="col" className="hidden w-40 py-2.5 pr-3 font-medium 2xl:table-cell">Plan</th>}
@@ -107,7 +118,10 @@ export function LeadList({ data, view, stageCounts }: { data: ListData; view: Le
             <tbody className="divide-y">
               {data.rows.map((card) => (
                 <tr key={card.id} className="relative align-middle transition-colors hover:bg-muted/40">
-                  <td className="py-2.5 pr-3 pl-4">
+                  <td className="py-2.5 pl-3">
+                    <RowCheck id={card.id} name={card.name} />
+                  </td>
+                  <td className="py-2.5 pr-3 pl-1">
                     <div className="flex items-center gap-2">
                       <LeadLink
                         id={card.id}
@@ -132,9 +146,10 @@ export function LeadList({ data, view, stageCounts }: { data: ListData; view: Le
                   </td>
                   <td className="py-2.5 pr-3">
                     {card.lastMessage ? (
+                      // When first (muted, in a fixed width), so it never reads as part of the next column.
                       <div className="flex min-w-0 items-center gap-2">
+                        <span className="w-14 shrink-0 text-xs text-muted-foreground">{card.lastMessage.when}</span>
                         <LastMessageLine card={card} className="min-w-0 flex-1" />
-                        <span className="shrink-0 text-xs text-muted-foreground">{card.lastMessage.when}</span>
                       </div>
                     ) : (
                       <span className="text-muted-foreground">Nothing yet</span>
@@ -151,6 +166,7 @@ export function LeadList({ data, view, stageCounts }: { data: ListData; view: Le
             </tbody>
           </table>
         </div>
+        </SelectionProvider>
       )}
 
       {data.total > shown && (

@@ -10,8 +10,25 @@ import { runMigrations } from "@/lib/db/migrate";
 import type { Db } from "@/lib/db/types";
 import { DEFAULT_SETTINGS, writeSettings } from "@/lib/messaging/settings";
 import type { Storage } from "@/lib/storage";
+import { NEEDS_REPLY_SQL } from "@/lib/leads/attention";
+import { attachmentSource } from "@/lib/leads/message-files";
+import { receiveSms } from "@/lib/messaging/inbound";
 import { storeRecordings } from "./recordings";
-import { createOutboundCall, dialEnded, mayCall, outboundPlaced, outboundStatus, recordingReady, resultOf, ringTargets, settleCalls, startInboundCall, voicemailEnded, withheld } from "./store";
+import {
+  callsWithoutALead,
+  createOutboundCall,
+  dialEnded,
+  mayCall,
+  outboundPlaced,
+  outboundStatus,
+  recordingReady,
+  resultOf,
+  ringTargets,
+  settleCalls,
+  startInboundCall,
+  voicemailEnded,
+  withheld,
+} from "./store";
 import { dial, record, say, twiml } from "./twiml";
 
 const MARCEL = "11111111-1111-4111-8111-111111111111";
@@ -207,5 +224,83 @@ describe("calls", () => {
     const stuck = await startInboundCall(db, { callSid: SID(41), from: "+19175550124", to: "+16465510590" });
     expect(await settleCalls(db, { appUrl: null, now: new Date(Date.now() + 3 * 3600_000) })).toBe(1);
     expect((await db.query("select call_state from spiral.messages where id = $1", [stuck.messageId]))[0]).toEqual({ call_state: "ended" });
+  });
+  it("a teammate's own cell is never a lead: calling in rings the others, a text back alerts nobody", async () => {
+    const c = await startInboundCall(db, { callSid: SID(50), from: "+16465550101", to: "+16465510590" });
+    expect(c.personId).toBeNull();
+    expect(c.ringTo).toEqual(["+16465550102"]);
+    const t = await receiveSms(db, { sid: `SM${"5".repeat(32)}`, from: "+16465550102", to: "+16465510590", body: "On it", media: [], optOutType: null }, { appUrl: null });
+    expect(t.status).toBe("ignored");
+    expect(await db.query("select 1 from spiral.people")).toEqual([]);
+    expect(await db.query("select 1 from spiral.messages where purpose = 'alert'")).toEqual([]);
+    // A teammate's own call isn't listed with the hidden callers.
+    expect(await callsWithoutALead(db)).toEqual([]);
+  });
+
+  it("a voicemail from a hidden or toll-free number texts the team and plays in Settings; a removed lead's alerts nobody", async () => {
+    for (const [i, from] of ["anonymous", "+18005550199"].entries()) {
+      const c = await startInboundCall(db, { callSid: SID(60 + i), from, to: "+16465510590" });
+      expect(c.personId).toBeNull();
+      await dialEnded(db, c.messageId, { status: "no-answer", duration: "0" });
+      await voicemailEnded(db, c.messageId, { duration: "45", appUrl: "https://os.spiralny.com" });
+      await recordingReady(db, { messageId: c.messageId, recordingSid: REC(60 + i), kind: "voicemail", status: "completed", duration: "45" });
+    }
+    const alerts = await db.query<{ body_text: string }>("select body_text from spiral.messages where purpose = 'alert' order by created_at, body_text");
+    expect(alerts.map((a) => a.body_text)).toEqual([
+      "Spiral OS: missed call from a hidden number: they left a voicemail (45 s). https://os.spiralny.com/settings/calls#calls-without-a-lead",
+      "Spiral OS: missed call from a hidden number: they left a voicemail (45 s). https://os.spiralny.com/settings/calls#calls-without-a-lead",
+      "Spiral OS: missed call from (800) 555-0199: they left a voicemail (45 s). https://os.spiralny.com/settings/calls#calls-without-a-lead",
+      "Spiral OS: missed call from (800) 555-0199: they left a voicemail (45 s). https://os.spiralny.com/settings/calls#calls-without-a-lead",
+    ]);
+    const files = new Map<string, Uint8Array>();
+    const storage: Storage = { kind: "local", put: async (k, b) => void files.set(k, b), get: async (k) => (files.get(k) as Uint8Array<ArrayBuffer>) ?? null, remove: async () => {} };
+    const fetchFn = (async (_url: string, init: RequestInit = {}) => (init.method === "DELETE" ? new Response(null, { status: 204 }) : new Response(Uint8Array.from([1, 2, 3])))) as typeof fetch;
+    await storeRecordings({ db, storage, fetch: fetchFn, voice: { accountSid: "AC1", apiKeySid: "SK1", apiKeySecret: "s", number: "+16465510590" } });
+    const listed = await callsWithoutALead(db);
+    expect(listed.map((c) => [c.from, c.result, Boolean(c.voicemail)])).toEqual([
+      ["(800) 555-0199", "voicemail", true],
+      ["Hidden number", "voicemail", true],
+    ]);
+    expect(await attachmentSource(db, listed[0].id, listed[0].voicemail!.id)).toMatchObject({ kind: "stored", filename: "Voicemail.mp3" });
+
+    // A lead the team removed: their call is kept, but nobody is texted (as with their texts).
+    const r = await startInboundCall(db, { callSid: SID(70), from: "+19175550124", to: "+16465510590" });
+    await db.query("update spiral.people set removed_at = now() where id = $1", [r.personId]);
+    await dialEnded(db, r.messageId, { status: "no-answer", duration: "0" });
+    await voicemailEnded(db, r.messageId, { duration: "30", appUrl: null });
+    expect(await db.query("select count(*)::int as n from spiral.messages where purpose = 'alert'")).toEqual([{ n: 4 }]);
+  });
+
+  it("keeps each recording once, even when the webhook's try and the minute's tick run together", async () => {
+    const call = await startInboundCall(db, { callSid: SID(80), from: "+19175550123", to: "+16465510590" });
+    await dialEnded(db, call.messageId, { status: "completed", duration: "60" });
+    await recordingReady(db, { messageId: call.messageId, recordingSid: REC(80), kind: "call", status: "completed", duration: "60" });
+    const files = new Map<string, Uint8Array>();
+    const storage: Storage = { kind: "local", put: async (k, b) => void files.set(k, b), get: async (k) => (files.get(k) as Uint8Array<ArrayBuffer>) ?? null, remove: async (k) => void files.delete(k) };
+    let downloads = 0;
+    const fetchFn = (async (_url: string, init: RequestInit = {}) => {
+      if (init.method === "DELETE") return new Response(null, { status: 204 });
+      downloads++;
+      await new Promise((r) => setTimeout(r, 30));
+      return new Response(Uint8Array.from([0xff, 0xfb, 1, 2]), { headers: { "content-type": "audio/mpeg" } });
+    }) as typeof fetch;
+    const voice = { accountSid: "AC1", apiKeySid: "SK1", apiKeySecret: "secret", number: "+16465510590" };
+    await Promise.all([storeRecordings({ db, storage, fetch: fetchFn, voice }), storeRecordings({ db, storage, fetch: fetchFn, voice })]);
+    expect(downloads).toBe(1);
+    expect(await db.query("select count(*)::int as n from spiral.message_attachments where message_id = $1", [call.messageId])).toEqual([{ n: 1 }]);
+  });
+
+  it("a call that never reached the lead doesn't answer their message; one they picked up does", async () => {
+    const r = await receiveSms(db, { sid: `SM${"2".repeat(32)}`, from: "+19175550150", to: "+16465510590", body: "Can someone call me?", media: [], optOutType: null }, { appUrl: null });
+    const needs = async () => (await db.query<{ v: boolean }>(`select ${NEEDS_REPLY_SQL} as v from spiral.people p where p.id = $1`, [r.personId]))[0].v;
+    expect(await needs()).toBe(true);
+    const m = await createOutboundCall(db, { personId: r.personId!, userId: MARCEL, to: "+19175550150", from: "+16465510590" });
+    await outboundPlaced(db, m, { sid: SID(90) });
+    await outboundStatus(db, m, { status: "no-answer" }); // your own cell never answered
+    expect(await needs()).toBe(true);
+    const m2 = await createOutboundCall(db, { personId: r.personId!, userId: MARCEL, to: "+19175550150", from: "+16465510590" });
+    await outboundPlaced(db, m2, { sid: SID(91) });
+    await dialEnded(db, m2, { status: "completed", duration: "120" });
+    expect(await needs()).toBe(false);
   });
 });

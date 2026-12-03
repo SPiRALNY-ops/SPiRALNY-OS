@@ -75,7 +75,7 @@ async function runSteps(
   const google = await getGoogleConnection(db);
   const readiness = sourceReadiness(config, google);
 
-  const ctx: SyncContext = { ...deps, heartbeat: () => renewLease(db, lease) };
+  const ctx: SyncContext = { ...deps, heartbeat: async () => void (await renewLease(db, lease)) };
   if (config.google && config.encryptionKey && google) {
     const key = parseKey(config.encryptionKey);
     ctx.googleToken = () => googleAccessToken(db, deps.fetch, config.google!, key);
@@ -118,7 +118,7 @@ export async function checkForms(deps: { db: Db; fetch: Fetch; today: string; co
     const ctx: SyncContext = {
       ...deps,
       googleToken: () => googleAccessToken(db, deps.fetch, config.google!, key),
-      heartbeat: () => renewLease(db, lease),
+      heartbeat: async () => void (await renewLease(db, lease)),
     };
     const startedAt = new Date().toISOString();
     const result = await syncForms(ctx);

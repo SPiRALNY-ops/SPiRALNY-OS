@@ -91,14 +91,18 @@ export const LIMITS = [
   { ms: 24 * 3600_000, max: 30 },
 ] as const;
 
-/** Counts this try; false when the sender has tried too often (the try is still counted). */
+/**
+ * Counts this try; false when the sender has tried too often (the try is still counted). The try is
+ * written first and counted after, itself included: tries sent at the same moment each see the
+ * others that went before, so no more than the limit ever pass.
+ */
 export async function allowTry(db: Tx, address: string, key: Buffer, now = new Date()): Promise<boolean> {
   const k = createHmac("sha256", derive(key, "form address")).update(address).digest("hex").slice(0, 32);
+  await db.query("insert into spiral.form_hits (key, at) values ($1, $2)", [k, now.toISOString()]);
   const [counts] = await db.query<{ recent: number; day: number }>(
     `select count(*) filter (where at > $2)::int as recent, count(*)::int as day from spiral.form_hits where key = $1 and at > $3`,
     [k, new Date(now.getTime() - LIMITS[0].ms).toISOString(), new Date(now.getTime() - LIMITS[1].ms).toISOString()],
   );
-  await db.query("insert into spiral.form_hits (key, at) values ($1, $2)", [k, now.toISOString()]);
   if (Math.random() < 0.02) await db.query("delete from spiral.form_hits where at < $1", [new Date(now.getTime() - 2 * LIMITS[1].ms).toISOString()]);
-  return counts.recent < LIMITS[0].max && counts.day < LIMITS[1].max;
+  return counts.recent <= LIMITS[0].max && counts.day <= LIMITS[1].max;
 }

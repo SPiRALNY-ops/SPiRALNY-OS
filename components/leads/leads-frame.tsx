@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarClock, LoaderCircle, PhoneCall, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { CalendarClock, LoaderCircle, PhoneCall, Plus, Reply, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEdgeFade } from "@/components/analytics/scroll-row";
 import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
+import { ChoiceSelect, type Choice } from "@/components/ui/choice-select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Segmented } from "@/components/ui/segmented";
 import type { Attention } from "@/lib/leads/attention";
@@ -106,20 +107,29 @@ const sinceLabel = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateStr
 function AttentionChips({ view, head, onChange }: { view: LeadsView; head: Headline; onChange: (href: string) => void }) {
   const [ref, fade] = useEdgeFade<HTMLUListElement>();
   const due = head.dueToday + head.overdue;
-  const tasks: [string, boolean] = [due === 1 ? "task " : "tasks ", false];
-  // Each label as words, and whether a phone shows them: "1 waiting", "2 unread", "3 due, 1 late".
-  const chips: { key: Attention; n: number; words: [string, boolean][]; icon: React.ReactNode }[] = [
-    { key: "waiting", n: head.waiting, words: [["waiting", true], [" for a first call", false]], icon: <PhoneCall aria-hidden className="size-3.5" /> },
+  // Each label as words, and where they show: everywhere, in full from 1536 wide (a screen reader always
+  // hears them), or in short below that (where four chips share the row with the search):
+  // "9 to call", "1 unread", "3 to answer", "4 due, 1 late".
+  type Word = [string, "all" | "wide" | "short"];
+  const tasks: Word = [due === 1 ? "task " : "tasks ", "wide"];
+  const chips: { key: Attention; n: number; words: Word[]; icon: React.ReactNode }[] = [
+    { key: "waiting", n: head.waiting, words: [["waiting for a first call", "wide"], ["to call", "short"]], icon: <PhoneCall aria-hidden className="size-3.5" /> },
     {
       key: "unread",
       n: head.unread,
-      words: [["unread", true], [head.unread === 1 ? " reply" : " replies", false]],
+      words: [["unread", "all"], [head.unread === 1 ? " reply" : " replies", "wide"]],
       icon: <span aria-hidden className="size-2 rounded-full bg-brand" />,
+    },
+    {
+      key: "reply",
+      n: head.needsReply,
+      words: [[head.needsReply === 1 ? "needs a reply" : "need a reply", "wide"], ["to answer", "short"]],
+      icon: <Reply aria-hidden className="size-3.5" />,
     },
     {
       key: "due",
       n: due,
-      words: head.overdue ? [tasks, ["due", true], [`, ${head.overdue} late`, true]] : [tasks, ["due", true], [" today", false]],
+      words: head.overdue ? [tasks, ["due", "all"], [`, ${head.overdue} late`, "all"]] : [tasks, ["due", "all"], [" today", "wide"]],
       icon: <CalendarClock aria-hidden className="size-3.5" />,
     },
   ];
@@ -134,6 +144,7 @@ function AttentionChips({ view, head, onChange }: { view: LeadsView; head: Headl
             <button
               type="button"
               aria-pressed={on}
+              title={`${c.n} ${c.words.filter(([, w]) => w !== "short").map(([t]) => t).join("")}`}
               onClick={() => onChange(leadsHref(view, { filters: { show: on ? null : c.key }, limit: 0 }))}
               className={cn(
                 "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
@@ -143,11 +154,17 @@ function AttentionChips({ view, head, onChange }: { view: LeadsView; head: Headl
               {c.icon}
               <span className="font-semibold tabular">{c.n}</span>
               <span className={on ? "" : "text-muted-foreground"}>
-                {c.words.map(([w, phone], i) => (
-                  <span key={i} className={phone ? undefined : "max-sm:sr-only"}>
-                    {w}
-                  </span>
-                ))}
+                {c.words.map(([w, where], i) =>
+                  where === "short" ? (
+                    <span key={i} aria-hidden className="2xl:hidden">
+                      {w}
+                    </span>
+                  ) : (
+                    <span key={i} className={where === "wide" ? "max-2xl:sr-only" : undefined}>
+                      {w}
+                    </span>
+                  ),
+                )}
               </span>
               {on && <X aria-hidden className="size-3.5" />}
             </button>
@@ -229,66 +246,65 @@ function FilterMenu({ view, team, onChange }: { view: LeadsView; team: Person[];
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72">
         <div className="flex flex-col gap-3">
-          <FilterSelect label="Assigned to" value={f.assigned ?? ""} onChange={(v) => set({ assigned: v || null })}>
-            <option value="">Anyone</option>
-            <option value="me">Me</option>
-            <option value="none">Not assigned</option>
-            {team.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </FilterSelect>
-          <FilterSelect label="Plan" value={f.plan ?? ""} onChange={(v) => set({ plan: (v || null) as Filters["plan"] })}>
-            <option value="">Any plan</option>
-            {PLANS.map((p) => (
-              <option key={p} value={p}>
-                {PLAN_LABELS[p]}
-              </option>
-            ))}
-          </FilterSelect>
-          <FilterSelect label="Source" value={f.source ?? ""} onChange={(v) => set({ source: (v || null) as Filters["source"] })}>
-            <option value="">Any source</option>
-            {LEAD_SOURCES.map((s) => (
-              <option key={s.key} value={s.key}>
-                {s.label}
-              </option>
-            ))}
-          </FilterSelect>
-          <FilterSelect label="State" value={f.state ?? ""} onChange={(v) => set({ state: (v || null) as Filters["state"] })}>
-            <option value="">Any state</option>
-            {STATES.map((s) => (
-              <option key={s} value={s}>
-                {STATE_LABELS[s]}
-              </option>
-            ))}
-          </FilterSelect>
-          <FilterSelect label="Came in through" value={f.origin ?? ""} onChange={(v) => set({ origin: (v || null) as Filters["origin"] })}>
-            <option value="">Any way</option>
-            {ORIGINS.map((o) => (
-              <option key={o.key} value={o.key}>
-                {o.label}
-              </option>
-            ))}
-          </FilterSelect>
+          <FilterSelect
+            label="Assigned to"
+            value={f.assigned ?? ""}
+            onChange={(v) => set({ assigned: v || null })}
+            choices={[
+              { value: "", label: "Anyone" },
+              { value: "me", label: "Me" },
+              { value: "none", label: "Not assigned" },
+              ...team.map((t, i) => ({ value: t.id, label: t.name, separated: i === 0 })),
+            ]}
+          />
+          <FilterSelect
+            label="Plan"
+            value={f.plan ?? ""}
+            onChange={(v) => set({ plan: (v || null) as Filters["plan"] })}
+            choices={[{ value: "", label: "Any plan" }, ...PLANS.map((p) => ({ value: p, label: PLAN_LABELS[p] }))]}
+          />
+          <FilterSelect
+            label="Source"
+            value={f.source ?? ""}
+            onChange={(v) => set({ source: (v || null) as Filters["source"] })}
+            choices={[{ value: "", label: "Any source" }, ...LEAD_SOURCES.map((s) => ({ value: s.key, label: s.label }))]}
+          />
+          <FilterSelect
+            label="State"
+            value={f.state ?? ""}
+            onChange={(v) => set({ state: (v || null) as Filters["state"] })}
+            choices={[{ value: "", label: "Any state" }, ...STATES.map((s) => ({ value: s, label: STATE_LABELS[s] }))]}
+          />
+          <FilterSelect
+            label="Came in through"
+            value={f.origin ?? ""}
+            onChange={(v) => set({ origin: (v || null) as Filters["origin"] })}
+            choices={[{ value: "", label: "Any way" }, ...ORIGINS.map((o) => ({ value: o.key, label: o.label }))]}
+          />
+          {count > 0 && (
+            <button
+              type="button"
+              onClick={() => set({ plan: null, source: null, state: null, origin: null, assigned: null })}
+              className="self-start rounded-full px-1 text-sm font-semibold text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              Clear {count === 1 ? "the filter" : `these ${count} filters`}
+            </button>
+          )}
         </div>
       </PopoverContent>
     </Popover>
   );
 }
 
-function FilterSelect({ label, value, onChange, children }: { label: string; value: string; onChange: (v: string) => void; children: React.ReactNode }) {
+function FilterSelect({ label, value, onChange, choices }: { label: string; value: string; onChange: (v: string) => void; choices: Choice[] }) {
+  const id = `filter-${label.toLowerCase().replace(/\W+/g, "-")}`;
   return (
-    <label className="flex flex-col gap-1 text-sm font-medium">
-      {label}
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-9 rounded-lg border bg-background px-2.5 text-sm font-normal focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-      >
-        {children}
-      </select>
-    </label>
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-sm font-medium">
+        {label}
+      </label>
+      <ChoiceSelect id={id} value={value} onChange={onChange} choices={choices} />
+    </div>
   );
 }
 

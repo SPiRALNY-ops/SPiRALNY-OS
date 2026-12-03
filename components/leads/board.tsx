@@ -20,12 +20,13 @@ import {
 import { toast } from "sonner";
 import { moveStage } from "@/app/(os)/leads/actions";
 import { FilterChips } from "@/components/analytics/table-tools";
-import { leadsHref, PAGE_SIZE, type LeadsView } from "@/lib/leads/params";
+import { hasFilters, leadsHref, PAGE_SIZE, type LeadsView } from "@/lib/leads/params";
 import { OPEN_STAGES, STAGES, stageLabel, type BoardData, type LeadCard, type Stage } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
 import { markOpened } from "./board-memory";
-import { dragGuard, LeadCardView } from "./lead-card";
-import { STAGE_COLORS } from "./stage-series";
+import { Assignee, dragGuard, LeadCardView } from "./lead-card";
+import { NoMatches } from "./no-matches";
+import { STAGE_MARKS } from "./stage-series";
 import { actionFailed, holdRefresh } from "./use-lead-action";
 
 type Move = { id: string; to: Stage };
@@ -55,7 +56,11 @@ const collision: CollisionDetection = (args) => {
 export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
   const [board, addMove] = useOptimistic(data, applyMove);
   const [active, setActive] = useState<LeadCard | null>(null);
-  const [phoneStage, setPhoneStage] = useState<Stage>(view.filters.stage ?? "new");
+  const filtered = hasFilters(view.filters);
+  // On a phone, a search or a chip opens the first stage with someone in it (not an empty New).
+  const [phoneStage, setPhoneStage] = useState<Stage>(
+    view.filters.stage ?? (filtered ? (STAGES.find((s) => data.counts[s.key] > 0)?.key ?? "new") : "new"),
+  );
   const release = useRef<(() => void) | null>(null);
   const sensors = useSensors(
     // A short movement starts a drag; a plain click still opens the lead.
@@ -99,6 +104,9 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
 
   const more = (stage: Stage) => board.counts[stage] - board.cards[stage].length;
 
+  // A search or filter that found nobody: one plain message, not six empty columns.
+  if (filtered && board.total === 0) return <NoMatches view={view} />;
+
   return (
     <>
       {/* Wide screens: the board, as tall as the window; each column scrolls on its own. */}
@@ -123,15 +131,15 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
             },
           }}
         >
-          {/* Six columns from 1800 wide; below, Signed and Not interested share the fifth. From 1800 a
-              stage with nobody in it takes a narrower column (its title still fits), so the ones with
-              leads get the room. */}
+          {/* Six columns from 1800 wide; below, Signed and Not interested share the fifth. A stage with
+              nobody in it takes a narrower column (its title still fits), so the ones with leads get
+              the room; while a card is dragged every column is full width, to drop on. */}
           <div
-            className="grid min-h-0 flex-1 grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,0.85fr)] gap-3 3xl:grid-cols-[var(--open)_minmax(0,1fr)_minmax(0,1fr)]"
-            style={{ "--open": OPEN_STAGES.map((s) => (board.counts[s] ? "minmax(0,1fr)" : "minmax(0,0.6fr)")).join(" ") } as React.CSSProperties}
+            className="grid min-h-0 flex-1 grid-cols-[var(--open)_minmax(0,0.85fr)] gap-3 3xl:grid-cols-[var(--open)_minmax(0,1fr)_minmax(0,1fr)]"
+            style={{ "--open": OPEN_STAGES.map((s) => (board.counts[s] || active ? "minmax(0,1fr)" : "minmax(0,0.55fr)")).join(" ") } as React.CSSProperties}
           >
             {OPEN_STAGES.map((stage) => (
-              <Column key={stage} stage={stage} count={board.counts[stage]} fill>
+              <Column key={stage} stage={stage} count={board.counts[stage]} dragging={Boolean(active)} fill>
                 {board.cards[stage].map((card) => (
                   <DraggableCard key={card.id} card={card} onMove={(to) => move(card, to)} />
                 ))}
@@ -171,11 +179,16 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
           label="Stage"
           value={phoneStage}
           onChange={setPhoneStage}
-          options={STAGES.map((s) => ({ key: s.key, label: s.label, count: board.counts[s.key] }))}
+          // Under a search or a chip, only the stages it found someone in (the chosen one stays).
+          options={STAGES.filter((s) => !filtered || board.counts[s.key] > 0 || s.key === phoneStage).map((s) => ({ key: s.key, label: s.label, count: board.counts[s.key] }))}
         />
         <section aria-label={stageLabel(phoneStage)} className="grid grid-cols-1 gap-2 md:grid-cols-2">
           {board.cards[phoneStage].length === 0 ? (
-            <Empty stage={phoneStage} />
+            filtered ? (
+              <ElsewhereHint counts={board.counts} onPick={setPhoneStage} />
+            ) : (
+              <Empty stage={phoneStage} />
+            )
           ) : (
             board.cards[phoneStage].map((card) => <LeadCardView key={card.id} card={card} onMove={(to) => move(card, to)} />)
           )}
@@ -203,11 +216,26 @@ const moreLink =
 
 /**
  * A stage: its name and count stay at the top while its cards scroll (`fill`: an open stage, as
- * tall as the board). The whole column is where a dragged card drops.
+ * tall as the board). The whole column is where a dragged card drops; an empty one says so only
+ * while a card is being dragged.
  */
-function Column({ stage, count, compact = false, fill = false, children }: { stage: Stage; count: number; compact?: boolean; fill?: boolean; children: React.ReactNode }) {
+function Column({
+  stage,
+  count,
+  compact = false,
+  fill = false,
+  dragging = false,
+  children,
+}: {
+  stage: Stage;
+  count: number;
+  compact?: boolean;
+  fill?: boolean;
+  dragging?: boolean;
+  children: React.ReactNode;
+}) {
   const { setNodeRef, isOver } = useDroppable({ id: stage });
-  const color = STAGE_COLORS[stage];
+  const color = STAGE_MARKS[stage];
   return (
     <section
       ref={setNodeRef}
@@ -233,7 +261,11 @@ function Column({ stage, count, compact = false, fill = false, children }: { sta
         )}
       >
         {count === 0 && !compact ? (
-          <p className="m-1 rounded-xl border border-dashed border-foreground/15 p-4 text-center text-xs text-muted-foreground">Drop a lead here</p>
+          dragging ? (
+            <p className="m-1 rounded-xl border border-dashed border-foreground/20 p-4 text-center text-xs text-muted-foreground">Drop here</p>
+          ) : (
+            <p className="px-1.5 py-1 text-xs text-muted-foreground">Nobody here</p>
+          )
         ) : (
           children
         )}
@@ -247,20 +279,52 @@ function DraggableCard({ card, onMove }: { card: LeadCard; onMove: (to: Stage) =
   return <LeadCardView card={card} onMove={onMove} drag={{ setNodeRef, listeners }} dragging={isDragging} />;
 }
 
-/** Signed and Not interested: who, and since when. Open the lead to move it back. */
+/**
+ * Signed and Not interested: who, a dot when they wrote and nobody has read it (those rows come
+ * first), who has them, and since when. Open the lead to answer or to move it back.
+ */
 function ClosedRow({ card, className }: { card: LeadCard; className?: string }) {
+  const unread = card.unread > 0;
   return (
     <Link
       href={`/leads/${card.id}`}
+      title={card.name}
       onClick={() => markOpened(card.id)}
       className={cn(
-        "flex items-baseline justify-between gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-card focus-visible:outline-2 focus-visible:outline-ring",
+        "flex min-h-8 items-center gap-2 rounded-lg px-2 py-1 text-sm transition-colors hover:bg-card focus-visible:outline-2 focus-visible:outline-ring",
         className,
       )}
     >
-      <span className="min-w-0 truncate font-medium">{card.name}</span>
-      {card.stageKnown && <span className="shrink-0 text-xs text-muted-foreground">{card.stageChangedLabel}</span>}
+      <span className={cn("min-w-0 truncate", unread ? "font-semibold" : "font-medium")}>{card.name}</span>
+      {unread && (
+        <span className="size-2 shrink-0 rounded-full bg-brand">
+          <span className="sr-only">{card.unread === 1 ? "an unread reply" : `${card.unread} unread replies`}</span>
+        </span>
+      )}
+      <span className="ml-auto flex shrink-0 items-center gap-1.5">
+        {card.stageKnown && <span className="text-xs text-muted-foreground">{card.stageChangedLabel}</span>}
+        {card.assigned && <Assignee name={card.assigned.name} className="size-5 text-[0.625rem]" />}
+      </span>
     </Link>
+  );
+}
+
+/** On a phone, a stage with no matches says where the matches are. */
+function ElsewhereHint({ counts, onPick }: { counts: Record<Stage, number>; onPick: (s: Stage) => void }) {
+  const where = STAGES.filter((s) => counts[s.key] > 0);
+  return (
+    <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground md:col-span-2">
+      None here.{" "}
+      {where.map((s, i) => (
+        <span key={s.key}>
+          {i > 0 && ", "}
+          <button type="button" onClick={() => onPick(s.key)} className="font-semibold text-foreground underline underline-offset-4">
+            {counts[s.key]} in {s.label}
+          </button>
+        </span>
+      ))}
+      .
+    </p>
   );
 }
 

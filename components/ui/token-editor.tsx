@@ -157,9 +157,10 @@ export function TokenEditor({
           {fields.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" aria-label={multiline ? undefined : `Insert a field into the ${label.toLowerCase()}`}>
+                <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs">
                   <Braces aria-hidden />
-                  {multiline && "Insert a field"}
+                  Insert a field
+                  {!multiline && <span className="sr-only"> into the {label.toLowerCase()}</span>}
                 </Button>
               </DropdownMenuTrigger>
               {/* Focus goes back to the words (where the field went), not to this button. */}

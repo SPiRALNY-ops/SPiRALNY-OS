@@ -91,7 +91,11 @@ async function tick(): Promise<TickResult> {
   const db = await getDb();
   const deps = dispatchDeps(db);
   const sent = await dispatch(deps, { budgetMs: 15_000 });
-  const reconciled = await reconcile(deps);
+  // A problem confirming earlier sends must never stop replies from being read.
+  const reconciled = await reconcile(deps).catch((error) => {
+    console.error("Reconcile failed:", error);
+    return { confirmed: 0, unknown: 0 };
+  });
   let mail: ImportResult | null = null;
   const box = mailbox();
   if (box) {
@@ -121,9 +125,9 @@ export function connections(): { email: ChannelStatus; sms: ChannelStatus } {
   return {
     email: key
       ? { connected: true, detail: `Sends as ${e.MAIL_SENDER} through Google Workspace.` }
-      : { connected: false, detail: `Waiting for Spiral NY's Google Workspace service account (sends as ${e.MAIL_SENDER}).` },
+      : { connected: false, detail: `Not connected yet: OpsLabs connects Spiral NY's Google Workspace (it sends as ${e.MAIL_SENDER}).` },
     sms: twilio
       ? { connected: true, detail: "Texts go out through Spiral NY's Twilio account." }
-      : { connected: false, detail: "Waiting for Spiral NY's Twilio account." },
+      : { connected: false, detail: "Not connected yet: OpsLabs connects Spiral NY's Twilio account." },
   };
 }

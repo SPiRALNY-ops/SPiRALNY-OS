@@ -206,10 +206,11 @@ export async function processEvents(deps: EngineDeps, limit = 500): Promise<Even
   if (!lease) return { status: "busy", processed: 0, started: 0, stopped: 0 };
   const out: EventsResult = { status: "ok", processed: 0, started: 0, stopped: 0 };
   try {
-    const autos = await liveAutomations(db);
     while (out.processed < limit) {
       const events = await db.query<EventRow>("select * from spiral.automation_events where processed_at is null order by id limit 100");
       if (!events.length) break;
+      // Read per batch, and each start checks the mode again under a lock (`stillLive`).
+      const autos = await liveAutomations(db);
       for (const e of events) {
         await db.transaction(async (tx) => {
           const r = await handleEvent(tx, deps, e, autos);
@@ -312,6 +313,7 @@ async function handleEvent(tx: Tx, deps: EngineDeps, e: EventRow, autos: LiveAut
       ]);
       if (before) continue;
     }
+    if (!(await stillLive(tx, a, e.at))) continue;
     const subject = a.definition.subjectKey ? String(e.data[a.definition.subjectKey] ?? "") : "";
     const context: RunContext = { ...e.data, eventType: e.type, stageAtStart: state.stage, kindAtStart: state.kind };
     const [run] = await tx.query<{ id: string }>(
@@ -331,6 +333,16 @@ async function handleEvent(tx: Tx, deps: EngineDeps, e: EventRow, autos: LiveAut
       ]);
   }
   return { started, stopped };
+}
+
+/**
+ * The automation is still in the mode it was read in, and was in it when the event happened. The
+ * row is share-locked, so a switch (`setMode` locks it for update) waits until this run is in, then
+ * ends it with the others; a switch that went first is seen here.
+ */
+async function stillLive(tx: Tx, a: LiveAutomation, at: Date | string): Promise<boolean> {
+  const [now] = await tx.query<{ mode: Mode; mode_changed_at: Date | string }>("select mode, mode_changed_at from spiral.automations where id = $1 for share", [a.id]);
+  return Boolean(now) && now.mode === a.mode && new Date(at) >= new Date(now.mode_changed_at);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -408,13 +420,27 @@ async function advanceRun(deps: EngineDeps, run: ClaimedRun, out: RunDueResult, 
   const clock = deps.now ?? (() => new Date());
   let pc = run.pc;
   let dueAt: Date | null = run.due_at ? new Date(run.due_at) : new Date(run.next_run_at);
+  // Failures in a row of the step being tried (a step that goes through starts the next one at 0).
+  let attemptsSoFar = run.attempts;
   for (let n = 0; n < 50; n++) {
     let outcome: StepOutcome | null = null;
     try {
       outcome = await deps.db.transaction(async (tx) => {
-        // Still ours, still here, still active?
-        const [cur] = await tx.query<{ status: string; pc: number }>("select status, pc from spiral.automation_runs where id = $1 for update", [run.id]);
+        // Still ours, still here, still active, and the automation still in this run's mode?
+        const [cur] = await tx.query<{ status: string; pc: number; mode: Mode }>(
+          "select r.status, r.pc, a.mode from spiral.automation_runs r join spiral.automations a on a.id = r.automation_id where r.id = $1 for update of r for share of a",
+          [run.id],
+        );
         if (!cur || cur.status !== "active" || cur.pc !== pc) return null;
+        if (cur.mode === "off" || (cur.mode === "test") !== run.test) {
+          // Switched while this run was waiting or being claimed (setMode ends the rest itself).
+          await tx.query(
+            "update spiral.automation_runs set status = 'canceled', finished_at = now(), exit_reason = $2, locked_until = null where id = $1 and status = 'active'",
+            [run.id, cur.mode === "off" ? "The automation was switched off." : "The automation changed mode."],
+          );
+          await log(tx, run.id, null, "canceled", cur.mode === "off" ? "Stopped: the automation was switched off." : "Stopped: the automation changed mode.");
+          return null;
+        }
         const o = await doInstruction(tx, deps, { ...run, pc }, dueAt, clock(), out, companyAddress);
         if (o.kind === "next") {
           await tx.query("update spiral.automation_runs set pc = $2, due_at = $3, attempts = 0 where id = $1", [run.id, o.pc, (o.dueAt ?? dueAt)?.toISOString() ?? null]);
@@ -435,7 +461,7 @@ async function advanceRun(deps: EngineDeps, run: ClaimedRun, out: RunDueResult, 
     } catch (error) {
       const message = (error as Error).message.slice(0, 500);
       await deps.db.transaction(async (tx) => {
-        const attempts = run.attempts + 1;
+        const attempts = attemptsSoFar + 1;
         if (attempts >= MAX_ATTEMPTS) {
           await tx.query("update spiral.automation_runs set error = $2 where id = $1", [run.id, message]);
           await endRun(tx, run, "failed", message);
@@ -454,6 +480,7 @@ async function advanceRun(deps: EngineDeps, run: ClaimedRun, out: RunDueResult, 
     }
     if (!outcome) return; // someone else moved it on
     out.steps++;
+    attemptsSoFar = 0;
     if (outcome.kind === "next") {
       pc = outcome.pc;
       dueAt = outcome.dueAt ?? dueAt;
@@ -713,12 +740,43 @@ export async function stopRunByHand(db: Db, runId: string, actorName: string): P
 
 export type { LeadState };
 
-/** Meetings still to come that an automation started by a booking would have started for. */
-export async function bookedMeetings(db: Tx): Promise<number> {
-  const [r] = await db.query<{ n: number }>(
-    "select count(*)::int as n from spiral.appointments a join spiral.people p on p.id = a.person_id where a.status in ('booked', 'confirmed') and a.starts_at > now() and p.removed_at is null",
+/**
+ * A meeting HighLevel imported that Google Calendar also has (HighLevel's calendar mirrored
+ * Marcel's): Google's copy is the one that counts, here as on the lead's page.
+ */
+const NOT_A_TWIN = (a: string) =>
+  `not (${a}.source = 'highlevel' and exists (select 1 from spiral.appointments g where g.source = 'google' and g.person_id = ${a}.person_id
+                                               and abs(extract(epoch from g.starts_at - ${a}.starts_at)) < 60))`;
+
+/** Meetings still to come, each once, for leads still in Leads. */
+const UPCOMING = `select a.id, a.person_id, a.starts_at, a.location from spiral.appointments a join spiral.people p on p.id = a.person_id
+                   where a.status in ('booked', 'confirmed') and a.starts_at > now() and p.removed_at is null and ${NOT_A_TWIN("a")}`;
+
+/**
+ * The meetings "Start it for them" would start this automation for, in its current mode: upcoming,
+ * and not already in it (a run of the same kind, live or test, for that meeting, ended or not).
+ */
+async function meetingsToCatchUp(tx: Tx, automationId: string, key: string, test: boolean) {
+  return tx.query<{ id: string; person_id: string; starts_at: Date | string; location: string | null }>(
+    `select m.* from (${UPCOMING}) m
+      where not exists (select 1 from spiral.automation_runs r where r.automation_id = $1 and r.test = $2 and r.subject_key = m.id::text)
+        and not exists (select 1 from spiral.automation_events e where e.processed_at is null and e.type = 'appointment.booked'
+                          and e.data->>'appointmentId' = m.id::text and e.data->>'forAutomation' = $3)
+      order by m.starts_at`,
+    [automationId, test, key],
   );
-  return r.n;
+}
+
+/** How many booked meetings an automation could still be started for (offered on going live). */
+export async function meetingsForCatchUp(db: Db, key: string): Promise<number> {
+  const [a] = await db.query<{ id: string; mode: Mode; event: string }>(
+    `select a.id, a.mode, v.definition->'trigger'->>'event' as event from spiral.automations a
+       join lateral (select definition from spiral.automation_versions where automation_id = a.id order by number desc limit 1) v on true
+      where a.key = $1 and a.archived_at is null`,
+    [key],
+  );
+  if (!a || a.mode === "off" || a.event !== "appointment.booked") return 0;
+  return (await meetingsToCatchUp(db, a.id, key, a.mode === "test")).length;
 }
 
 /**
@@ -728,19 +786,16 @@ export async function bookedMeetings(db: Tx): Promise<number> {
  */
 export async function catchUpMeetings(db: Db, key: string): Promise<{ ok: true; queued: number } | { ok: false; error: string }> {
   return db.transaction(async (tx) => {
-    const [a] = await tx.query<{ mode: Mode; event: string }>(
-      `select a.mode, v.definition->'trigger'->>'event' as event from spiral.automations a
+    const [a] = await tx.query<{ id: string; mode: Mode; event: string }>(
+      `select a.id, a.mode, v.definition->'trigger'->>'event' as event from spiral.automations a
          join lateral (select definition from spiral.automation_versions where automation_id = a.id order by number desc limit 1) v on true
-        where a.key = $1 and a.archived_at is null`,
+        where a.key = $1 and a.archived_at is null for update of a`,
       [key],
     );
     if (!a) return { ok: false, error: "That automation doesn't exist." };
     if (a.mode === "off") return { ok: false, error: "Switch it to Test or On first." };
     if (a.event !== "appointment.booked") return { ok: false, error: "Only an automation started by a booked meeting can catch up on meetings." };
-    const rows = await tx.query<{ id: string; person_id: string; starts_at: Date | string; location: string | null }>(
-      `select a.id, a.person_id, a.starts_at, a.location from spiral.appointments a join spiral.people p on p.id = a.person_id
-        where a.status in ('booked', 'confirmed') and a.starts_at > now() and p.removed_at is null order by a.starts_at`,
-    );
+    const rows = await meetingsToCatchUp(tx, a.id, key, a.mode === "test");
     for (const r of rows)
       await emit(tx, {
         type: "appointment.booked",

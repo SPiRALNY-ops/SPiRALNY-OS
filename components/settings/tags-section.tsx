@@ -132,7 +132,7 @@ function TagRow({ tag, canEdit }: { tag: TagItem; canEdit: boolean }) {
                 </span>
               </span>
             ) : (
-              <span className="flex items-center gap-1 transition-opacity focus-within:opacity-100 max-md:col-start-2 max-md:row-span-3 max-md:row-start-1 md:justify-end [@media(hover:hover)]:md:opacity-0 [@media(hover:hover)]:md:group-hover/row:opacity-100 [@media(hover:hover)]:md:focus-within:opacity-100">
+              <span className="flex items-center gap-1 text-muted-foreground max-md:col-start-2 max-md:row-span-3 max-md:row-start-1 md:justify-end">
                 <Button type="button" size="icon-sm" variant="ghost" aria-label={`Rename ${tag.name}`} onClick={() => setEditing(true)}>
                   <Pencil aria-hidden />
                 </Button>

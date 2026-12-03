@@ -6,6 +6,7 @@ import { Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { NavLinks } from "./nav-links";
+import { QuickFindButton } from "./quick-find";
 
 /** Phone menu: the same charcoal sidebar, sliding in from the left. */
 export function MobileNav({ footer, nav }: { footer: React.ReactNode; nav?: React.ReactNode }) {
@@ -22,7 +23,11 @@ export function MobileNav({ footer, nav }: { footer: React.ReactNode; nav?: Reac
           <Menu className="size-5" />
         </Button>
       </SheetTrigger>
-      <SheetContent side="left" className="flex w-[288px] flex-col gap-0 border-sidebar-border bg-sidebar p-0 text-sidebar-foreground [&>button]:text-sidebar-muted">
+      {/* The close × is a 40px target (the sheet's own button, sized up here). */}
+      <SheetContent
+        side="left"
+        className="flex w-[288px] flex-col gap-0 border-sidebar-border bg-sidebar p-0 text-sidebar-foreground [&>button]:top-3 [&>button]:right-3 [&>button]:inline-flex [&>button]:size-10 [&>button]:items-center [&>button]:justify-center [&>button]:rounded-full [&>button]:text-sidebar-muted [&>button>svg]:size-5"
+      >
         <SheetHeader className="border-b border-sidebar-border px-5 py-5">
           <SheetTitle className="sr-only">Spiral OS menu</SheetTitle>
           <SheetDescription className="sr-only">Go to a Spiral OS tool</SheetDescription>
@@ -30,6 +35,9 @@ export function MobileNav({ footer, nav }: { footer: React.ReactNode; nav?: Reac
         </SheetHeader>
         {/* Following any link in the menu closes it. */}
         <div className="flex-1 overflow-y-auto px-3 py-4" onClickCapture={(e) => (e.target as Element).closest("a") && setOpen(false)}>
+          <div className="pb-3" onClickCapture={() => setOpen(false)}>
+            <QuickFindButton />
+          </div>
           {nav ?? <NavLinks />}
         </div>
         <div className="border-t border-sidebar-border px-4 py-3">{footer}</div>

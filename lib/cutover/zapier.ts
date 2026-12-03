@@ -98,7 +98,8 @@ export async function applyZapierContact(db: Db, c: ZapierContact, now = new Dat
       via: "zapier",
     });
     if (!personId) return { error: "A contact needs an email address or a US phone number." };
-    if (c.state) await tx.query("update spiral.people set state = coalesce(state, $2) where id = $1", [personId, c.state]);
+    // Fills a blank state only, and never one the team set or cleared by hand.
+    if (c.state) await tx.query("update spiral.people set state = coalesce(state, $2) where id = $1 and not ('state' = any(coalesce(edited_fields, '{}')))", [personId, c.state]);
     const tagsAdded: string[] = [];
     for (const name of c.tags) if (await addTag(tx, personId, name)) tagsAdded.push(name);
     let notesAdded = 0;

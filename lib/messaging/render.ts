@@ -225,7 +225,8 @@ export function snippetOf(text: string, max = 140): string {
   const flat = text.replace(/\s+/g, " ").trim();
   if (flat.length <= max) return flat;
   const cut = flat.slice(0, max);
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), max - 20)).trimEnd()}…`;
+  // Never half an emoji (a cut through one leaves a lone surrogate, which can't be stored as JSON).
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), max - 20)).trimEnd().toWellFormed().replace(/\uFFFD$/, "")}…`;
 }
 
 /** An HTML email's text, for a snippet when it came without a plain-text part. */

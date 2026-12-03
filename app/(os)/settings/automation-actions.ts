@@ -10,7 +10,7 @@ import { getDb } from "@/lib/db";
 import { archiveAutomation, createAutomation, discardDraft, publishDraft, saveDraft } from "@/lib/automations/builder";
 import { DefinitionSchema } from "@/lib/automations/definition";
 import { dryRun, type DryRun } from "@/lib/automations/dry-run";
-import { catchUpMeetings, setMode } from "@/lib/automations/engine";
+import { catchUpMeetings, meetingsForCatchUp, setMode } from "@/lib/automations/engine";
 import { definitionProblems } from "@/lib/automations/validate";
 import { env } from "@/lib/env";
 import { formatPhone } from "@/lib/leads/format";
@@ -21,14 +21,17 @@ import type { ActionResult } from "@/lib/leads/types";
 
 const Input = z.object({ key: z.string().regex(/^[a-z][a-z0-9_]{1,59}$/), mode: z.enum(["off", "test", "on"]) });
 
-export async function setAutomationMode(input: unknown): Promise<ActionResult<{ canceled: number }>> {
+/** Switches the mode; `meetings` = booked meetings it could still start for (the catch-up offer). */
+export async function setAutomationMode(input: unknown): Promise<ActionResult<{ canceled: number; meetings: number }>> {
   const user = await requireUser();
   if (user.role !== "owner" && user.role !== "opslabs") return { ok: false, error: "Only Marcel or OpsLabs can switch automations." };
   const p = parse(Input, input);
   if (!p.ok) return p;
-  const r = await setMode(await getDb(), p.data.key, p.data.mode, user.id);
+  const db = await getDb();
+  const r = await setMode(db, p.data.key, p.data.mode, user.id);
   refresh();
-  return r;
+  if (!r.ok) return r;
+  return { ...r, meetings: await meetingsForCatchUp(db, p.data.key) };
 }
 
 // ---- The builder (R6): anyone on the team drafts; Marcel and OpsLabs publish and archive. ----
@@ -89,14 +92,21 @@ export async function findLeadsAction(input: unknown): Promise<ActionResult<{ le
   const p = parse(z.object({ q: z.string().trim().max(80) }), input);
   if (!p.ok) return p;
   const q = p.data.q;
-  if (q.length < 2) return { ok: true, leads: [] };
   const digits = q.replace(/\D/g, "");
-  const rows = await (await getDb()).query<{ id: string; full_name: string | null; email: string | null; phone: string | null; stage: string }>(
-    `select id, full_name, email, phone, stage from spiral.people
-      where removed_at is null and (full_name ilike $1 or email ilike $1 or ($2 <> '' and phone like $2))
-      order by (full_name ilike $3) desc, updated_at desc limit 8`,
-    [`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`, digits.length >= 3 ? `%${digits}%` : "", `${q}%`],
-  );
+  type Row = { id: string; full_name: string | null; email: string | null; phone: string | null; stage: string };
+  const db = await getDb();
+  // Nothing typed: the five leads most recently worked on, to pick from in one click.
+  const rows =
+    q.length < 2
+      ? await db.query<Row>(
+          "select id, full_name, email, phone, stage from spiral.people where removed_at is null and origin <> 'lead_sheet' order by updated_at desc limit 5",
+        )
+      : await db.query<Row>(
+          `select id, full_name, email, phone, stage from spiral.people
+            where removed_at is null and (full_name ilike $1 or email ilike $1 or ($2 <> '' and phone like $2))
+            order by (full_name ilike $3) desc, updated_at desc limit 8`,
+          [`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`, digits.length >= 3 ? `%${digits}%` : "", `${q}%`],
+        );
   return {
     ok: true,
     leads: rows.map((r) => ({ id: r.id, name: r.full_name ?? r.email ?? r.phone ?? "Unnamed lead", detail: [r.email, r.phone ? formatPhone(r.phone) : null, stageLabel(r.stage as Stage)].filter(Boolean).join(", ") })),

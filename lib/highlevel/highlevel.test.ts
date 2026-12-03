@@ -13,6 +13,7 @@ import { runMigrations } from "@/lib/db/migrate";
 import type { Db } from "@/lib/db/types";
 import type { Fetch } from "@/lib/sources/http";
 import {
+  dispositionName,
   highLevel,
   HighLevelAuthError,
   HighLevelRefused,
@@ -32,6 +33,7 @@ import {
   contactName,
   eventTime,
   factsFromEvent,
+  factsFromMessage,
   fieldTarget,
   isSecret,
   messageFrom,
@@ -43,6 +45,7 @@ import {
 } from "./map";
 import { archiveCsv, csvCell } from "./archive";
 import { isOwnAddress } from "./rules";
+import { readMarker } from "@/lib/sync/lease";
 import { currentRun, eventWindows, runSlice, startRun, stopRun, type ImportDeps } from "./run";
 import { submissionAnswers } from "./store";
 import type { Ref } from "./types";
@@ -287,6 +290,16 @@ describe("the HighLevel client", () => {
   const cfg = { token: "pit-test-token", locationId: "loc1" };
   const quick = { minGapMs: 0, sleep: async () => {} };
 
+  it("reads a file's name as sent: a plain name with a % stays, an encoded one is decoded, paths are dropped", () => {
+    expect(dispositionName('attachment; filename="100% Benefits.pdf"')).toBe("100% Benefits.pdf");
+    expect(dispositionName("attachment; filename*=UTF-8''Jos%C3%A9%20ID.jpg")).toBe("José ID.jpg");
+    expect(dispositionName("attachment; filename=\"a.pdf\"; filename*=UTF-8''b%20c.pdf")).toBe("b c.pdf");
+    expect(dispositionName("inline; filename=plain.png")).toBe("plain.png");
+    expect(dispositionName('attachment; filename="../../etc/x.pdf"')).toBe("x.pdf");
+    expect(dispositionName("attachment; filename*=UTF-8''%E0%A4%A")).toBeNull();
+    expect(dispositionName("attachment")).toBeNull();
+  });
+
   it("only ever reads: GET, and POST to the contact search alone", async () => {
     const world = makeWorld();
     const { fetchFn, calls } = fakeHighLevel(world);
@@ -466,6 +479,27 @@ describe("mapping rules", () => {
     expect(p({ booked: daysAgo(20) })).toEqual({ stage: "contacted", kind: "lead", why: "booked a meeting" });
     expect(p({ lastIn: daysAgo(3) })).toEqual({ stage: "new", kind: "lead", why: "reached out, no reply yet" });
     expect(p({ forms: ["Contact Form"] }, { lastActivity: daysAgo(4) })).toEqual({ stage: "new", kind: "lead", why: "no contact from the team yet" });
+  });
+
+  it("counts the team's message as contact only when it reached them", () => {
+    const base = { direction: "out" as const, purpose: "conversation" as const, at: new Date("2026-11-01T15:00:00Z"), callResult: null };
+    const at = "2026-11-01T15:00:00.000Z";
+    const f = (o: Partial<Parameters<typeof factsFromMessage>[0]>) => factsFromMessage({ ...base, channel: "sms", status: "sent", ...o } as Parameters<typeof factsFromMessage>[0], false);
+    expect(f({})).toEqual({ firstOut: at, lastOut: at });
+    expect(f({ status: "failed" })).toEqual({ tried: at });
+    expect(f({ channel: "call", callResult: "answered" })).toEqual({ firstOut: at, lastOut: at });
+    expect(f({ channel: "call", callResult: "no_answer" })).toEqual({ tried: at });
+    // A try alone still brings them over, but they stay New: nobody reached them yet.
+    expect(reasonsFor({ tags: [] }, { tried: at })).toEqual(["by_hand"]);
+    expect(placement({ tags: [], lastActivity: null }, { tried: new Date().toISOString() }, [], new Date(), (d) => d).stage).toBe("new");
+  });
+
+  it("reads a time without an offset on New York's clock, whatever the server's", () => {
+    expect(eventTime("2026-12-05 10:00:00")!.toISOString()).toBe("2026-12-05T15:00:00.000Z"); // EST
+    expect(eventTime("2026-07-05T10:30:00")!.toISOString()).toBe("2026-07-05T14:30:00.000Z"); // EDT
+    expect(eventTime("2026-12-05T10:00:00-05:00")!.toISOString()).toBe("2026-12-05T15:00:00.000Z");
+    expect(eventTime(1764946800000)!.toISOString()).toBe(new Date(1764946800000).toISOString());
+    expect(eventTime("not a date")).toBeNull();
   });
 
   it("reads appointments", () => {
@@ -691,7 +725,7 @@ describe("importing", () => {
       { provider_id: "m-cara-call", filename: "Call recording.wav", content_type: "audio/x-wav", size_bytes: 3 },
     ]);
     expect(await db.query("select url, attempts, error from spiral.highlevel_file_queue where copied_at is null")).toEqual([
-      { url: "https://evil.example.com/x.png", attempts: 3, error: "Not copied: evil.example.com/x.png isn't one of HighLevel's own file addresses." },
+      { url: "https://evil.example.com/x.png", attempts: 99, error: "Not copied: evil.example.com/x.png isn't one of HighLevel's own file addresses." },
     ]);
     expect(fake.calls.some((c) => c.url.hostname === "api.twilio.com" || c.url.hostname === "evil.example.com")).toBe(false);
     expect((run.counts.skipped as Record<string, number>).ringless_voicemail).toBe(1);
@@ -858,5 +892,75 @@ describe("importing", () => {
     const r = await runSlice({ ...deps, hl: highLevel(refused, { token: "x", locationId: "l" }, { minGapMs: 0, sleep: async () => {} }) }, 60_000);
     expect(r.status).toBe("error");
     expect((await db.query<{ error: string }>("select error from spiral.highlevel_runs order by id desc limit 1"))[0].error).toMatch(/refused the token/);
+  });
+  it("an import that reuses a recent preview checks for changes from the preview's read, so nothing in between is missed", async () => {
+    await startRun(db, "preview", OWNER);
+    expect((await runToEnd()).status).toBe("done");
+    await db.query("update spiral.highlevel_runs set started_at = started_at - interval '3 hours', finished_at = finished_at - interval '3 hours'");
+    const [{ started }] = await db.query<{ started: Date }>("select started_at as started from spiral.highlevel_runs");
+    // Two hours ago in HighLevel: Zed fills the contact form, Eve opts out of everything.
+    const twoHoursAgo = new Date(NOW.getTime() - 2 * 3600_000).toISOString();
+    world.contacts.push(contact("zed", { firstName: "Zed", email: "zed@example.com", dateAdded: twoHoursAgo, dateUpdated: twoHoursAgo, lastActivity: twoHoursAgo }));
+    world.submissions.push({ id: "s-zed", contactId: "zed", formId: "f-contact", createdAt: twoHoursAgo, others: { email: "zed@example.com" } });
+    const eve = world.contacts.find((c) => c.id === "eve")!;
+    eve.dnd = true;
+    eve.dateUpdated = twoHoursAgo;
+    await startRun(db, "import", OWNER);
+    expect((await currentRun(db))!.cursor.plan).not.toContain("contacts");
+    expect((await runToEnd()).status).toBe("done");
+    expect(await readMarker(db, "highlevel_changes_since")).toBe(new Date(started).toISOString());
+    await startRun(db, "changes", null);
+    expect((await runToEnd()).status).toBe("done");
+    expect(await person("zed@example.com")).toMatchObject({ origin: "highlevel" });
+    expect(await db.query("select channel from spiral.suppressions where address = 'eve@example.com'")).toEqual([{ channel: "email" }]);
+  });
+
+  it("never reuses a preview whose findings a later, stopped read wiped", async () => {
+    await startRun(db, "preview", OWNER);
+    expect((await runToEnd()).status).toBe("done");
+    // A second preview, stopped once its signals phase had cleared every contact's facts.
+    await startRun(db, "preview", OWNER);
+    for (let i = 0; i < 3; i++) await runSlice(deps, 0);
+    await stopRun(db);
+    await startRun(db, "import", OWNER);
+    expect((await currentRun(db))!.cursor.plan).toContain("contacts");
+    expect((await runToEnd()).status).toBe("done");
+    expect(await person("hal@example.com")).toMatchObject({ stage: "thinking" });
+    expect(await person("ben@example.com")).toMatchObject({ stage: "contacted" });
+  });
+
+  it("waits after a file fails to copy instead of giving up at once, and a full read tries again", async () => {
+    let outage = true;
+    const base = deps.storage!;
+    deps.storage = { ...base, put: async (k, b, t) => (outage ? Promise.reject(new Error("Supabase Storage refused the upload (HTTP 503).")) : base.put(k, b, t)) };
+    await startRun(db, "import", OWNER);
+    expect((await runToEnd()).status).toBe("done");
+    const waiting = await db.query<{ attempts: number; later: boolean }>(
+      "select attempts, retry_at > now() as later from spiral.highlevel_file_queue where url not like '%evil%' order by url",
+    );
+    expect(waiting.length).toBeGreaterThan(0);
+    expect(waiting.every((r) => r.attempts === 1 && r.later)).toBe(true);
+    // Storage is back: "Read everything again" copies them (the refused address stays refused).
+    outage = false;
+    await startRun(db, "import", OWNER, { full: true });
+    expect((await runToEnd()).status).toBe("done");
+    expect(await db.query("select url from spiral.highlevel_file_queue where copied_at is null")).toEqual([{ url: "https://evil.example.com/x.png" }]);
+  });
+
+  it("one record that can't be saved is counted and left behind; the rest come across", async () => {
+    world.messages.push(msg("m-ben-nul", "ben", { direction: "inbound", body: "ok\u0000thanks", dateAdded: daysAgo(6) }));
+    world.messages.push(msg("m-ben-emoji", "ben", { direction: "inbound", body: "x" + "😀".repeat(80), dateAdded: daysAgo(5) }));
+    // Hal's record breaks on the way in (a database refusal nobody foresaw).
+    await db.query(`create function spiral.refuse_hal() returns trigger language plpgsql as $$
+      begin if new.email = 'hal@example.com' then raise exception 'refused for the test'; end if; return new; end $$`);
+    await db.query("create trigger refuse_hal before insert or update on spiral.people for each row execute function spiral.refuse_hal()");
+    await startRun(db, "import", OWNER);
+    expect((await runToEnd()).status).toBe("done");
+    expect(await person("hal@example.com")).toBeUndefined();
+    expect(await person("ann@example.com")).toBeTruthy();
+    const [run] = await db.query<{ failed: number }>("select (counts->>'failed')::int as failed from spiral.highlevel_runs");
+    expect(run.failed).toBe(1);
+    const ben = await person("ben@example.com");
+    expect(await db.query("select body_text from spiral.messages where person_id = $1 and provider_id in ('m-ben-nul') ", [ben.id])).toEqual([{ body_text: "okthanks" }]);
   });
 });

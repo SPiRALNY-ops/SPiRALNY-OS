@@ -1,11 +1,14 @@
 /**
  * Photos sent through a form: the type is read from the bytes (never the browser's say-so), and
- * everything that can carry where or how it was taken is removed (EXIF with GPS, XMP, IPTC,
- * comments, text chunks) before the file is kept. A JPEG keeps only its orientation, written back
- * as a minimal EXIF block, so a phone portrait doesn't arrive on its side.
+ * only what draws the picture is kept: everything else (EXIF with GPS, XMP, IPTC, C2PA manifests,
+ * comments, text, thumbnails, chunks nobody has named yet) is dropped before the file is kept. A
+ * JPEG keeps its orientation, written back as a minimal EXIF block, so a phone portrait doesn't
+ * arrive on its side.
  *   JPEG: ITU T.81 markers; EXIF 2.3 (CIPA DC-008) APP1 / TIFF 6.0 IFD0 Orientation (tag 0x0112).
- *   PNG: ISO/IEC 15948 chunk layout (eXIf, tEXt, zTXt, iTXt, tIME are ancillary and dropped).
- *   WebP: Google's container spec (RIFF; EXIF and "XMP " chunks, VP8X flags 0x08 and 0x04).
+ *     Of the APPn segments only JFIF (APP0), an ICC profile (APP2) and Adobe (APP14) stay.
+ *   PNG: ISO/IEC 15948 (3rd edition) chunks: the critical ones and the colour and size ones stay.
+ *   WebP: Google's container spec (RIFF): image, alpha, animation and ICC chunks stay; VP8X's EXIF
+ *     and XMP flags (0x08, 0x04) are cleared.
  */
 export type PhotoType = "image/jpeg" | "image/png" | "image/webp";
 
@@ -32,11 +35,19 @@ export function stripMetadata(bytes: Uint8Array): { bytes: Uint8Array; type: Pho
 // ---- JPEG ------------------------------------------------------------------------------------
 
 /**
- * Kept before the image data: APP0 (JFIF), APP2 only as an ICC colour profile (APP2 also carries
- * MPF, a second embedded picture with its own EXIF), APP14 (Adobe colour), tables, frame.
+ * Kept before the image data: tables and the frame, and of the application segments only APP0 as
+ * JFIF (not JFXX, which carries a thumbnail that can be a whole JPEG with its own EXIF), APP2 as an
+ * ICC colour profile (APP2 also carries MPF, a second embedded picture) and APP14 as Adobe colour.
  */
-const DROP_JPEG = new Set([0xe1, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xef, 0xfe]);
 const isIcc = (seg: Uint8Array) => ascii(seg, 4, 12) === "ICC_PROFILE\0";
+function keepJpegSegment(marker: number, seg: Uint8Array): boolean {
+  if (marker === 0xfe) return false; // a comment
+  if (marker < 0xe0 || marker > 0xef) return true; // tables, the frame, restart interval
+  if (marker === 0xe0) return ascii(seg, 4, 5) === "JFIF\0";
+  if (marker === 0xe2) return isIcc(seg);
+  if (marker === 0xee) return ascii(seg, 4, 5) === "Adobe";
+  return false;
+}
 
 function stripJpeg(b: Uint8Array): Uint8Array {
   const out: Uint8Array[] = [b.subarray(0, 2)];
@@ -61,7 +72,7 @@ function stripJpeg(b: Uint8Array): Uint8Array {
     if (len < 2 || i + 2 + len > b.length) throw new PhotoError("A damaged JPEG.");
     const seg = b.subarray(i, i + 2 + len);
     if (marker === 0xe1 && ascii(seg, 4, 6) === "Exif\0\0") orientation ??= readOrientation(seg.subarray(10));
-    if (!DROP_JPEG.has(marker) && (marker !== 0xe2 || isIcc(seg))) {
+    if (keepJpegSegment(marker, seg)) {
       // The orientation goes right after JFIF (APP0), where EXIF readers look for it.
       if (marker !== 0xe0 && !wroteExif && orientation && orientation !== 1) {
         out.push(minimalExif(orientation));
@@ -145,7 +156,8 @@ function minimalExif(orientation: number): Uint8Array {
 
 // ---- PNG -------------------------------------------------------------------------------------
 
-const DROP_PNG = new Set(["eXIf", "tEXt", "zTXt", "iTXt", "tIME"]);
+/** What draws the picture: critical chunks, colour, transparency, pixel size, and APNG frames. */
+const KEEP_PNG = new Set(["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "cHRM", "gAMA", "iCCP", "sBIT", "sRGB", "cICP", "mDCV", "cLLI", "bKGD", "pHYs", "acTL", "fcTL", "fdAT"]);
 
 function stripPng(b: Uint8Array): Uint8Array {
   const out: Uint8Array[] = [b.subarray(0, 8)];
@@ -155,7 +167,7 @@ function stripPng(b: Uint8Array): Uint8Array {
     const type = ascii(b, i + 4, 4);
     const end = i + 12 + len;
     if (end > b.length) throw new PhotoError("A damaged PNG.");
-    if (!DROP_PNG.has(type)) out.push(b.subarray(i, end));
+    if (KEEP_PNG.has(type)) out.push(b.subarray(i, end));
     i = end;
     if (type === "IEND") return concat(out);
   }
@@ -163,6 +175,9 @@ function stripPng(b: Uint8Array): Uint8Array {
 }
 
 // ---- WebP ------------------------------------------------------------------------------------
+
+/** The image (lossy or lossless), its alpha, animation and ICC profile: nothing else. */
+const KEEP_WEBP = new Set(["VP8 ", "VP8L", "VP8X", "ALPH", "ANIM", "ANMF", "ICCP"]);
 
 function stripWebp(b: Uint8Array): Uint8Array {
   const chunks: Uint8Array[] = [];
@@ -173,7 +188,7 @@ function stripWebp(b: Uint8Array): Uint8Array {
     const size = readLe32(b, i + 4);
     const end = i + 8 + size + (size % 2);
     if (i + 8 + size > b.length) throw new PhotoError("A damaged WebP.");
-    if (fourcc !== "EXIF" && fourcc !== "XMP ") {
+    if (KEEP_WEBP.has(fourcc)) {
       const chunk = Uint8Array.from(b.subarray(i, Math.min(end, b.length)));
       if (fourcc === "VP8X" && size >= 1) chunk[8] &= ~(0x08 | 0x04);
       chunks.push(chunk);

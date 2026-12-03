@@ -215,6 +215,9 @@ async function claim(deps: DispatchDeps, opts: { onlyId?: string; batch: number 
         if (row.channel === "email") emailsClaimed++;
         toSend.push({ ...row, attempts: row.attempts + 1, claimed_at: now });
         applied.push({ id: row.id, decision: "send" });
+        // One "sending" at a time: a server stopped mid-batch never leaves messages it hadn't even
+        // tried marked as sent-or-not (the rest stay queued for the next claim).
+        break;
       } else if (decision.action === "defer") {
         await tx.query("update spiral.messages set send_after = $2::timestamptz, error = $3, updated_at = now() where id = $1", [
           row.id,
@@ -294,14 +297,20 @@ export async function countAsContact(tx: Tx, row: Pick<Row, "person_id" | "sende
   }
 }
 
-/** Opted out of texts (Twilio said so): every later text to this number is canceled before it's sent. */
+/**
+ * An opt-out: nothing is sent there again. One already on the list stays as it is, except an opt-out
+ * copied from HighLevel, which a real one (a STOP, an unsubscribe, the team) replaces: HighLevel
+ * lifting its own flag later must never undo what the person asked for here.
+ */
 export async function suppress(
   tx: Tx,
   s: { channel: "email" | "sms" | "call"; address: string; reason: string; detail?: string | null; actorId?: string | null; personId?: string | null },
 ): Promise<boolean> {
   const rows = await tx.query(
     `insert into spiral.suppressions (channel, address, reason, detail, created_by) values ($1, $2, $3, $4, $5)
-     on conflict (channel, address) do nothing returning address`,
+     on conflict (channel, address) do update set reason = excluded.reason, detail = excluded.detail, created_by = excluded.created_by
+       where spiral.suppressions.reason = 'imported' and excluded.reason <> 'imported'
+     returning address`,
     [s.channel, s.address, s.reason, s.detail ?? null, s.actorId ?? null],
   );
   if (rows.length && s.personId) {
@@ -320,6 +329,14 @@ async function record(deps: DispatchDeps, row: Row, result: { ok: true; outcome:
   const provider = row.channel === "email" ? "gmail" : "twilio";
   await deps.db.transaction(async (tx) => {
     if (result.ok) {
+      // The mail import may already hold a copy of this very email (same Message-ID) under the
+      // provider's id; the copy goes, so the one message keeps its history and nothing shows twice.
+      if (row.channel === "email" && row.rfc_message_id) {
+        await tx.query(
+          "delete from spiral.messages where provider = $1 and provider_id = $2 and id <> $3 and rfc_message_id = $4 and direction = 'out'",
+          [provider, result.outcome.providerId, row.id, row.rfc_message_id],
+        );
+      }
       // A Twilio delivery report can arrive before this is written; it left its word in
       // provider_status (see applySmsStatus), which wins over the send's own "queued".
       const [updated] = await tx.query<{ status: MessageStatus; error_code: string | null }>(
@@ -437,8 +454,13 @@ export async function reconcile(deps: DispatchDeps): Promise<{ confirmed: number
       continue;
     }
     if (found) {
-      await record(deps, row, { ok: true, outcome: found });
-      confirmed++;
+      try {
+        await record(deps, row, { ok: true, outcome: found });
+        confirmed++;
+      } catch (error) {
+        // One message that can't be written never holds up the others (or the mail import after).
+        console.error(`Reconcile: couldn't record message ${row.id}:`, error);
+      }
     } else if (row.status === "sending") {
       await deps.db.query(
         "update spiral.messages set status = 'unknown', error = $2, updated_at = now() where id = $1 and status = 'sending'",

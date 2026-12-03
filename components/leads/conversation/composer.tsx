@@ -1,16 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Braces, CalendarClock, FileText, Mail, MessageSquareText, Send, X } from "lucide-react";
+import Link from "next/link";
+import { CalendarClock, FileText, IdCard, Mail, MessageSquareText, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import { sendMessage } from "@/app/(os)/leads/message-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { InfoTip } from "@/components/analytics/info-tip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
 import { momentIn, nextMorning } from "@/lib/leads/moment";
-import { MERGE_FIELDS } from "@/lib/messaging/render";
+import { merge, MERGE_FIELDS } from "@/lib/messaging/render";
 import { smsSegments } from "@/lib/messaging/sms";
 import type { Channel } from "@/lib/messaging/types";
 import type { ComposerInfo, ComposerTemplate } from "@/lib/messaging/view";
@@ -28,8 +28,10 @@ const NOUN: Record<Channel, { one: string; many: string; label: string }> = {
 
 /**
  * Writing to a lead from Spiral OS, as a text or an email (sent from info@spiralny.com), with
- * templates, merge fields and scheduling. Says up front when it can't send (opted out, no number,
+ * templates, their details and scheduling. Says up front when it can't send (opted out, no number,
  * sending switched off) instead of failing after. A half-written message is kept on this device.
+ * Writing to one person, "Insert" and templates put in their actual details ("Dorothy"), never a
+ * {{field}} code; a new email to someone who wrote starts as "Re:" of their newest email.
  */
 export function Composer({ info, defaultChannel }: { info: ComposerInfo; defaultChannel: Channel }) {
   const [channel, setChannelState] = useState<Channel>(defaultChannel);
@@ -46,12 +48,22 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
   // The words live in the draft store (this lead, this channel), so they're never lost.
   const key = draftKey(info.personId, channel);
   const raw = useSyncExternalStore(subscribeDrafts, () => readDraftRaw(key), () => "");
-  const { subject, body } = useMemo(() => parseDraft(raw), [raw]);
+  const draft = useMemo(() => parseDraft(raw), [raw]);
+  // Untouched, a new email's subject is "Re:" of their newest email (still editable).
+  const [subjectTouched, setSubjectTouched] = useState(false);
+  const subject = !subjectTouched && !draft.subject && channel === "email" ? (info.suggestedSubject ?? "") : draft.subject;
+  const body = draft.body;
   const setBody = (next: string | ((b: string) => string)) =>
-    writeDraft(key, { subject, body: typeof next === "function" ? next(body) : next });
+    writeDraft(key, { subject: draft.subject, body: typeof next === "function" ? next(body) : next });
   const setSubject = (v: string) => {
     setMissing(null);
+    setSubjectTouched(true);
     writeDraft(key, { subject: v, body });
+  };
+  /** A template's words with this lead's details filled in (left as written if one is blank). */
+  const filled = (text: string) => {
+    const r = merge(text, info.merge);
+    return r.ok ? r.text : text;
   };
   const setChannel = (c: Channel) => {
     setChannelState(c);
@@ -66,7 +78,7 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
   const reply = channel === "email" && replying ? info.reply : null;
 
   // While there are unsent words, the page's auto-refresh waits.
-  useEffect(() => (body || subject ? holdRefresh() : undefined), [body, subject]);
+  useEffect(() => (body || draft.subject ? holdRefresh() : undefined), [body, draft.subject]);
 
   // The record's Text and Email buttons open the composer here.
   useEffect(
@@ -92,7 +104,8 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
         sendMessage({
           id: info.personId,
           channel,
-          subject: channel === "email" ? subject : null,
+          // A reply's subject is "Re: …" of the thread (the field is hidden): a subject typed before a reply came in never goes.
+          subject: channel === "email" && !reply ? subject : null,
           body: designed ? "" : body,
           templateId: template?.id ?? null,
           replyToId: reply?.id ?? null,
@@ -103,6 +116,7 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
         onOk: (r) => {
           reportSend(r, channel, label);
           writeDraft(key, { subject: "", body: "" });
+          setSubjectTouched(false);
           setTemplate(null);
           setSendAt(null);
           setQuiet(null);
@@ -116,11 +130,12 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
   }
 
   function pickTemplate(t: ComposerTemplate) {
-    const before = { subject, body, template };
+    const before = { subject: draft.subject, body, template };
     setTemplate(t);
+    if (channel === "email" && t.subject && !reply) setSubjectTouched(true);
     writeDraft(key, {
-      subject: channel === "email" && t.subject && !reply ? t.subject : subject,
-      body: t.format === "text" ? t.body : body,
+      subject: channel === "email" && t.subject && !reply ? filled(t.subject) : draft.subject,
+      body: t.format === "text" ? filled(t.body) : body,
     });
     if (before.body.trim() || before.subject.trim()) {
       toast(`Used “${t.name}”`, {
@@ -136,9 +151,12 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
     setTimeout(() => bodyRef.current?.focus(), 0);
   }
 
+  /** Their (or your) detail, as words: e.g. "Dorothy" for their first name. */
   function insertField(field: string) {
     const el = bodyRef.current;
-    const token = `{{${field}}}`;
+    const r = merge(`{{${field}}}`, info.merge);
+    if (!r.ok) return;
+    const token = r.text;
     if (!el) return setBody((b) => b + token);
     const start = el.selectionStart ?? body.length;
     const end = el.selectionEnd ?? body.length;
@@ -163,15 +181,17 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
     }
     if (canSend) send();
   };
+  // Said plainly above the words when it isn't live (nothing at all when it is).
   const modeNote =
     ch.mode === "live"
       ? null
       : ch.mode === "outbox"
-        ? {
-            badge: "Not sending",
-            tip: `${NOUN[channel].label}s are switched off in Settings, Sending: what you send is kept here, marked “Not sent”, and nothing leaves Spiral OS.`,
-          }
-        : { badge: "Test mode", tip: `Only the team and Settings' test list get ${NOUN[channel].many}; anyone else's is kept here, marked “Not sent”.` };
+        ? `${NOUN[channel].label}s are switched off, so this is kept here, not sent.`
+        : `Test mode: only the team and the test list get ${NOUN[channel].many}; this is kept here, not sent.`;
+  const fieldValues = MERGE_FIELDS.map((f) => {
+    const r = merge(`{{${f.key}}}`, info.merge);
+    return { ...f, value: r.ok ? r.text : null };
+  });
 
   return (
     <form
@@ -189,6 +209,12 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
         </p>
       ) : (
         <>
+          {modeNote && (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
+              {modeNote}
+            </p>
+          )}
           {channel === "email" &&
             (reply ? (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
@@ -264,9 +290,29 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                 rows={1}
                 maxLength={channel === "sms" ? 1600 : 20000}
                 placeholder={channel === "email" ? `Write an email to ${name}…` : `Write a text to ${name}…`}
-                // One line until it's in use, then room to write; it grows with the words.
-                className="max-h-64 min-h-10 resize-none py-2 field-sizing-content focus:min-h-20"
+                aria-describedby={channel === "email" && info.signature ? `sig-${info.personId}` : undefined}
+                // A text: one line until it's in use. An email: room for a few lines from a laptop up
+                // (a phone keeps one line, so the conversation keeps the screen). It grows with the words.
+                className={cn(
+                  "max-h-64 min-h-10 resize-none py-2 field-sizing-content focus:min-h-20",
+                  channel === "email" && "lg:min-h-20 lg:focus:min-h-28",
+                )}
               />
+              {channel === "email" && (
+                <p id={`sig-${info.personId}`} className="flex min-w-0 items-baseline gap-1.5 text-xs text-muted-foreground max-lg:hidden">
+                  {info.signature ? (
+                    <>
+                      <span className="shrink-0">Signed</span>
+                      <span className="min-w-0 truncate">{info.signature.replace(/\s*\n\s*/g, ", ")}</span>
+                    </>
+                  ) : (
+                    <span>No signature yet</span>
+                  )}
+                  <Link href="/settings/you" className="shrink-0 font-semibold underline underline-offset-4 hover:text-foreground">
+                    {info.signature ? "Change" : "Add one"}
+                  </Link>
+                </p>
+              )}
             </>
           )}
         </>
@@ -301,7 +347,7 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                   aria-pressed={on}
                   onClick={() => setChannel(c)}
                   className={cn(
-                    "inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                    "inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring max-sm:px-2.5",
                     on ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -311,24 +357,27 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
               );
             })}
           </div>
-          {ch.address && !blocked && <p className="max-w-60 min-w-0 truncate text-xs text-muted-foreground">To {ch.address}</p>}
-          {modeNote && !blocked && (
-            <span className="inline-flex shrink-0 items-center text-xs font-semibold text-muted-foreground">
-              {modeNote.badge}
-              <InfoTip label={`About “${modeNote.badge}”`}>{modeNote.tip}</InfoTip>
-            </span>
-          )}
+          {/* On a phone the address is in About: Text/Email, the tools and Send keep one row. */}
+          {ch.address && !blocked && <p className="max-w-60 min-w-0 truncate text-xs text-muted-foreground max-sm:hidden">To {ch.address}</p>}
           {!blocked && (
-            <div className="ml-auto flex items-center gap-1">
-              {templates.length > 0 && (
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <Button type="button" variant="ghost" size="icon" aria-label="Templates" title="Templates" className="size-8">
-                      <FileText aria-hidden />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent align="end" className="max-h-80 w-72 overflow-y-auto p-1.5">
-                    <p className="px-2.5 pt-1.5 pb-1 text-xs font-semibold">Templates</p>
+            <div className="ml-auto flex items-center gap-1 max-sm:gap-0.5">
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button type="button" variant="ghost" size="icon" aria-label="Templates" title="Templates" className="size-8 max-sm:size-7">
+                    <FileText aria-hidden />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="max-h-80 w-72 overflow-y-auto p-1.5">
+                  <p className="px-2.5 pt-1.5 pb-1 text-xs font-semibold">{NOUN[channel].label} templates</p>
+                  {templates.length === 0 ? (
+                    <p className="px-2.5 pb-2 text-sm text-muted-foreground">
+                      None yet. Marcel or OpsLabs add them in{" "}
+                      <Link href="/settings/templates" className="font-semibold text-foreground underline underline-offset-4">
+                        Settings, Templates
+                      </Link>
+                      .
+                    </p>
+                  ) : (
                     <ul className="flex flex-col">
                       {templates.map((t) => (
                         <li key={t.id}>
@@ -343,28 +392,29 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                         </li>
                       ))}
                     </ul>
-                  </PopoverContent>
-                </Popover>
-              )}
+                  )}
+                </PopoverContent>
+              </Popover>
               {!designed && (
                 <Popover>
                   <PopoverTrigger asChild>
-                    <Button type="button" variant="ghost" size="icon" aria-label="Insert a field" title="Insert a field" className="size-8">
-                      <Braces aria-hidden />
+                    <Button type="button" variant="ghost" size="icon" aria-label="Insert their details" title="Insert their details" className="size-8 max-sm:size-7">
+                      <IdCard aria-hidden />
                     </Button>
                   </PopoverTrigger>
-                  <PopoverContent align="end" className="w-64 p-1.5">
-                    <p className="px-2.5 pt-1.5 pb-1 text-xs text-muted-foreground">Filled in for each lead when it&apos;s sent.</p>
+                  <PopoverContent align="end" className="w-72 p-1.5">
+                    <p className="px-2.5 pt-1.5 pb-1 text-xs font-semibold">Insert</p>
                     <ul className="flex flex-col">
-                      {MERGE_FIELDS.map((f) => (
+                      {fieldValues.map((f) => (
                         <li key={f.key}>
                           <button
                             type="button"
+                            disabled={f.value === null}
                             onClick={() => insertField(f.key)}
-                            className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                            className="flex w-full items-baseline justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:hover:bg-transparent"
                           >
-                            {f.label}
-                            <code className="text-xs text-muted-foreground">{`{{${f.key}}}`}</code>
+                            <span className="shrink-0">{f.label}</span>
+                            <span className="min-w-0 truncate text-xs text-muted-foreground">{f.value ?? "Not known"}</span>
                           </button>
                         </li>
                       ))}
@@ -380,7 +430,14 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                 </span>
               )}
               <SchedulePicker sendAt={sendAt} onChange={setSendAt} timeZone={info.timeZone} />
-              <Button type="submit" size="sm" disabled={pending || !hasWords} aria-keyshortcuts="Control+Enter Meta+Enter" className="h-8 px-3.5">
+              <Button
+                type="submit"
+                size="sm"
+                disabled={pending || !hasWords}
+                aria-keyshortcuts="Control+Enter Meta+Enter"
+                title="Send (⌘ or Ctrl + Enter)"
+                className="h-8 px-3.5"
+              >
                 <Send aria-hidden />
                 {pending ? "Sending…" : sendAt ? "Schedule" : "Send"}
               </Button>
@@ -426,7 +483,7 @@ function SchedulePicker({ sendAt, onChange, timeZone }: { sendAt: Date | null; o
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" aria-label={sendAt ? "Change when it goes out" : "Send later"} title="Send later" aria-pressed={Boolean(sendAt)} className="size-8">
+        <Button type="button" variant="ghost" size="icon" aria-label={sendAt ? "Change when it goes out" : "Send later"} title="Send later" aria-pressed={Boolean(sendAt)} className="size-8 max-sm:size-7">
           <CalendarClock aria-hidden />
         </Button>
       </PopoverTrigger>

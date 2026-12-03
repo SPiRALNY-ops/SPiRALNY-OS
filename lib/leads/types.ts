@@ -85,7 +85,7 @@ export const FIELD_LABELS: Record<EditableField, string> = {
 
 export type Person = { id: string; name: string };
 
-export type NextTask = { title: string; dueOn: string | null; due: "overdue" | "today" | "later" | "none"; label: string };
+export type NextTask = { title: string; dueOn: string | null; dueTime: string | null; due: "overdue" | "today" | "later" | "none"; label: string };
 
 export type LeadCard = {
   id: string;
@@ -155,6 +155,8 @@ export type Headline = {
   overdue: number;
   /** Leads with a reply nobody has opened. */
   unread: number;
+  /** Leads whose last word is theirs, waiting on Spiral NY (read or not). */
+  needsReply: number;
   signedThisMonth: number;
   monthStart: string;
   today: string;
@@ -164,6 +166,8 @@ export type TaskItem = {
   id: string;
   title: string;
   dueOn: string | null;
+  /** "16:00", New York's clock (null: any time that day). */
+  dueTime: string | null;
   due: NextTask["due"];
   dueLabel: string;
   assigned: Person | null;
@@ -223,6 +227,8 @@ export type LeadRecord = {
   firstContactedAt: string | null;
   firstContactedLabel: string | null;
   removedAt: string | null;
+  /** Their last word is theirs and nobody has answered (or said "No reply needed"). */
+  needsReply: boolean;
   tasks: TaskItem[];
   notes: NoteItem[];
   tags: { id: string; name: string }[];

@@ -125,11 +125,12 @@ export function PublicForm({
       {d.fields.map((f) => (
         <FieldInput key={f.key} idPrefix={preview ? "preview-" : "f-"} field={f} error={errors[f.key]} initial={prefill[f.key]} links={d.links} onChange={() => errors[f.key] && setErrors((all) => Object.fromEntries(Object.entries(all).filter(([k]) => k !== f.key)))} />
       ))}
-      {/* People never see or fill this; bots do. */}
+      {/* People never see or fill this; bots do. Its label says nothing a browser's autofill or a
+          password manager would fill, so a person's form is never mistaken for a bot's. */}
       <div aria-hidden className="absolute -left-[10000px] h-px w-px overflow-hidden">
         <label>
-          Website
-          <input type="text" name={HONEYPOT_FIELD} tabIndex={-1} autoComplete="off" />
+          Leave this empty
+          <input type="text" name={HONEYPOT_FIELD} tabIndex={-1} autoComplete="off" data-1p-ignore data-lpignore="true" data-form-type="other" />
         </label>
       </div>
       <input type="hidden" name="_t" value={stamp} />

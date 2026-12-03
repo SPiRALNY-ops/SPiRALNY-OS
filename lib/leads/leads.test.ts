@@ -12,10 +12,10 @@ import { listMigrations, MIGRATIONS_DIR, runMigrations } from "@/lib/db/migrate"
 import type { Db } from "@/lib/db/types";
 import { findPerson, upsertPerson } from "@/lib/people";
 import { normalizePlan, planCaseSql } from "@/lib/plans";
-import { dayLabel, dueLabel } from "./format";
+import { dayLabel, displayName, dueLabel, timeOfDay, unshout } from "./format";
 import * as change from "./mutations";
 import { readRecord } from "./queries";
-import { CreateLead, UpdateField } from "./schemas";
+import { AddTask, CreateLead, UpdateField } from "./schemas";
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const SAM = "22222222-2222-4222-8222-222222222222";
@@ -267,6 +267,22 @@ describe("changes in Leads", () => {
     ]);
   });
 
+  it("keeps a task's time of day, and a time already past today is overdue", async () => {
+    const { id } = (await change.createLead(db, ME, lead({ fullName: "Ty", email: "ty@x.com" }))) as { id: string };
+    // Noon on 2026-12-02 in New York.
+    const noon = { ...CLOCK, now: new Date("2026-12-02T17:00:00Z") };
+    await change.addTask(db, ME, { id, title: "Call at four", dueOn: "2026-12-03", dueTime: "16:00", assignedTo: null });
+    const rec = (await readRecord(db, id, ME, noon))!;
+    expect(rec.tasks[0]).toMatchObject({ dueTime: "16:00", due: "later", dueLabel: "Due tomorrow, 4:00 PM" });
+    await change.addTask(db, ME, { id, title: "This morning", dueOn: "2026-12-02", dueTime: "09:00", assignedTo: null });
+    const again = (await readRecord(db, id, ME, noon))!;
+    expect(again.card.nextTask).toMatchObject({ title: "This morning", dueTime: "09:00", due: "overdue", label: "Overdue since 9:00 AM" });
+    // A time needs a day.
+    expect(AddTask.safeParse({ id, title: "x", dueTime: "16:00" }).success).toBe(false);
+    expect(dueLabel("2026-12-02", "2026-12-02", "16:00", "15:59")).toBe("Due today, 4:00 PM");
+    expect(timeOfDay("00:30")).toBe("12:30 AM");
+  });
+
   it("shows form entries and removed leads in the record", async () => {
     const id = (await upsertPerson(db, { fullName: "Eve", email: "eve@x.com", phone: null, licenseNumber: null, seenAt: new Date("2026-11-30T14:00:00Z"), signed: true, plan: "100%", origin: "website" }))!;
     await db.query(
@@ -308,5 +324,17 @@ describe("dates", () => {
     expect(dayLabel("2025-12-30", "2026-01-02")).toBe("Dec 30, 2025");
     expect(dueLabel("2026-12-02", "2026-12-02")).toBe("Due today");
     expect(dueLabel(null, "2026-12-02")).toBe("No due date");
+  });
+});
+
+describe("names", () => {
+  it("shows a name typed all in capitals in title case, and leaves the rest as written", () => {
+    expect(unshout("JENNIFER OHLSSON")).toBe("Jennifer Ohlsson");
+    expect(unshout("MARY-ANN O'NEIL")).toBe("Mary-Ann O'Neil");
+    expect(unshout("JOSÉ ÁLVAREZ")).toBe("José Álvarez");
+    expect(unshout("JD SMITH")).toBe("JD Smith"); // initials stay
+    expect(unshout("McDonald")).toBe("McDonald");
+    expect(unshout("jane doe")).toBe("jane doe");
+    expect(displayName({ full_name: "DANIEL LOZINSKY", email: null, phone: null })).toBe("Daniel Lozinsky");
   });
 });

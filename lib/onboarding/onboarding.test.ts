@@ -11,7 +11,7 @@ import type { Db } from "@/lib/db/types";
 import { formBySlug, submitEntry, syncForms } from "@/lib/forms/store";
 import { checkAnswers } from "@/lib/forms/answers";
 import type { GoogleDirectory, NewUser } from "@/lib/sources/google-directory";
-import type { WordPress } from "@/lib/sources/wordpress";
+import { WordPressRoleRefused, type WordPress } from "@/lib/sources/wordpress";
 import { hashPassword, sha512Crypt } from "./crypt";
 import { runOnboardings, welcomeEmail, type OnboardingDeps } from "./run";
 import { approveOnboarding, checkCompanyEmail, declineOnboarding, forgetOldPasswords, listOnboardings, proposeEmail, retryOnboarding } from "./store";
@@ -71,21 +71,24 @@ describe("addresses", () => {
 
 // ---- fakes -----------------------------------------------------------------------------------
 
-function fakeGoogle(taken: string[] = []) {
+function fakeGoogle(taken: string[] = [], groups: string[] = []) {
   const users = new Map<string, NewUser>();
   const members = new Map<string, Set<string>>();
   let failNext = 0;
   let loseReply = false;
+  let gate: Promise<void> | null = null;
   const api: GoogleDirectory = {
     async getUser(email) {
       return users.has(email) || taken.includes(email) ? { id: "u1", primaryEmail: email } : null;
     },
     async insertUser(u) {
+      if (gate) await gate;
       if (failNext > 0) {
         failNext--;
         throw new Error("Google Workspace returned HTTP 503");
       }
-      if (users.has(u.primaryEmail) || taken.includes(u.primaryEmail)) return "exists";
+      // A group's address: users.get says there's no such user, users.insert says it exists.
+      if (users.has(u.primaryEmail) || taken.includes(u.primaryEmail) || groups.includes(u.primaryEmail)) return "exists";
       users.set(u.primaryEmail, u);
       if (loseReply) {
         loseReply = false;
@@ -102,7 +105,7 @@ function fakeGoogle(taken: string[] = []) {
       return "added";
     },
   };
-  return { api, users, members, failTimes: (n: number) => (failNext = n), loseNextReply: () => (loseReply = true) };
+  return { api, users, members, failTimes: (n: number) => (failNext = n), loseNextReply: () => (loseReply = true), hold: (p: Promise<void> | null) => (gate = p) };
 }
 
 function fakeWordPress(existing: string[] = []) {
@@ -136,7 +139,7 @@ describe("set-ups", () => {
     await db.query("insert into spiral.profiles (user_id, email, full_name, role, cell_phone, text_alerts) values ($1, 'team@spiralny.com', 'Team', 'team', '+16465550100', true)", [ME]);
   });
 
-  const deps = (g: ReturnType<typeof fakeGoogle> | null, wp: ReturnType<typeof fakeWordPress> | null): OnboardingDeps => ({
+  const deps = (g: ReturnType<typeof fakeGoogle> | null, wp: ReturnType<typeof fakeWordPress> | null, now = clock): OnboardingDeps => ({
     db,
     key: KEY,
     directory: g?.api ?? null,
@@ -148,7 +151,7 @@ describe("set-ups", () => {
     appUrl: "https://os.spiralny.com",
     cloudUrl: "https://spiralny.com/spiralny-cloud/",
     wordpressRole: "agent",
-    now: clock,
+    now,
   });
 
   async function sendWelcome(slug = "welcome", password = "correct horse battery") {
@@ -283,12 +286,106 @@ describe("set-ups", () => {
     expect(ref).toMatchObject({ status: "needs_attention", lastError: "SPiRALNY Cloud (WordPress) isn't connected yet.", accounts: ["wordpress"], hasPassword: false });
   });
 
+  it("never takes someone else's account: not a group's address, and not after the team picks another address mid-way", async () => {
+    // jim@ is a colleague's account; janeroe@ turns out to be a group's address.
+    const g = fakeGoogle(["jim@spiralny.com"], ["janeroe@spiralny.com"]);
+    const wp = fakeWordPress();
+    const { onboardingId } = await sendWelcome();
+    await approveOnboarding(db, onboardingId, { googleEmail: "janeroe@spiralny.com" }, ME, "spiralny.com");
+    await runOnboardings(deps(g, wp));
+    const [stuck] = await listOnboardings(db);
+    expect(stuck).toMatchObject({ status: "needs_attention", lastError: expect.stringContaining("already taken") });
+    expect(stuck.steps.google?.state).toBe("failed");
+    // The team picks an address that's taken too: it stops again, Jim's account untouched.
+    await retryOnboarding(db, onboardingId, { googleEmail: "jim@spiralny.com" }, ME, "spiralny.com");
+    await runOnboardings(deps(g, wp));
+    expect((await listOnboardings(db))[0]).toMatchObject({ status: "needs_attention", lastError: expect.stringContaining("jim@spiralny.com is already taken") });
+    expect(g.members.get("agents@spiralny.com")?.has("jim@spiralny.com") ?? false).toBe(false);
+
+    // Google fails while making the account at one address ("creating" stays); the team then picks
+    // another address that someone already has: that's never taken for the account being made.
+    const second = await sendWelcome();
+    await approveOnboarding(db, second.onboardingId, { googleEmail: "jane.roe@spiralny.com" }, ME, "spiralny.com");
+    g.failTimes(3);
+    for (let i = 0; i < 3; i++) {
+      await runOnboardings(deps(g, wp));
+      skew += 20 * 60_000;
+    }
+    const row = (await listOnboardings(db)).find((x) => x.id === second.onboardingId)!;
+    expect(row.steps.google).toMatchObject({ state: "creating", note: "jane.roe@spiralny.com" });
+    await retryOnboarding(db, second.onboardingId, { googleEmail: "jim@spiralny.com" }, ME, "spiralny.com");
+    await runOnboardings(deps(g, wp));
+    expect((await listOnboardings(db)).find((x) => x.id === second.onboardingId)).toMatchObject({ status: "needs_attention" });
+    expect(await db.query("select 1 from spiral.messages where subject = 'Your SPiRALNY accounts are ready'")).toEqual([]);
+  });
+
+  it("a set-up whose claim ran out is finished by the next tick, and the slow one's failure changes nothing", async () => {
+    const g = fakeGoogle();
+    const wp = fakeWordPress();
+    const { onboardingId } = await sendWelcome();
+    await approveOnboarding(db, onboardingId, { googleEmail: "janeroe@spiralny.com" }, ME, "spiralny.com");
+    // The first tick's account call hangs (a slow Google).
+    let release!: () => void;
+    g.hold(new Promise<void>((r) => (release = r)));
+    const t0 = Date.now();
+    const first = runOnboardings(deps(g, wp, () => new Date(t0)));
+    await new Promise((r) => setTimeout(r, 100));
+    g.hold(null);
+    // Past the claim: the next tick takes it and finishes everything.
+    expect(await runOnboardings(deps(g, wp, () => new Date(t0 + 16 * 60_000)))).toMatchObject({ claimed: 1, done: 1 });
+    release();
+    await first; // its account call now says "exists": an error, but it holds no claim any more
+    expect(await db.query("select status, last_error, steps->'google'->>'state' as google from spiral.onboardings where id = $1", [onboardingId])).toEqual([
+      { status: "done", last_error: null, google: "done" },
+    ]);
+  });
+
+  it("a role the Cloud site refuses waits for the team, saying what to change", async () => {
+    const wp = fakeWordPress();
+    wp.api.createUser = async (u) => {
+      throw new WordPressRoleRefused(u.role);
+    };
+    const { onboardingId } = await sendWelcome("welcome-referral");
+    await approveOnboarding(db, onboardingId, { googleEmail: null }, ME, "spiralny.com");
+    expect(await runOnboardings(deps(null, wp))).toMatchObject({ failed: 1 });
+    expect((await listOnboardings(db))[0]).toMatchObject({ status: "needs_attention", lastError: expect.stringContaining("Set WORDPRESS_ROLE to a role it has") });
+  });
+
+  it("declining after the account was made says what stays; a removed lead's link no longer works", async () => {
+    const g = fakeGoogle();
+    const { onboardingId, personId } = await sendWelcome();
+    await approveOnboarding(db, onboardingId, { googleEmail: "janeroe@spiralny.com" }, ME, "spiralny.com");
+    await runOnboardings(deps(g, null)); // the account and group are made; Cloud isn't connected
+    expect((await listOnboardings(db))[0].status).toBe("needs_attention");
+    expect(await declineOnboarding(db, onboardingId, ME)).toEqual({ ok: true, made: ["their Google account janeroe@spiralny.com (in the Google Admin console; it's a paid seat)"] });
+
+    await db.query("update spiral.people set removed_at = now() where id = $1", [personId]);
+    const form = (await formBySlug(db, "welcome-referral"))!;
+    const values = checkAnswers(form.definition, { first_name: "Jane", last_name: "Roe", email: "jane.personal@example.com", phone: "6465550134", bio: "B", photo: { name: "a.jpg", type: "image/jpeg", size: 10 } });
+    if (!values.ok) throw new Error("bad answers");
+    const r = await submitEntry(db, null, {
+      form: { ...form, definition: { ...form.definition, fields: form.definition.fields.filter((f) => f.type !== "photo") } },
+      values: values.values,
+      uploads: [],
+      link: { personId, nonce: "n-removed-lead" },
+      pageUrl: null,
+      now: clock(),
+      onboarding: { key: KEY, domain: "spiralny.com" },
+    });
+    expect(r).toEqual({ ok: false, reason: "unknown_person" });
+  });
+
   it("declining deletes the hash; hashes waiting over 30 days are forgotten", async () => {
     const a = await sendWelcome();
-    expect(await declineOnboarding(db, a.onboardingId, ME)).toEqual({ ok: true });
+    expect(await declineOnboarding(db, a.onboardingId, ME)).toEqual({ ok: true, made: [] });
     expect((await db.query<{ password_crypt: string | null }>("select password_crypt from spiral.onboardings where id = $1", [a.onboardingId]))[0].password_crypt).toBeNull();
     const b = await sendWelcome();
     expect(await forgetOldPasswords(db, new Date(Date.now() + 29 * 86400_000))).toBe(0);
+    expect(await forgetOldPasswords(db, new Date(Date.now() + 31 * 86400_000))).toBe(1);
+    // A set-up stuck waiting on the team forgets it too.
+    const c = await sendWelcome();
+    await approveOnboarding(db, c.onboardingId, { googleEmail: "janeroe@spiralny.com" }, ME, "spiralny.com");
+    await runOnboardings(deps(null, fakeWordPress()));
     expect(await forgetOldPasswords(db, new Date(Date.now() + 31 * 86400_000))).toBe(1);
     expect(await approveOnboarding(db, b.onboardingId, { googleEmail: "janeroe@spiralny.com" }, ME, "spiralny.com")).toEqual({
       ok: false,

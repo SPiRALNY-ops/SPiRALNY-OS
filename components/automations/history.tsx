@@ -73,7 +73,12 @@ export function StepLog({ runs }: { runs: LabeledRun[] }) {
     .flatMap((r) => r.log.map((l) => ({ ...l, person: r.personName, personId: r.personId, test: r.test })))
     .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, 300);
-  if (!lines.length) return <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No steps taken yet.</p>;
+  if (!lines.length)
+    return (
+      <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+        Nothing yet. Switch it to Test to see what it would do for real leads, or try it on one lead.
+      </p>
+    );
   return (
     <ol className="flex flex-col divide-y rounded-2xl border bg-card">
       {lines.map((l, i) => (

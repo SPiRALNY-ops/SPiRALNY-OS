@@ -14,7 +14,7 @@
  */
 import { emit } from "@/lib/automations/events";
 import type { Db } from "@/lib/db/types";
-import { alertTeam, personForPhone } from "@/lib/messaging/inbound";
+import { alertTeam, personForPhone, teamCell } from "@/lib/messaging/inbound";
 import { countAsContact } from "@/lib/messaging/outbox";
 import { allowlist, readSettings, type MessagingSettings } from "@/lib/messaging/settings";
 import { SUPPRESSION_LABELS, type SendMode, type SuppressionReason } from "@/lib/messaging/types";
@@ -60,8 +60,9 @@ export async function startInboundCall(db: Db, c: { callSid: string; from: strin
   return db.transaction(async (tx) => {
     const [dup] = await tx.query<{ id: string; person_id: string | null }>("select id, person_id from spiral.messages where provider = 'twilio' and provider_id = $1", [c.callSid]);
     const from = withheld(c.from) ? null : toE164(c.from);
-    // A withheld number, a short code or a toll-free line never becomes a lead.
-    const known = from && !isAutomatedSender(c.from);
+    // A withheld number, a short code, a toll-free line or a teammate's own cell never becomes a lead.
+    const ownCell = await teamCell(tx, from);
+    const known = from && !isAutomatedSender(c.from) && !ownCell;
     let personId: string | null = dup?.person_id ?? null;
     let messageId = dup?.id ?? null;
     if (!dup) {
@@ -75,7 +76,9 @@ export async function startInboundCall(db: Db, c: { callSid: string; from: strin
       // Calling counts as getting in touch: automations that stop when they reply, stop.
       if (personId) await emit(tx, { type: "message.received", personId, data: { channel: "call", messageId } });
     }
-    return { messageId: messageId!, personId, ringTo: await ringTargets(tx, personId, settings), settings };
+    // Never ring the phone that's calling (a teammate testing the line rings the others).
+    const ringTo = (await ringTargets(tx, personId, settings)).filter((cell) => cell !== from);
+    return { messageId: messageId!, personId, ringTo, settings };
   });
 }
 
@@ -114,23 +117,60 @@ export async function dialEnded(db: Tx, messageId: string, p: { status: string |
   return voicemail ? "voicemail" : "done";
 }
 
-/** The voicemail ended (or they hung up first): what they left, and a text to the team. */
+/** Where calls no lead belongs to (hidden and toll-free numbers) are listed, with their voicemails. */
+export const HIDDEN_CALLS_PATH = "/settings/calls#calls-without-a-lead";
+
+/**
+ * The voicemail ended (or they hung up first): what they left, and a text to the team. A removed
+ * lead's call alerts nobody (as with their texts); a hidden or toll-free caller's does only when
+ * they left a voicemail, linking to where it plays.
+ */
 export async function voicemailEnded(db: Db, messageId: string, p: { duration: string | null; appUrl: string | null }): Promise<void> {
   const secs = seconds(p.duration);
   await db.transaction(async (tx) => {
-    const [m] = await tx.query<{ person_id: string | null; from_address: string; call_state: string | null; full_name: string | null }>(
-      `select m.person_id, m.from_address, m.call_state, p.full_name from spiral.messages m left join spiral.people p on p.id = m.person_id
+    const [m] = await tx.query<{ person_id: string | null; from_address: string; call_state: string | null; full_name: string | null; removed: boolean }>(
+      `select m.person_id, m.from_address, m.call_state, p.full_name, p.removed_at is not null as removed
+         from spiral.messages m left join spiral.people p on p.id = m.person_id
         where m.id = $1 and m.channel = 'call' and m.direction = 'in' for update of m`,
       [messageId],
     );
     if (!m || m.call_state === "ended") return; // told already (Twilio may ask twice)
     await tx.query("update spiral.messages set call_result = $2, call_state = 'ended', updated_at = now() where id = $1", [messageId, secs > 0 ? "voicemail" : "no_answer"]);
-    if (!m.person_id) return;
-    const who = m.full_name ?? fmtPhone(m.from_address);
+    if (m.removed) return;
     const left = secs > 0 ? `: they left a voicemail (${secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${secs % 60} s`})` : "";
-    const link = p.appUrl ? ` ${p.appUrl.replace(/\/$/, "")}/leads/${m.person_id}` : "";
-    await alertTeam(tx, { personId: m.person_id, text: `Spiral OS: missed call from ${who}${left}.${link}` });
+    const base = p.appUrl?.replace(/\/$/, "");
+    if (!m.person_id) {
+      if (!secs || (await teamCell(tx, m.from_address))) return;
+      const who = /^\+\d+$/.test(m.from_address) ? fmtPhone(m.from_address) : "a hidden number";
+      await alertTeam(tx, { personId: null, text: `Spiral OS: missed call from ${who}${left}.${base ? ` ${base}${HIDDEN_CALLS_PATH}` : ""}` });
+      return;
+    }
+    const who = m.full_name ?? fmtPhone(m.from_address);
+    await alertTeam(tx, { personId: m.person_id, text: `Spiral OS: missed call from ${who}${left}.${base ? ` ${base}/leads/${m.person_id}` : ""}` });
   });
+}
+
+export type HiddenCall = { id: string; from: string; at: string; result: string | null; seconds: number; voicemail: { id: string; name: string } | null };
+
+/** The last calls no lead belongs to (hidden and toll-free numbers), newest first, with their voicemail. */
+export async function callsWithoutALead(db: Tx, limit = 20): Promise<HiddenCall[]> {
+  const rows = await db.query<{ id: string; from_address: string; at: Date | string; call_result: string | null; call_seconds: number | null; att_id: string | null; filename: string | null }>(
+    `select m.id, m.from_address, coalesce(m.sent_at, m.created_at) as at, m.call_result, m.call_seconds, a.id as att_id, a.filename
+       from spiral.messages m
+       left join lateral (select id, filename from spiral.message_attachments where message_id = m.id and storage_path is not null order by created_at limit 1) a on true
+      where m.channel = 'call' and m.direction = 'in' and m.person_id is null
+        and not exists (select 1 from spiral.profiles t where t.cell_phone = m.from_address)
+      order by m.created_at desc limit $1`,
+    [limit],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    from: /^\+\d+$/.test(r.from_address) ? fmtPhone(r.from_address) : "Hidden number",
+    at: new Date(r.at).toISOString(),
+    result: r.call_result,
+    seconds: r.call_seconds ?? 0,
+    voicemail: r.att_id ? { id: r.att_id, name: r.filename ?? "Voicemail.mp3" } : null,
+  }));
 }
 
 /** Twilio says a recording is ready: queue it to be kept (once, by its id). */

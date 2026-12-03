@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Pencil } from "lucide-react";
+import { toast } from "sonner";
 import { updateField } from "@/app/(os)/leads/actions";
 import { setLeadOptOut } from "@/app/(os)/leads/message-actions";
 import type { ChannelInfo } from "@/lib/messaging/view";
@@ -22,7 +23,8 @@ import {
   type LeadRecord,
 } from "@/lib/leads/types";
 import { selectClass } from "../add-lead-dialog";
-import { holdRefresh, useLeadAction } from "../use-lead-action";
+import { useLeadAction } from "../use-lead-action";
+import { useInlineEdit } from "./inline-edit";
 
 type Choice = { value: string; label: string };
 const choices: Partial<Record<EditableField, Choice[]>> = {
@@ -118,7 +120,7 @@ export function DetailsPanel({
       <Group title="Details" id={`details-${c.id}`}>
         <Editable id={c.id} field="plan" label="Plan" value={c.plan ?? ""} onProblem={setProblem} />
         <Editable id={c.id} field="state" label="State" value={c.state ?? ""} onProblem={setProblem} />
-        <Editable id={c.id} field="license_number" label="License number" value={rec.licenseNumber ?? ""} onProblem={setProblem} />
+        <Editable id={c.id} field="license_number" label="License" value={rec.licenseNumber ?? ""} onProblem={setProblem} />
         <Editable
           id={c.id}
           field="source"
@@ -175,15 +177,21 @@ function Group({ title, id, children }: { title: string; id: string; children: R
 
 /**
  * A label beside its value when the column has room (over it when narrow); a definition list holds
- * only these pairs, and the edit button sits with the value.
+ * only these pairs. The pencil (`edit`) takes no room from the value with a mouse: it appears over
+ * the row's right edge on hover or focus. On a touch screen it sits beside the value.
  */
-export function Row({ label, children, action }: { label: string; children: React.ReactNode; action?: React.ReactNode }) {
+export function Row({ label, children, action, edit }: { label: string; children: React.ReactNode; action?: React.ReactNode; edit?: React.ReactNode }) {
   return (
-    <div className="group grid items-start px-4 py-1 @[16rem]:grid-cols-[5.5rem_minmax(0,1fr)] @[16rem]:gap-3 @[22rem]:grid-cols-[7rem_minmax(0,1fr)]">
+    <div className="group relative grid items-start px-4 py-1 @[16rem]:grid-cols-[4.5rem_minmax(0,1fr)] @[16rem]:gap-3 @[22rem]:grid-cols-[7rem_minmax(0,1fr)]">
       <dt className="pt-1 text-[13px] leading-5 text-muted-foreground">{label}</dt>
       <dd className="flex min-h-7 items-start gap-2 text-sm">
         <span className="min-w-0 flex-1 pt-1 leading-5 break-words">{children}</span>
         {action}
+        {edit && (
+          <span className="shrink-0 [@media(hover:hover)]:absolute [@media(hover:hover)]:top-1 [@media(hover:hover)]:right-2 [@media(hover:hover)]:rounded-full [@media(hover:hover)]:bg-card">
+            {edit}
+          </span>
+        )}
       </dd>
     </div>
   );
@@ -197,15 +205,10 @@ export const NotKnown = () => (
   </span>
 );
 
-export function EditButton({
-  label,
-  onClick,
-}: {
-  label: string;
-  onClick: () => void;
-}) {
+export function EditButton({ label, onClick, ref }: { label: string; onClick: () => void; ref?: React.Ref<HTMLButtonElement> }) {
   return (
     <button
+      ref={ref}
       type="button"
       aria-label={`Edit ${label.toLowerCase()}`}
       onClick={onClick}
@@ -233,19 +236,29 @@ function Editable({
   show?: (v: string) => React.ReactNode;
   onProblem: (p: { error: string; id?: string } | null) => void;
 }) {
-  const [editing, setEditing] = useState(false);
+  const { editing, open, close, formProps, triggerRef } = useInlineEdit(`${id}:${field}`);
   const { pending, run } = useLeadAction();
-  useEffect(() => (editing ? holdRefresh() : undefined), [editing]);
   const options = choices[field];
   const inputId = `${field}-${id}`;
   const shown = options ? options.find((o) => o.value === value)?.label : value;
+  const save = (next: unknown) => {
+    onProblem(null);
+    run(() => updateField({ id, field, value: next }), {
+      onOk: () => {
+        close(false);
+        // A choice from a list saves as it's picked, so it can be taken back.
+        if (options && String(next) !== value)
+          toast.success(`${label}: ${options.find((o) => o.value === next)?.label ?? next}`, {
+            action: { label: "Undo", onClick: () => run(() => updateField({ id, field, value })) },
+          });
+      },
+      onError: (r) => onProblem({ error: r.error, id: r.code === "exists" ? r.id : undefined }),
+    });
+  };
 
   if (!editing) {
     return (
-      <Row
-        label={label}
-        action={<EditButton label={label} onClick={() => setEditing(true)} />}
-      >
+      <Row label={label} edit={<EditButton ref={triggerRef} label={label} onClick={open} />}>
         {value ? (
           show ? (
             show(value)
@@ -262,31 +275,12 @@ function Editable({
     <div className="px-4 py-2.5">
       <dt className="sr-only">{label}</dt>
       <dd>
-        <form
-          className="flex flex-col gap-2"
-          action={(form) => {
-            onProblem(null);
-            run(() => updateField({ id, field, value: form.get("value") }), {
-              onOk: () => setEditing(false),
-              onError: (r) =>
-                onProblem({
-                  error: r.error,
-                  id: r.code === "exists" ? r.id : undefined,
-                }),
-            });
-          }}
-        >
+        <form {...formProps} className="flex flex-col gap-2" action={(form) => save(form.get("value"))}>
           <label htmlFor={inputId} className="text-xs text-muted-foreground">
             {label}
           </label>
           {options ? (
-            <select
-              id={inputId}
-              name="value"
-              defaultValue={value}
-              className={selectClass}
-              autoFocus
-            >
+            <select id={inputId} name="value" defaultValue={value} className={selectClass} autoFocus disabled={pending} onChange={(e) => save(e.target.value)}>
               {options.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -306,15 +300,12 @@ function Editable({
             />
           )}
           <div className="flex shrink-0 gap-2">
-            <Button type="submit" size="sm" disabled={pending}>
-              Save
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setEditing(false)}
-            >
+            {!options && (
+              <Button type="submit" size="sm" disabled={pending}>
+                Save
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="outline" onClick={() => close()}>
               Cancel
             </Button>
           </div>

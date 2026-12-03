@@ -26,12 +26,23 @@ export function dayLabel(day: string, today: string): string {
   return Math.abs(diff) <= 6 ? `${WEEKDAYS[d.getUTCDay()]}, ${md}` : md;
 }
 
-/** "Due today", "Overdue since Mon, Nov 30", "Due Thu, Dec 3", "No due date". */
-export function dueLabel(dueOn: string | null, today: string): string {
+/** "16:00" as "4:00 PM" (a task's time of day, already New York's). */
+export function timeOfDay(hhmm: string): string {
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/**
+ * When a task is due, against New York's day and (for a time) the time now there: "Due today",
+ * "Due today, 4:00 PM", "Overdue since 9:00 AM", "Overdue since Mon, Nov 30", "Due Thu, Dec 3, 4:00 PM".
+ */
+export function dueLabel(dueOn: string | null, today: string, dueTime: string | null = null, nowTime: string | null = null): string {
   if (!dueOn) return "No due date";
+  const at = dueTime ? `, ${timeOfDay(dueTime)}` : "";
   if (dueOn < today) return `Overdue since ${dayLabel(dueOn, today)}`;
+  if (dueOn === today && dueTime && nowTime && dueTime.slice(0, 5) <= nowTime) return `Overdue since ${timeOfDay(dueTime)}`;
   const label = dayLabel(dueOn, today);
-  return label === "Today" || label === "Tomorrow" ? `Due ${label.toLowerCase()}` : `Due ${label}`;
+  return label === "Today" || label === "Tomorrow" ? `Due ${label.toLowerCase()}${at}` : `Due ${label}${at}`;
 }
 
 /** "Dec 2, 3:05 PM" (or "Today, 3:05 PM") in the app's time zone. Server only: uses Intl. */
@@ -53,10 +64,22 @@ export function formatPhone(digits: string): string {
 
 /** A name to show for a lead with none on file. */
 export function displayName(r: { full_name: string | null; email: string | null; phone: string | null }): string {
-  if (r.full_name) return r.full_name;
+  if (r.full_name) return unshout(r.full_name);
   if (r.email) return r.email;
   if (r.phone) return formatPhone(r.phone);
   return "No name yet";
+}
+
+/**
+ * A name typed all in capitals ("JENNIFER OHLSSON", common in imports) shown as "Jennifer Ohlsson".
+ * For showing only: what's stored stays as it was. Names with any lower case are left alone.
+ */
+export function unshout(name: string): string {
+  if (!/\p{Lu}.*\p{Lu}/u.test(name) || /\p{Ll}/u.test(name)) return name;
+  // Initials ("JD") stay as they are; longer words get a capital at each part ("Mary-Ann", "O'Neil").
+  return name.replace(/\S+/gu, (word) =>
+    word.replace(/\P{L}/gu, "").length <= 2 ? word : word.toLowerCase().replace(/(^|['’-])(\p{Ll})/gu, (_, sep: string, ch: string) => sep + ch.toUpperCase()),
+  );
 }
 
 /** "100% plan, from Google, NY" — whatever is known, in one plain line. */

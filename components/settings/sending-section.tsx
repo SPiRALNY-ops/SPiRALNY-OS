@@ -115,7 +115,18 @@ export function SendingSection({
         className="flex flex-col gap-4"
       >
         <div className={PANELS}>
-          <Panel id="sending-channels" title="Email and texts" description="Off keeps messages unsent; Test sends only to the team and the test list; On sends to leads.">
+          <Panel
+            id="sending-channels"
+            title="Email and texts"
+            description={
+              <>
+                Off keeps messages unsent; Test sends only to the team and the test list; On sends to leads. A switch takes effect straight away.
+                {!production && (ceiling.email !== "live" || ceiling.sms !== "live") && (
+                  <span className="mt-1 block">This is a test copy of Spiral OS: it never sends to leads.</span>
+                )}
+              </>
+            }
+          >
             {(["email", "sms"] as const).map((c) => (
               <ChannelRow
                 key={c}
@@ -166,9 +177,14 @@ export function SendingSection({
                 <Textarea id="test-addresses" value={tests} onChange={(e) => setTests(e.target.value)} rows={3} placeholder="One email or phone number per line" className="max-w-xl" />
               </SettingRow>
             </fieldset>
+            {/* Save sits with the rules it saves (the switches above save on their own). */}
+            {canEdit && (
+              <div className="px-5 py-4">
+                <SaveBar dirty={dirty} pending={pending} />
+              </div>
+            )}
           </Panel>
         </div>
-        {canEdit && <SaveBar dirty={dirty} pending={pending} />}
       </form>
     </Section>
   );
@@ -269,7 +285,7 @@ function ChannelRow({
         )}
         <p className="text-[13px] leading-snug text-muted-foreground">
           <span className="font-semibold text-foreground">{current.label}:</span> {current.detail}
-          {capped && <span className="block">{why}</span>}
+          {capped && production && <span className="block">{why}</span>}
         </p>
       </div>
     </div>

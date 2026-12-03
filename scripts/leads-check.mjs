@@ -98,7 +98,10 @@ async function click(selector, text = "") {
 }
 
 async function type(selector, text) {
-  await p.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.focus(); el.select?.(); })()`);
+  // A textarea or input selects its words; the chip editor (contenteditable) selects all its contents.
+  await p.eval(
+    `(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.focus(); if (el.isContentEditable) { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } else el.select?.(); })()`,
+  );
   await p.send("Input.insertText", { text });
 }
 
@@ -342,7 +345,8 @@ try {
     await p.waitFor(`location.pathname === "/settings/sending" && !!document.querySelector('[role="radiogroup"][aria-label^="Email"]')`);
     check(
       "a test copy of Spiral OS can't be switched to send to leads",
-      await p.eval(`[...document.querySelectorAll('[role="radiogroup"] [role="radio"]')].filter((r) => r.innerText === "On").every((r) => r.disabled)`),
+      // Email's and texts' On (the label may carry more words after "On"): both there, both off limits.
+      await p.eval(`(() => { const on = [...document.querySelectorAll('[role="radiogroup"] [role="radio"]')].filter((r) => r.innerText.trim().startsWith("On")); return on.length === 2 && on.every((r) => r.disabled); })()`),
     );
     await open("/settings/you");
     await type("#my-signature", `UI check signature ${stamp}`);
@@ -375,10 +379,12 @@ try {
 
     const optOut = `ui-check-optout-${stamp}@example.com`;
     await open("/settings/opt-outs");
-    await type('input[placeholder="name@example.com"]', optOut);
+    await type('input[placeholder="Their email"]', optOut);
     await click("button[type=submit]", "Add");
     check("an address is added to the opt-out list", await waitText(optOut));
-    await p.eval(`(${find("li", optOut)})?.querySelector("button")?.click()`);
+    // Lifting one asks first (the chip's ×, then "Allow emails").
+    await click(`button[aria-label=${JSON.stringify(`Let ${optOut} get emails again`)}]`);
+    await click("button", "Allow emails");
     check("and removed again", await p.waitFor(`!document.body.innerText.includes(${JSON.stringify(optOut)})`));
   } else if (part(4)) {
     console.log("SKIP  Settings (it writes data): only runs against localhost");
@@ -400,10 +406,11 @@ try {
     convoId = (await p.eval("location.pathname")).split("/")[2];
     await open(`/leads/${convoId}`);
     check("the lead's page has the conversation and the composer", await p.eval(`!!document.querySelector('form[aria-label^="Write to"]') && document.body.innerText.includes("No messages yet")`));
-    check("the composer says sending is switched off here", await p.eval(`document.body.innerText.includes("Texts are switched off in Settings")`));
+    // The composer's one-word mode note ("Not sending"), the rest behind its "?".
+    check("the composer says sending is switched off here", await p.eval(`document.querySelector('form[aria-label^="Write to"]')?.innerText.includes("Not sending")`));
 
     await type('textarea[id^="body-"]', "Hi {{first_name}}, do you have 10 minutes today?");
-    check("the composer counts the text's length", await p.eval(`document.body.innerText.includes("characters, 1 text")`));
+    check("the composer counts the text's length", await p.eval(`[...document.querySelectorAll('[aria-live="polite"]')].some((e) => e.textContent.includes("characters, 1 text"))`));
     await click('form[aria-label^="Write to"] button[type=submit]', "Send");
     // After 8 PM or before 9 AM in New York the composer asks first (quiet hours for texts).
     if (await p.waitFor(`!!${find("button", "Send now anyway")}`, 4000)) {
@@ -792,7 +799,7 @@ try {
     const leftovers = await p.eval(`[...new Set([...document.querySelectorAll('a[href^="/settings/automations/ui_check_flow"]')].map((a) => a.getAttribute("href")))]`);
     for (const href of leftovers) {
       await open(href);
-      await click("[role=tab]", "Settings");
+      await click("[role=tab]", "Details");
       await click("button", "Archive…");
       await click('[role="group"] button', "Archive");
       await p.waitFor(`location.pathname === "/settings/automations"`, 15000);
@@ -810,7 +817,7 @@ try {
     const builderLead = (await p.eval("location.pathname")).split("/")[2];
 
     await open("/settings/automations");
-    check("Automations are grouped in folders", await p.eval(`["Sign-ups", "Meetings", "Follow-ups"].every((f) => !!document.getElementById("folder-" + f))`));
+    check("Automations are grouped in folders", await p.eval(`["Sign-ups", "Meetings", "Follow-ups"].every((f) => [...document.querySelectorAll("main h3")].some((h) => h.innerText.startsWith(f)))`));
     await click("main button", "New automation");
     await type("#new-a-name", flowName);
     await choose("#new-a-event", "tag.added");
@@ -847,10 +854,10 @@ try {
     await click("main ul button", leadName);
     check(
       "Try it shows each step for the lead, when, with their words",
-      await p.waitFor(`(() => { const t = document.querySelector("main").innerText; return t.includes("Emails ui-check-builder-") && t.includes("Wait 2 days") && t.includes("Checks whether they have an email address: yes.") && t.includes("Texts 6465550143"); })()`, 20000),
+      await p.waitFor(`(() => { const t = document.querySelector("main").innerText; return t.includes("Emails ui-check-builder-") && t.includes("Wait 2 days") && t.includes("Checks whether they have an email address: yes.") && t.includes("Texts (646) 555-0143"); })()`, 20000),
     );
 
-    await click("[role=tab]", "Settings");
+    await click("[role=tab]", "Details");
     await type("#a-name", "Renamed for a moment");
     check("a change in Settings shows in the change bar", await waitText("Changes not saved yet."));
     await click('[aria-label="Changes"] button', "Undo changes");
@@ -882,7 +889,7 @@ try {
     await p.colorScheme("light");
     await p.viewport(1440, 1000);
     await open(flowPath);
-    await click("[role=tab]", "Settings");
+    await click("[role=tab]", "Details");
     await click("button", "Archive…");
     await click('[role="group"] button', "Archive");
     check("archiving takes it off the list", await p.waitFor(`location.pathname === "/settings/automations" && !document.body.innerText.includes(${JSON.stringify(flowName)})`, 15000));

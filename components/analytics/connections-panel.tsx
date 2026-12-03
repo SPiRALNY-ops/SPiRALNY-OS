@@ -63,7 +63,7 @@ export function ConnectionsPanel({ status, notice }: { status: ConnectionsStatus
             {google
               ? `Connected as ${google.accountEmail ?? "an unknown account"}, ${relativeTime(google.connectedAt)}`
               : status.googleClientConfigured
-                ? "Not connected. Sign in as admin@outreachify.io."
+                ? `Not connected. Sign in as ${status.googleAccount ?? "OpsLabs' Google account"}.`
                 : "Not set up on the server yet (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, APP_ENCRYPTION_KEY)."}
           </p>
           {google?.lastError && (

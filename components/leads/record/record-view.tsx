@@ -11,7 +11,7 @@ import { AutomationsPanel } from "./automations-panel";
 import { DetailsPanel } from "./details-panel";
 import { FilesPanel } from "./files-panel";
 import { NotesPanel } from "./notes-panel";
-import { RecordHeader } from "./record-header";
+import { PhoneLeadDetails, RecordHeader } from "./record-header";
 import { RecordLayout } from "./record-layout";
 import { RestoreLead } from "./restore-lead";
 import { TasksPanel } from "./tasks-panel";
@@ -21,7 +21,7 @@ import { TasksPanel } from "./tasks-panel";
  * what to do next and what happened (Tasks, Notes, History, plus Meetings, Files and Automations when
  * there are any) on the right. `RecordLayout` arranges the columns for each width.
  */
-export async function LeadRecordView({ id, viewerId }: { id: string; viewerId: string }) {
+export async function LeadRecordView({ id, viewerId, manager = false }: { id: string; viewerId: string; manager?: boolean }) {
   const [rec, team, conversation, tags, fields, automations, myCell] = await Promise.all([
     leadRecord(id, viewerId),
     teamMembers(),
@@ -37,8 +37,11 @@ export async function LeadRecordView({ id, viewerId }: { id: string; viewerId: s
       <Notice>
         <p className="font-semibold">{rec.card.name} was removed from Leads.</p>
         <p className="mt-1 text-sm text-muted-foreground">Their history is kept. Put them back to see them on the board again.</p>
-        <div className="mt-4">
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           <RestoreLead id={rec.card.id} />
+          <Link href="/leads" className="inline-flex min-h-9 items-center text-sm font-semibold underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+            Back to Leads
+          </Link>
         </div>
       </Notice>
     );
@@ -72,11 +75,15 @@ export async function LeadRecordView({ id, viewerId }: { id: string; viewerId: s
       personId={pid}
       header={<RecordHeader rec={rec} tagChoices={tags} calling={{ ready: Boolean(voiceConfig()), myCell }} team={team} viewerId={viewerId} />}
       about={
-        <DetailsPanel
+        <>
+          <PhoneLeadDetails rec={rec} tagChoices={tags} team={team} viewerId={viewerId} />
+          <DetailsPanel
           rec={rec}
           reach={conversation ? { email: conversation.composer.email, sms: conversation.composer.sms } : undefined}
           fields={fields}
-        />
+          canLift={manager}
+          />
+        </>
       }
       conversation={conversation ? <ConversationPanel personId={pid} conversation={conversation} /> : <NoConversation />}
       activity={<ActivityStack sections={sections} />}

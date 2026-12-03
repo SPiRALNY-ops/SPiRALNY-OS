@@ -9,6 +9,8 @@ import { LIBRARY } from "@/lib/automations/library";
 import { openPglite } from "@/lib/db/drivers";
 import { runMigrations } from "@/lib/db/migrate";
 import type { Db } from "@/lib/db/types";
+import { writeMarker } from "@/lib/sync/lease";
+import { cutoverStages, type Signals } from "./status";
 import { applyZapierContact, readZapierContact, secretMatches, stateOf } from "./zapier";
 
 describe("the Zaps' fields", () => {
@@ -108,5 +110,44 @@ describe("going live with meeting reminders", () => {
     // Asking again doesn't start it twice for the same meeting.
     await catchUpMeetings(db, "appointment_reminders");
     expect((await processEvents(deps)).started).toBe(0);
+  });
+});
+
+describe("the switch-over checklist", () => {
+  let db: Db;
+  beforeEach(async () => {
+    db = await openPglite();
+    await runMigrations(db, { local: true });
+  });
+  const signals: Signals = {
+    appUrl: null,
+    mailbox: false,
+    texts: false,
+    calls: false,
+    calendar: false,
+    googleAccounts: false,
+    wordpress: false,
+    storage: null,
+    zapier: false,
+    modes: { email: "outbox", sms: "outbox" },
+    production: false,
+  };
+  const changes = async () => (await cutoverStages(db, signals, { ticks: {}, lastHighLevelMarketing: null })).flatMap((s) => s.items).find((i) => i.id === "changes")!;
+
+  it("HighLevel's changes count only a recent change check (the same one Bringing leads over shows)", async () => {
+    expect(await changes()).toMatchObject({ done: false, note: "Starts once the leads are brought over." });
+    await writeMarker(db, "highlevel_changes_since", new Date().toISOString());
+    // The import itself isn't a change check.
+    await db.query("insert into spiral.highlevel_runs (kind, status, finished_at) values ('import', 'done', now())");
+    expect(await changes()).toMatchObject({ done: false, note: "No check has run yet." });
+    await db.query("insert into spiral.highlevel_runs (kind, status, started_at, finished_at) values ('changes', 'done', now() - interval '2 hours', now() - interval '2 hours')");
+    expect(await changes()).toMatchObject({ done: false, note: expect.stringContaining("over 30 minutes ago") });
+    await db.query("insert into spiral.highlevel_runs (kind, status, finished_at) values ('changes', 'done', now() - interval '5 minutes')");
+    expect(await changes()).toMatchObject({ done: true, note: expect.stringMatching(/^Last checked .*\.$/) });
+  });
+
+  it("says in words when the address isn't set", async () => {
+    const own = (await cutoverStages(db, signals, { ticks: {}, lastHighLevelMarketing: null }))[0].items.find((i) => i.id === "own_address")!;
+    expect(own.note).not.toContain("APP_URL");
   });
 });

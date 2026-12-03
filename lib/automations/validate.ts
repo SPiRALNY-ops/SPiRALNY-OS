@@ -74,7 +74,7 @@ export function definitionProblems(input: unknown): string[] {
         const bad = unusableFields(t);
         if (bad.length) out.push(`${at}: ${bad.map((b) => `{{${b}}}`).join(", ")} can't be filled by an automation.`);
         if (/\{\{\s*appointment_/i.test(t) && d.subjectKey !== "appointmentId") out.push(`${at}: meeting details only work when a meeting starts the automation.`);
-        if (/\{\{\s*form_name/i.test(t) && d.trigger?.event !== "form.submitted") out.push(`${at}: {{form_name}} only works when a form starts the automation.`);
+        if (/\{\{\s*form_(name|page)/i.test(t) && d.trigger?.event !== "form.submitted") out.push(`${at}: the form's name and page only work when a form starts the automation.`);
       }
     }
   };

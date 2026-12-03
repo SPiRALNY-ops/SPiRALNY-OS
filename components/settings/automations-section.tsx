@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Info, Plus } from "lucide-react";
+import { ChevronRight, Info, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { catchUpMeetingsAction, createAutomationAction, setAutomationMode } from "@/app/(os)/settings/automation-actions";
 import { EVENTS } from "@/components/automations/config";
@@ -23,7 +23,7 @@ const MODES: { key: Mode; label: string }[] = [
   { key: "on", label: "On" },
 ];
 
-/** "3 in it now, 12 finished in the last 30 days." */
+/** "3 in it now, 12 finished in the last 30 days." (Nothing when nobody has been through it.) */
 export function runCounts(a: Pick<AutomationSummary, "active" | "finished" | "stopped" | "failed" | "mode">): string {
   const parts = [
     a.active ? `${a.active} in it now${a.mode === "test" ? " (testing)" : ""}` : "",
@@ -31,7 +31,7 @@ export function runCounts(a: Pick<AutomationSummary, "active" | "finished" | "st
     a.stopped ? `${a.stopped} stopped early` : "",
     a.failed ? `${a.failed} failed` : "",
   ].filter(Boolean);
-  if (!parts.length) return "Nobody has been through it yet.";
+  if (!parts.length) return "";
   const [first, ...rest] = parts;
   const text = rest.length ? `${[first, ...rest.slice(0, -1)].join(", ")} and ${rest.at(-1)}` : first;
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}${a.finished || a.stopped || a.failed ? " in the last 30 days" : ""}.`;
@@ -60,9 +60,10 @@ export function ModeSwitch({
   const [asking, setAsking] = useState(false);
   const [catchUp, setCatchUp] = useState(false);
   const { pending, run } = useLeadAction();
-  const change = (m: Mode) => {
+  // On is only ever confirmed by the "Switch on" button, never by choosing On a second time.
+  const change = (m: Mode, confirmed = false) => {
     if (m === mode) return;
-    if (m === "on" && !asking) return setAsking(true);
+    if (m === "on" && !confirmed) return setAsking(true);
     setAsking(false);
     run(() => setAutomationMode({ key: automationKey, mode: m }), {
       onOk: (r) => {
@@ -78,8 +79,9 @@ export function ModeSwitch({
       <Segmented
         label={`${name}: Off, Test or On`}
         value={mode}
-        onChange={change}
+        onChange={(m) => change(m)}
         disabled={!canEdit || pending}
+        manual
         options={MODES.map((m) => ({ key: m.key, label: m.label }))}
       />
       {catchUp && (
@@ -113,7 +115,7 @@ export function ModeSwitch({
         <div role="group" aria-label={`Switch ${name} on`} className="flex max-w-xs flex-col gap-2 rounded-xl border bg-card p-3 text-sm sm:items-end sm:text-right">
           <p>This sends real emails and texts to leads from now on (when sending is switched on). Switch it on?</p>
           <div className="flex gap-2">
-            <Button size="sm" disabled={pending} onClick={() => change("on")}>
+            <Button size="sm" disabled={pending} onClick={() => change("on", true)}>
               Switch on
             </Button>
             <Button size="sm" variant="outline" onClick={() => setAsking(false)}>
@@ -178,74 +180,65 @@ export function AutomationsSection({
         </p>
       )}
       {creating && <NewAutomation folders={folders} onCancel={() => setCreating(false)} />}
-      <div className="gap-6 2xl:columns-2 [&>*]:mb-6 [&>*]:break-inside-avoid [&>*:last-child]:mb-0">
-      {ordered.map(([folder, list]) => (
-        <Panel
-          key={folder}
-          id={`folder-${folder}`}
-          title={
-            <>
-              {folder} <span className="ml-1 font-normal text-muted-foreground">{list.length}</span>
-            </>
-          }
-        >
-          <ul className="divide-y">
-            {list.map((a) => (
-              <li
-                key={a.key}
-                className="group relative flex flex-col gap-3 px-5 py-3.5 transition-colors last:rounded-b-2xl hover:bg-muted/40 sm:flex-row sm:items-center sm:gap-6"
-              >
-                <div className="min-w-0 flex-1">
-                  <h4 className="text-sm font-semibold">
-                    <Link
-                      href={`/settings/automations/${a.key}`}
-                      className="after:absolute after:inset-0 after:rounded-[inherit] after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-ring"
-                    >
-                      {a.name}
-                    </Link>
-                  </h4>
-                  <p className="mt-0.5 text-[13px] text-muted-foreground">{safeTrigger(a)}.</p>
-                  <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      {/* One list: a heading per folder, then a row per automation (the whole row opens it). */}
+      <Panel>
+        {ordered.map(([folder, list], fi) => (
+          <section key={folder} aria-labelledby={`automation-folder-${fi}`}>
+            <h3 id={`automation-folder-${fi}`} className="flex items-baseline gap-2 border-b bg-muted/40 px-5 py-2 text-xs font-semibold [section:first-child>&]:rounded-t-2xl">
+              {folder}
+              <span className="font-normal text-muted-foreground tabular">{list.length}</span>
+            </h3>
+            <ul className="divide-y">
+              {list.map((a) => {
+                const counts = a.unpublished ? null : runCounts(a);
+                return (
+                  <li
+                    key={a.key}
+                    className="group relative grid items-center gap-x-6 gap-y-2 px-5 py-2.5 transition-colors hover:bg-muted/40 sm:grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1fr)_auto_auto_1rem]"
+                  >
+                    <div className="min-w-0">
+                      <h4 className="truncate text-sm font-semibold">
+                        <Link
+                          href={`/settings/automations/${a.key}`}
+                          className="after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
+                        >
+                          {a.name}
+                        </Link>
+                      </h4>
+                      <p className="truncate text-[13px] text-muted-foreground">{safeTrigger(a)}</p>
+                    </div>
+                    <p className="flex max-w-64 min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-right text-xs text-muted-foreground max-lg:hidden">
+                      {a.unpublished ? (
+                        <span className="rounded-full border bg-card px-2 py-0.5 font-semibold text-foreground">Never published</span>
+                      ) : (
+                        <>
+                          {counts && <span className="truncate">{counts}</span>}
+                          {a.draftSavedAt && <span className="rounded-full border bg-card px-2 py-0.5 font-semibold text-foreground">Changes not published</span>}
+                        </>
+                      )}
+                    </p>
                     {a.unpublished ? (
-                      <span className="rounded-full border bg-card px-2 py-0.5 font-semibold text-foreground">Never published</span>
+                      <p className="text-xs text-muted-foreground sm:text-right">Off until it&apos;s published</p>
                     ) : (
-                      <>
-                        <span>{runCounts(a)}</span>
-                        {a.draftSavedAt && <span className="rounded-full border bg-card px-2 py-0.5 font-semibold text-foreground">Changes not published</span>}
-                      </>
+                      <ModeSwitch
+                        className="relative z-10"
+                        automationKey={a.key}
+                        name={a.name}
+                        mode={a.mode}
+                        canEdit={canEdit}
+                        meetingsBooked={a.definition.trigger?.event === "appointment.booked" ? meetingsBooked : 0}
+                      />
                     )}
-                    {lastChanged(a) && <span>Last changed {lastChanged(a)}.</span>}
-                  </p>
-                </div>
-                {a.unpublished ? (
-                  <p className="text-xs text-muted-foreground sm:max-w-40 sm:text-right">Off until it&apos;s published.</p>
-                ) : (
-                  <ModeSwitch
-                    className="relative z-10"
-                    automationKey={a.key}
-                    name={a.name}
-                    mode={a.mode}
-                    canEdit={canEdit}
-                    meetingsBooked={a.definition.trigger?.event === "appointment.booked" ? meetingsBooked : 0}
-                  />
-                )}
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      ))}
-      </div>
+                    <ChevronRight aria-hidden className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 max-lg:hidden" />
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+      </Panel>
     </Section>
   );
-}
-
-/** "Dec 2" (or "Dec 2, 2025"): the latest saved draft, or when it was last published. */
-function lastChanged(a: AutomationSummary): string | null {
-  const at = a.draftSavedAt ?? a.publishedAt;
-  if (!at) return null;
-  const d = new Date(at);
-  const sameYear = d.getFullYear() === new Date().getFullYear();
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), timeZone: "America/New_York" }).format(d);
 }
 
 const safeTrigger = (a: AutomationSummary) => {

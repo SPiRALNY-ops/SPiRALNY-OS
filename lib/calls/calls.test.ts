@@ -99,6 +99,10 @@ describe("calls", () => {
     expect(await mayCall(db, { ...base, mode: "allowlist" })).toEqual({ ok: false, error: "Test mode: only the team's own numbers and the test list can be called." });
     await writeSettings(db, null, { ...DEFAULT_SETTINGS, testAddresses: ["+19175550199"] });
     expect(await mayCall(db, { ...base, mode: "allowlist" })).toEqual({ ok: true, to: "+19175550199", cell: "+16465550101" });
+    // "Do not call" (from HighLevel) holds for a call made by hand.
+    await db.query("insert into spiral.suppressions (channel, address, reason) values ('call', '+19175550199', 'imported')");
+    expect(await mayCall(db, { ...base, mode: "live" })).toMatchObject({ ok: false, error: expect.stringContaining("asked not to be called (opted out in HighLevel)") });
+    await db.query("delete from spiral.suppressions where channel = 'call'");
     await db.query("update spiral.profiles set cell_phone = null where user_id = $1", [SAM]);
     expect(await mayCall(db, { ...base, userId: SAM, mode: "live" })).toMatchObject({ ok: false, error: expect.stringContaining("Add your cell") });
 

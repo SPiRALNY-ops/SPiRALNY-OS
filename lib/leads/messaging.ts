@@ -16,7 +16,7 @@ import { unsuppress } from "@/lib/messaging/inbound";
 import { escapeHtml, htmlToText, merge, newPart, personalEmailHtml, personalEmailText, type MergeContext } from "@/lib/messaging/render";
 import { effectiveModes, readSettings, type Ceiling } from "@/lib/messaging/settings";
 import { SMS_MAX_CHARS } from "@/lib/messaging/sms";
-import { SUPPRESSION_LABELS, type Channel, type MessageStatus, type Purpose, type SuppressionReason } from "@/lib/messaging/types";
+import { liftProblem, SUPPRESSION_LABELS, type Channel, type MessageStatus, type Purpose, type SuppressionReason } from "@/lib/messaging/types";
 import type { CallResult, CallState, ChannelInfo, ComposerInfo, ComposerTemplate, Conversation, ConversationMessage, StatusTone } from "@/lib/messaging/view";
 import { dayLabel } from "./format";
 import type { ActionResult, Plan } from "./types";
@@ -535,10 +535,15 @@ export async function allTags(db: Tx): Promise<{ id: string; name: string; peopl
 }
 
 /**
- * Opting a lead in or out of email or texts by hand. Twilio keeps its own STOP list: someone who
- * texted STOP gets texts again only by texting START, so that one can't be undone here.
+ * Opting a lead in or out of email or texts by hand (only Marcel or OpsLabs may opt them back in:
+ * the action checks). Twilio keeps its own STOP list: someone who texted STOP gets texts again only
+ * by texting START; an unsubscribe or spam report is lifted only once they've asked (`liftProblem`).
  */
-export async function setOptOut(db: Db, actorId: string, input: { id: string; channel: Channel; optedOut: boolean }): Promise<ActionResult> {
+export async function setOptOut(
+  db: Db,
+  actorId: string,
+  input: { id: string; channel: Channel; optedOut: boolean; theyAsked?: boolean },
+): Promise<ActionResult> {
   return db.transaction(async (tx) => {
     const [p] = await tx.query<{ email: string | null; phone: string | null }>(`select email, phone from spiral.people where id = $1 and ${ON_BOARD}`, [input.id]);
     if (!p) return NOT_ON_BOARD;
@@ -550,7 +555,8 @@ export async function setOptOut(db: Db, actorId: string, input: { id: string; ch
     }
     const [s] = await tx.query<{ reason: SuppressionReason }>("select reason from spiral.suppressions where channel = $1 and address = $2", [input.channel, address]);
     if (!s) return { ok: true };
-    if (s.reason === "stop") return { ok: false, error: "They replied STOP. Texts start again only when they text START to Spiral NY's number." };
+    const problem = liftProblem(s.reason, input.theyAsked);
+    if (problem) return { ok: false, ...problem };
     await unsuppress(tx, { channel: input.channel, address, actorId, personId: input.id, via: "by_hand" });
     return { ok: true };
   });

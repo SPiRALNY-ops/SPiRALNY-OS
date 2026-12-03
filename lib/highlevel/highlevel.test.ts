@@ -317,6 +317,26 @@ describe("the HighLevel client", () => {
     expect(calls[1].headers.authorization).toBeUndefined();
   });
 
+  it("follows a redirect only to HighLevel's own hosts, without the token", async () => {
+    const seen: { url: string; auth: string | null }[] = [];
+    const redirecting: Fetch = async (input, init) => {
+      const url = String(input);
+      seen.push({ url, auth: new Headers(init?.headers).get("authorization") });
+      expect(init?.redirect).toBe("manual");
+      if (url.endsWith("/documents/download/ok")) return new Response(null, { status: 302, headers: { location: "https://files.leadconnectorhq.com/f/1.png" } });
+      if (url.endsWith("/documents/download/bad")) return new Response(null, { status: 302, headers: { location: "https://evil.example/steal" } });
+      return new Response(new Uint8Array([1, 2]), { headers: { "content-type": "image/png" } });
+    };
+    const hl = highLevel(redirecting, cfg, quick);
+    expect((await hl.file("https://services.leadconnectorhq.com/documents/download/ok")).bytes).toEqual(new Uint8Array([1, 2]));
+    expect(seen.map((x) => [x.url, x.auth])).toEqual([
+      ["https://services.leadconnectorhq.com/documents/download/ok", "Bearer pit-test-token"],
+      ["https://files.leadconnectorhq.com/f/1.png", null],
+    ]);
+    await expect(hl.file("https://services.leadconnectorhq.com/documents/download/bad")).rejects.toBeInstanceOf(HighLevelRefused);
+    expect(seen.at(-1)!.url).not.toContain("evil");
+  });
+
   it("gives requests made side by side their own slots, never a burst", async () => {
     const waits: number[] = [];
     const ok: Fetch = async () => new Response(JSON.stringify({ notes: [] }));

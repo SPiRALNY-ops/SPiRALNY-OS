@@ -78,7 +78,7 @@ export function NotesPanel({ id, notes }: { id: string; notes: NoteItem[] }) {
         )}
       </form>
       {shown.length > 0 && (
-        <ul className="flex flex-col gap-2">
+        <ul className="-mx-4 flex flex-col divide-y border-t">
           {shown.map((n) => (
             <Note key={n.id} note={n} />
           ))}
@@ -96,7 +96,7 @@ function Note({ note }: { note: NoteItem }) {
   const saving = note.id === "pending";
 
   return (
-    <li className="rounded-xl border bg-card p-3" aria-busy={saving || undefined}>
+    <li className="px-4 py-3" aria-busy={saving || undefined}>
       {editing ? (
         <form
           className="flex flex-col gap-2"

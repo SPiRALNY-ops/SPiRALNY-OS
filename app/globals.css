@@ -4,6 +4,8 @@
 
 /* Public forms (/f/…) stay light inside a dark Spiral OS: .force-light takes the light tokens back. */
 @custom-variant dark (&:is(.dark *):not(.force-light, .force-light *));
+/* The sidebar folded to a rail of icons (desktop only; the choice is kept in the browser: components/shell/rail-toggle.tsx). */
+@custom-variant rail (&:where([data-rail] *));
 
 /*
   Spiral OS theme — taken from spiralny.com's own stylesheet (counted 2026-11-20):

@@ -199,5 +199,6 @@ export const AUTOMATION_FIELDS = [
   { key: "appointment_time", label: "The appointment's time (12:30 PM)" },
   { key: "appointment_place", label: "Where it is (an address or a meeting link)" },
   { key: "form_name", label: "The form they filled" },
+  { key: "form_page", label: "The page on spiralny.com they filled the form on" },
   { key: "onboarding_link", label: "Their link to the Welcome (onboarding) form for their plan" },
 ] as const;

@@ -158,7 +158,11 @@ async function setUp(deps: OnboardingDeps, o: Row) {
     const [cur] = await tx.query<{ steps: Steps }>("select steps from spiral.onboardings where id = $1 for update", [o.id]);
     if (cur.steps.emails?.state !== "done") {
       const { companyAddress } = await readSettings(tx);
-      if (o.personal_email) await queueWelcome(tx, deps, o, cloudLogin, companyAddress);
+      // "Your accounts are ready" only when something was set up (a Park License agent gets none);
+      // everyone gets their email signature, at their new SPiRALNY address when they have one.
+      if (o.personal_email && o.accounts.length) await queueWelcome(tx, deps, o, cloudLogin, companyAddress);
+      const signatureTo = (o.accounts.includes("google") && o.google_email) || o.personal_email;
+      if (signatureTo) await queueSignature(tx, deps, o, signatureTo, companyAddress);
       for (const to of deps.notify) await queueProfile(tx, deps, o, to, companyAddress);
       await mark(tx, o.id, "emails", stamp("done"));
     }
@@ -222,6 +226,53 @@ async function queueWelcome(tx: Tx, deps: OnboardingDeps, o: Row, cloudLogin: st
     subject,
     bodyText: bodyToText(body),
     bodyHtml: brandedEmailHtml({ bodyHtml: bodyToHtml(body), footer: { unsubscribeUrl: null, companyAddress }, logoUrl: logo(deps) }),
+    senderId: null,
+    quietHours: "ignore",
+  });
+}
+
+/** Spiral NY's office line and the disclaimer under every signature (from the signature email Zapier sent). */
+const OFFICE_PHONE = "212.381.0596";
+const SIGNATURE_ADDRESS = ["575 Fifth Avenue", "New York, NY 10017"];
+const DISCLAIMER = "Disclaimer: The contents of this e-mail are privileged and confidential and intended for the addressees at the specified e-mail addresses only.";
+
+/** The agent's email signature, filled in with their name, cell and SPiRALNY email (Zapier's left them blank). */
+export function signatureLines(o: Pick<Row, "first_name" | "last_name" | "phone" | "google_email" | "personal_email">): string[] {
+  const cell = o.phone?.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1.$2.$3");
+  return [
+    `${o.first_name} ${o.last_name}`.trim(),
+    "Licensed Real Estate Salesperson",
+    `Office. ${OFFICE_PHONE}`,
+    cell ? `Cell. ${cell}` : "",
+    o.google_email ?? o.personal_email ?? "",
+    ...SIGNATURE_ADDRESS,
+  ].filter(Boolean);
+}
+
+/** "Your SPiRALNY signature": the block to paste into their email's signature setting. */
+async function queueSignature(tx: Tx, deps: OnboardingDeps, o: Row, to: string, companyAddress: string) {
+  const lines = signatureLines(o);
+  const intro = `Hi ${o.first_name || "there"},\n\nWelcome to SPiRALNY. This is your signature: please add it to your company email (in Gmail, Settings, then Signature).`;
+  const text = [intro, lines.join("\n"), DISCLAIMER, SIGN_OFF].join("\n\n");
+  const block =
+    `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:1em 0;border-left:3px solid #f26033;padding-left:12px"><tr><td style="font-size:14px;line-height:1.5;color:#252526">` +
+    `<strong>${escapeHtml(lines[0])}</strong><br>${lines.slice(1).map((l) => (l.includes("@") ? `<a href="mailto:${escapeHtml(l)}" style="color:#252526">${escapeHtml(l)}</a>` : escapeHtml(l))).join("<br>")}` +
+    `<br><span style="font-size:11px;color:#666666">${escapeHtml(DISCLAIMER)}</span></td></tr></table>`;
+  await queueMessage(tx, {
+    personId: o.person_id,
+    channel: "email",
+    purpose: "automated",
+    to: to.toLowerCase(),
+    toName: `${o.first_name} ${o.last_name}`.trim(),
+    fromAddress: deps.mailFrom,
+    fromName: "Spiral NY",
+    subject: "Your SPiRALNY signature",
+    bodyText: text,
+    bodyHtml: brandedEmailHtml({
+      bodyHtml: `${bodyToHtml(intro)}${block}${bodyToHtml(SIGN_OFF)}`,
+      footer: { unsubscribeUrl: null, companyAddress },
+      logoUrl: logo(deps),
+    }),
     senderId: null,
     quietHours: "ignore",
   });

@@ -7,9 +7,10 @@
  */
 import type { Db } from "@/lib/db/types";
 import { quietUntil } from "@/lib/messaging/gate";
+import { formatPhone } from "@/lib/leads/format";
 import { toE164 } from "@/lib/phone";
 import { addWallDays, zonedInstant, wallTime } from "@/lib/time";
-import { automationValues, composeEmail, composeText } from "./compose";
+import { automationValues, composeEmail, composeText, fill } from "./compose";
 import { compile, type Definition } from "./definition";
 import { describeCondition, describeExits, describeStep, describeTrigger } from "./describe";
 import { waitUntil } from "./engine";
@@ -32,7 +33,7 @@ export async function dryRun(db: Tx, d: Definition, personId: string, o: { now: 
   const lead = await leadState(db, personId);
   if (!lead) return { ok: false, error: "That lead doesn't exist." };
   const state = { ...lead, tags: new Set(lead.tags) };
-  const name = lead.full_name ?? lead.email ?? lead.phone ?? "This lead";
+  const name = lead.full_name ?? lead.email ?? (lead.phone ? formatPhone(lead.phone) : null) ?? "This lead";
   const notes: string[] = [];
   const context: RunContext = { stageAtStart: lead.stage, kindAtStart: lead.kind };
 
@@ -51,8 +52,11 @@ export async function dryRun(db: Tx, d: Definition, personId: string, o: { now: 
   const steps: DryStep[] = [];
   const program = compile(d.steps);
   let t = new Date(o.now);
-  const values = () =>
-    automationValues(context, o.timeZone, { appUrl: o.appUrl, plan: state.plan, sign: (slug) => `test-${slug}` });
+  // Without this server's address (a test copy), their Welcome link shows as a labelled blank, like the preview.
+  const values = () => {
+    const v = automationValues(context, o.timeZone, { appUrl: o.appUrl, plan: state.plan, sign: (slug) => `test-${slug}` });
+    return { ...v, onboarding_link: v.onboarding_link ?? "[their Welcome form link]" };
+  };
   for (let pc = 0, n = 0; pc < program.length && n < 300; n++) {
     const ins = program[pc];
     if (ins.op === "jump") {
@@ -91,7 +95,11 @@ export async function dryRun(db: Tx, d: Definition, personId: string, o: { now: 
         }
         const c = composeEmail(s, state, values(), { unsubscribeUrl: null, companyAddress: "", logoUrl: null });
         if (!c.ok) steps.push({ at: t.toISOString(), kind: "skip", text: `Wouldn't email: ${c.error}` });
-        else steps.push({ at: t.toISOString(), kind: "send", text: `Emails ${state.email}`, preview: { subject: c.email.subject, body: c.email.text.split("\n--\n")[0] } });
+        else {
+          // The words as written, links and all ("Try it" shows a link as its words, like an email does).
+          const words = fill(s.body, state, values());
+          steps.push({ at: t.toISOString(), kind: "send", text: `Emails ${state.email}`, preview: { subject: c.email.subject, body: words.ok ? words.text.trim() : c.email.text.split("\n--\n")[0] } });
+        }
         break;
       }
       case "text": {
@@ -107,7 +115,7 @@ export async function dryRun(db: Tx, d: Definition, personId: string, o: { now: 
         if (quiet) t = quiet;
         const c = composeText(s, state, values());
         if (!c.ok) steps.push({ at: t.toISOString(), kind: "skip", text: `Wouldn't text: ${c.error}` });
-        else steps.push({ at: t.toISOString(), kind: "send", text: `Texts ${state.phone}${quiet ? " (held until the morning)" : ""}`, preview: { body: c.text } });
+        else steps.push({ at: t.toISOString(), kind: "send", text: `Texts ${formatPhone(state.phone!)}${quiet ? " (held until the morning)" : ""}`, preview: { body: c.text } });
         break;
       }
       case "alert": {

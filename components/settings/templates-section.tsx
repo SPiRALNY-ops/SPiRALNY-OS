@@ -10,10 +10,18 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
+import { TokenEditor, type TokenField } from "@/components/ui/token-editor";
 import type { TemplateRow } from "@/lib/messaging/admin";
 import { MERGE_FIELDS } from "@/lib/messaging/render";
 import type { Channel } from "@/lib/messaging/types";
 import { fieldLabel, hint, Panel, Section } from "./section";
+
+/** What a template can fill in: theirs, and yours (whoever sends it). */
+const TEMPLATE_FIELDS: TokenField[] = MERGE_FIELDS.map((f) => ({
+  key: f.key,
+  label: f.label,
+  fallback: f.key === "first_name" ? "there" : f.key === "my_first_name" ? "the team" : undefined,
+}));
 
 type Draft = { id: string | null; name: string; channel: Channel; subject: string; body: string; format: "text" | "html" };
 const blank = (channel: Channel): Draft => ({ id: null, name: "", channel, subject: "", body: "", format: "text" });
@@ -144,48 +152,57 @@ function Editor({ draft, onDone }: { draft: Draft; onDone: () => void }) {
           </label>
         )}
       </div>
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-end justify-between gap-2">
-          <label htmlFor="template-body" className={fieldLabel}>
-            {html ? "HTML" : "Message"}
-          </label>
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button type="button" variant="outline" size="sm">
-                <Braces aria-hidden />
-                Insert a field
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-64 p-1.5">
-              <ul className="flex flex-col">
-                {MERGE_FIELDS.map((f) => (
-                  <li key={f.key}>
-                    <button
-                      type="button"
-                      onClick={() => insert(f.key)}
-                      className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      {f.label}
-                      <code className="text-xs text-muted-foreground">{`{{${f.key}}}`}</code>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </PopoverContent>
-          </Popover>
+      {html ? (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-end justify-between gap-2">
+            <label htmlFor="template-body" className={fieldLabel}>
+              HTML
+            </label>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="outline" size="sm">
+                  <Braces aria-hidden />
+                  Insert a field
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-64 p-1.5">
+                <ul className="flex flex-col">
+                  {MERGE_FIELDS.map((f) => (
+                    <li key={f.key}>
+                      <button
+                        type="button"
+                        onClick={() => insert(f.key)}
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        {f.label}
+                        <code className="text-xs text-muted-foreground">{`{{${f.key}}}`}</code>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </PopoverContent>
+            </Popover>
+          </div>
+          <Textarea id="template-body" ref={body} value={d.body} onChange={(e) => set({ body: e.target.value })} rows={12} className="font-mono text-xs" />
         </div>
-        <Textarea
-          id="template-body"
-          ref={body}
-          value={d.body}
-          onChange={(e) => set({ body: e.target.value })}
-          rows={html ? 12 : 6}
-          className={html ? "font-mono text-xs" : undefined}
-        />
-        <p className={hint}>
-          A field with nothing to fill fails the send instead of leaving a gap; give it a fallback like {"{{first_name|there}}"}.
-        </p>
-      </div>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          {/* Written words: fields as chips (click one to say what goes there when it's blank). */}
+          <TokenEditor
+            id="template-body"
+            label="Message"
+            labelClassName={fieldLabel}
+            value={d.body}
+            onChange={(body) => set({ body })}
+            fields={TEMPLATE_FIELDS}
+            rows={6}
+            describedBy="template-body-hint"
+          />
+          <p id="template-body-hint" className={hint}>
+            A field with nothing to fill stops the send instead of leaving a gap: click it to give it words to use instead.
+          </p>
+        </div>
+      )}
       {html && d.body.trim() && (
         <div className="flex flex-col gap-1.5">
           <span className={fieldLabel}>Preview</span>

@@ -7,8 +7,10 @@ import { saveFormAction } from "@/app/(os)/settings/form-actions";
 import { PublicForm } from "@/components/forms/public-form";
 import { useLeadAction } from "@/components/leads/use-lead-action";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Segmented } from "@/components/ui/segmented";
 import { panelId, tabId, UnderlineTabs } from "@/components/ui/underline-tabs";
 import {
   DEFAULT_SMS_CONSENT,
@@ -87,12 +89,13 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
 
   return (
     <div className="flex flex-col gap-6">
-      <header className="flex flex-col items-start gap-3">
+      <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="flex min-w-0 flex-col items-start gap-3">
         <h1 className="brand-underline text-2xl leading-tight font-bold tracking-tight">{form.name}</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
           {form.kind === "welcome"
             ? "It opens from the single-use link in a new agent's welcome email, so only they can send it."
-            : "Anyone can send it: put it on spiralny.com with the code below."}
+            : "Anyone can send it: put it on spiralny.com with the embed code (under “Put it on spiralny.com”)."}
           {canEdit ? "" : " Only Marcel or OpsLabs can change it."}
         </p>
         {form.kind !== "welcome" && (
@@ -107,6 +110,21 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
             <span className="sr-only">(opens in a new tab)</span>
           </a>
         )}
+        </div>
+        {/* Whether it takes answers: saved with the other changes. */}
+        <div className="flex flex-col items-start gap-1.5 sm:items-end">
+          <Segmented
+            label="Taking answers"
+            value={status}
+            onChange={setStatus}
+            disabled={!canEdit}
+            options={[
+              { key: "active", label: "Taking answers" },
+              { key: "paused", label: "Paused" },
+            ]}
+          />
+          <p className="text-xs text-muted-foreground">{status === "paused" ? "The form says it's closed for now." : "Anyone with the form can send it."}</p>
+        </div>
       </header>
 
       <UnderlineTabs
@@ -180,35 +198,30 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
                 </li>
               ))}
             </ol>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="add-question" className={fieldLabel}>
-                Add a question
-              </label>
-              <div className="flex items-center gap-2">
-                <Plus aria-hidden className="size-4 text-muted-foreground" />
-                <select
-                  id="add-question"
-                  value=""
-                  onChange={(e) => e.target.value && add(e.target.value as FieldType)}
-                  className="h-9 min-w-0 flex-1 rounded-md border border-input bg-card px-3 text-sm sm:max-w-xs"
-                >
-                  <option value="">Choose what kind…</option>
-                  {FIELD_TYPES.filter(
-                    (t) =>
-                      (t.key !== "password" || (form.kind === "welcome" && !def.fields.some((f) => f.type === "password"))) &&
-                      (t.key !== "sms_consent" || !hasConsent),
-                  ).map((t) => (
-                    <option key={t.key} value={t.key}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="outline" className="self-start">
+                  <Plus aria-hidden />
+                  Add a question
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-56">
+                <DropdownMenuLabel>What kind of question</DropdownMenuLabel>
+                {FIELD_TYPES.filter(
+                  (t) =>
+                    (t.key !== "password" || (form.kind === "welcome" && !def.fields.some((f) => f.type === "password"))) &&
+                    (t.key !== "sms_consent" || !hasConsent),
+                ).map((t) => (
+                  <DropdownMenuItem key={t.key} onSelect={() => add(t.key)}>
+                    {t.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </Part>
 
           {hasConsent && (
-            <Part title="Texting consent links" note="Twilio's texting registration asks for the privacy policy and terms next to the consent. Add them once the pages are on spiralny.com.">
+            <Part title="Texting consent links" note="Twilio's texting registration asks for the privacy policy and terms next to the consent.">
               <Text
                 id="link-privacy"
                 label="Privacy policy address"
@@ -225,7 +238,7 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
                 onChange={(v) => set({ links: { ...def.links, terms: v || undefined } })}
                 max={300}
                 optional
-                placeholder="https://spiralny.com/terms/"
+                placeholder="https://spiralny.com/terms-of-use/"
               />
             </Part>
           )}
@@ -247,21 +260,6 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
             </Part>
           )}
 
-          <Part title="Taking answers">
-            <div role="radiogroup" aria-label="Taking answers" className="flex flex-col gap-2 text-sm">
-              {(
-                [
-                  ["active", "Yes: anyone with the form can send it"],
-                  ["paused", "Paused: the form says it's closed for now"],
-                ] as const
-              ).map(([v, l]) => (
-                <label key={v} className="flex items-center gap-3">
-                  <input type="radio" name="form-status" checked={status === v} onChange={() => setStatus(v)} className="size-4 accent-[var(--primary)]" />
-                  {l}
-                </label>
-              ))}
-            </div>
-          </Part>
         </fieldset>
 
         <section aria-labelledby="preview" className="flex min-w-0 flex-col gap-3 lg:sticky lg:top-6 lg:self-start">

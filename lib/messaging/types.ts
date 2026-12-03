@@ -35,6 +35,21 @@ export type Purpose = "conversation" | "automated" | "marketing" | "alert" | "te
 export type QuietPolicy = "defer" | "skip" | "ignore";
 
 export type SuppressionReason = "stop" | "unsubscribed" | "bounced" | "complaint" | "by_hand" | "imported";
+/**
+ * Why an opt-out can't simply be lifted. STOP is Twilio's own list (only START undoes it). An
+ * unsubscribe or a spam report was the person's own choice: lifted only once they've asked to hear
+ * from Spiral NY again (`theyAsked`), which the screen asks first.
+ */
+export function liftProblem(reason: SuppressionReason, theyAsked = false): { error: string; code?: "they_asked" } | null {
+  if (reason === "stop") return { error: "They replied STOP. Texts start again only when they text START to Spiral NY's number." };
+  if ((reason === "unsubscribed" || reason === "complaint") && !theyAsked)
+    return { code: "they_asked", error: `They ${SUPPRESSION_LABELS[reason]} themselves. Allow it again only if they've asked to hear from Spiral NY.` };
+  return null;
+}
+
+/** The opt-out list in Settings shows this many people a page. */
+export const OPT_OUTS_PAGE = 25;
+
 export const SUPPRESSION_LABELS: Record<SuppressionReason, string> = {
   stop: "replied STOP",
   unsubscribed: "unsubscribed",

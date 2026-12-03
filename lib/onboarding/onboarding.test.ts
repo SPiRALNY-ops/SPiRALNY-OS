@@ -208,12 +208,27 @@ describe("set-ups", () => {
     const emails = await db.query<{ to_address: string; subject: string; person_id: string | null }>("select to_address, subject, person_id from spiral.messages where channel = 'email' order by created_at");
     expect(emails).toEqual([
       { to_address: "jane.personal@example.com", subject: "Your SPiRALNY accounts are ready", person_id: personId },
+      // Their signature goes to their new SPiRALNY address, filled in (never a password anywhere).
+      { to_address: "jane.roe@spiralny.com", subject: "Your SPiRALNY signature", person_id: personId },
       { to_address: "info@spiralny.com", subject: "New website profile: Jane Roe", person_id: null },
     ]);
+    const [sig] = await db.query<{ body_text: string }>("select body_text from spiral.messages where subject = 'Your SPiRALNY signature'");
+    expect(sig.body_text).toContain("Jane Roe\nLicensed Real Estate Salesperson\nOffice. 212.381.0596\nCell. 646.555.0134\njane.roe@spiralny.com\n575 Fifth Avenue");
+    expect(sig.body_text).not.toMatch(/correct horse|password:/i);
     expect((await db.query<{ kind: string }>("select kind from spiral.people where id = $1", [personId]))[0].kind).toBe("agent");
     // Running again changes nothing.
     expect(await runOnboardings(deps(g, wp))).toEqual({ claimed: 0, done: 0, failed: 0 });
     expect(wp.made).toHaveLength(1);
+  });
+
+  it("Park Your License: nothing to set up, so no \"accounts are ready\"; their signature and the profile still go", async () => {
+    const { personId, onboardingId } = await sendWelcome("welcome-park-license");
+    expect(await approveOnboarding(db, onboardingId, { googleEmail: null }, ME, "spiralny.com")).toEqual({ ok: true });
+    expect(await runOnboardings(deps(fakeGoogle(), fakeWordPress()))).toEqual({ claimed: 1, done: 1, failed: 0 });
+    expect(await db.query("select to_address, subject, person_id from spiral.messages where channel = 'email' order by created_at")).toEqual([
+      { to_address: "jane.personal@example.com", subject: "Your SPiRALNY signature", person_id: personId },
+      { to_address: "info@spiralny.com", subject: "New website profile: Jane Roe", person_id: null },
+    ]);
   });
 
   it("a reply lost while creating: the retry finds the account it made and carries on", async () => {

@@ -314,18 +314,32 @@ export function highLevel(fetchFn: Fetch, cfg: HighLevelConfig, opts: HighLevelO
      * at most 25 MB; the token goes only to HighLevel's API host.
      */
     async file(raw: string): Promise<{ bytes: Uint8Array; contentType: string; filename: string | null }> {
-      const url = new URL(raw);
-      const allowed = FILE_HOSTS[url.hostname];
-      if (url.protocol !== "https:" || !allowed?.test(url.pathname)) throw new HighLevelRefused(`${url.hostname}${url.pathname.split("/").slice(0, 2).join("/")}`, "address");
+      const check = (url: URL) => {
+        if (url.protocol !== "https:" || !FILE_HOSTS[url.hostname]?.test(url.pathname))
+          throw new HighLevelRefused(`${url.hostname}${url.pathname.split("/").slice(0, 2).join("/")}`, "address");
+      };
+      let url = new URL(raw);
+      check(url);
       await pace();
       requests++;
-      const api = url.hostname === "services.leadconnectorhq.com";
-      const res = await fetchFn(url.toString(), {
-        method: "GET",
-        headers: api ? { authorization: `Bearer ${cfg.token}`, version: url.pathname.startsWith("/conversations/") ? V_2021_04 : V_2021_07 } : {},
-        redirect: "follow",
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      // Redirects are followed by hand, each new address checked like the first, so a file can only
+      // ever come from HighLevel's own hosts (and the token only ever goes to its API host).
+      let res: Response;
+      for (let hop = 0; ; hop++) {
+        const api = url.hostname === "services.leadconnectorhq.com";
+        res = await fetchFn(url.toString(), {
+          method: "GET",
+          headers: api ? { authorization: `Bearer ${cfg.token}`, version: url.pathname.startsWith("/conversations/") ? V_2021_04 : V_2021_07 } : {},
+          redirect: "manual",
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+        if (!location) break;
+        if (hop >= 3) throw new HttpError("HighLevel", res.status, "Too many redirects.");
+        await res.body?.cancel().catch(() => undefined);
+        url = new URL(location, url);
+        check(url);
+      }
       // One file HighLevel won't hand over is that file's problem, not a reason to stop the import.
       if (!res.ok) throw new HttpError("HighLevel", res.status, "");
       const declared = Number(res.headers.get("content-length"));

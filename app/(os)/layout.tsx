@@ -2,9 +2,10 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { canSee, getSession } from "@/lib/auth/session";
 import { unreadCount } from "@/lib/leads/queries";
-import { BrandBar, BrandLogo } from "@/components/shell/brand";
+import { BrandBar, BrandLogo, BrandMark } from "@/components/shell/brand";
 import { MobileNav } from "@/components/shell/mobile-nav";
 import { NavLinks, NavList } from "@/components/shell/nav-links";
+import { RAIL_SCRIPT, RailToggle } from "@/components/shell/rail-toggle";
 import { UserMenu, UserMenuSkeleton } from "@/components/shell/user-menu";
 
 /**
@@ -20,18 +21,24 @@ export default function OsLayout({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="min-h-svh lg:grid lg:grid-cols-[260px_1fr]">
+    <div className="min-h-svh lg:grid lg:grid-cols-[260px_1fr] lg:rail:grid-cols-[64px_1fr]">
+      {/* Puts a folded sidebar back before the first paint (see RailToggle). */}
+      <script dangerouslySetInnerHTML={{ __html: RAIL_SCRIPT }} />
       <aside className="sticky top-0 hidden h-svh flex-col bg-sidebar text-sidebar-foreground lg:flex">
-        <div className="px-6 pt-7 pb-6">
-          <BrandLogo />
+        <div className="px-6 pt-7 pb-6 lg:rail:flex lg:rail:justify-center lg:rail:px-0 lg:rail:pt-5 lg:rail:pb-5">
+          <BrandLogo className="lg:rail:hidden" />
+          <BrandMark className="hidden lg:rail:block" />
         </div>
-        <div className="flex-1 overflow-y-auto px-3 pb-3">
+        <div className="flex-1 overflow-x-hidden overflow-y-auto px-3 pb-3 lg:rail:px-2">
           {/* The current tool is marked once the address is known (a lead's page has no prerendered address). */}
           <Suspense fallback={<NavList pathname={null} />}>
             <NavWithCounts />
           </Suspense>
         </div>
-        <div className="border-t border-sidebar-border px-4 py-3.5">{userMenu}</div>
+        <div className="flex items-center gap-1 border-t border-sidebar-border px-4 py-3.5 lg:rail:flex-col lg:rail:px-2">
+          <div className="min-w-0 flex-1 lg:rail:flex-none">{userMenu}</div>
+          <RailToggle className="text-sidebar-muted hover:bg-sidebar-accent hover:text-sidebar-foreground" />
+        </div>
       </aside>
 
       <div className="flex min-w-0 flex-col">

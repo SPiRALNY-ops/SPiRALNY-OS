@@ -53,7 +53,8 @@ describe("definitions", () => {
     expect(checkDefinition({ ...base, steps: [{ ...base.steps[0], body: "Hi {{my_name}}" }] })).toMatchObject({ ok: false, error: expect.stringContaining("{{my_name}}") });
     expect(checkDefinition({ ...base, steps: [{ ...base.steps[0], body: "Hi {{frist_name}}" }] })).toMatchObject({ ok: false, error: expect.stringContaining("{{frist_name}}") });
     expect(checkDefinition({ ...base, steps: [{ ...base.steps[0], body: "At {{appointment_time}}" }] })).toMatchObject({ ok: false, error: "Step 1 (Email): meeting details only work when a meeting starts the automation." });
-    expect(checkDefinition({ ...base, steps: [{ ...base.steps[0], body: "{{form_name}}" }] })).toMatchObject({ ok: false, error: expect.stringContaining("form_name") });
+    expect(checkDefinition({ ...base, steps: [{ ...base.steps[0], body: "{{form_name}}" }] })).toMatchObject({ ok: false, error: expect.stringContaining("form's name and page") });
+    expect(checkDefinition({ ...base, steps: [{ ...base.steps[0], body: "[Back]({{form_page|https://spiralny.com/}})" }] })).toMatchObject({ ok: false, error: expect.stringContaining("form's name and page") });
     expect(checkDefinition({ ...base, steps: [{ id: "w", type: "before_appointment", minutes: 60 }] })).toMatchObject({ ok: false, error: "Step 1 (Wait for the meeting): only an automation started by a meeting can wait for one." });
     expect(checkDefinition({ ...base, steps: [{ id: "w", type: "wait" }] })).toMatchObject({ ok: false, error: "Step 1 (Wait): say how long to wait, or until what time." });
     expect(checkDefinition({ ...base, steps: [{ ...base.steps[0], subject: " " }] })).toMatchObject({ ok: false, error: "Step 1 (Email): the subject is empty." });
@@ -279,8 +280,14 @@ describe("the runner", () => {
     for (const id of [park, licensed, newbie]) await signup(id, "complete");
     await tickAll();
     expect((await sent(park)).map((m) => m.automation_step)).toEqual(["park"]);
+    // HighLevel sends the 90% and 100% plans one text, licensed or not (the eAccess steps, then "we will associate you").
     expect((await sent(licensed)).map((m) => m.automation_step)).toEqual(["welcome"]);
-    expect((await sent(newbie)).map((m) => m.automation_step)).toEqual(["welcome_new"]);
+    expect((await sent(newbie)).map((m) => m.automation_step)).toEqual(["welcome"]);
+    const [commission] = await db.query<{ subject: string; body_text: string }>("select subject, body_text from spiral.messages where person_id = $1", [newbie]);
+    expect(commission.subject).toBe("✅ Welcome to SPiRALNY – Unlock Your Exclusive Access");
+    expect(commission.body_text).toContain("Broker License Number: 10491208776");
+    expect(commission.body_text).toContain("Click Here to Create Your SPiRALNY Account: https://os.spiralny.com/f/welcome?t=");
+    expect(commission.body_text).toContain("Agent Support Gene Rose Ramos");
     const [m] = await db.query<{ status: string; purpose: string; from_address: string; from_name: string; body_html: string; body_text: string; max_late_at: Date }>(
       "select status, purpose, from_address, from_name, body_html, body_text, max_late_at from spiral.messages where person_id = $1",
       [park],
@@ -325,7 +332,14 @@ describe("the runner", () => {
     const finishes = await person({ plan: "100%" });
     const replies = await person({ plan: "100%" });
     const waits = await person({ plan: "100%" });
+    const queens = await person({ plan: "Park Your License" });
+    const forged = await person({ plan: "100%" });
     for (const id of [finishes, replies, waits]) await signup(id, "abandoned");
+    // The page they started on comes from the form (a hidden field): only spiralny.com becomes a link.
+    const fromPage = (personId: string, pageUrl: string) =>
+      emit(db, { type: "form.submitted", personId, data: { formName: "Sign up", formKind: "signup", entryType: "abandoned", plan: "100%", pageUrl }, at: clock });
+    await fromPage(queens, "https://spiralny.com/queens-100-commission-brokerage/?utm_source=x#form");
+    await fromPage(forged, "https://spiralny.com.evil.example/login");
     await tickAll();
     // The same visit leaves more unfinished entries: still one run each.
     await signup(waits, "abandoned");
@@ -340,6 +354,11 @@ describe("the runner", () => {
     expect(await runs(finishes)).toEqual([{ key: "unfinished_signup", status: "exited", test: false, exit_reason: "they signed up" }]);
     expect(await runs(replies)).toEqual([{ key: "unfinished_signup", status: "exited", test: false, exit_reason: "they replied" }]);
     expect(await sent(waits)).toEqual([{ channel: "email", subject: "✅ You're Almost There!", purpose: "automated", automation_step: "almost", quiet_hours: "ignore" }]);
+    const linkOf = async (id: string) => (await db.query<{ body_text: string }>("select body_text from spiral.messages where person_id = $1", [id]))[0].body_text;
+    const button = "Complete your registration and get started with SPiRALNY today: ";
+    expect(await linkOf(waits)).toContain(`${button}https://spiralny.com/100-commission-brokerage/`);
+    expect(await linkOf(queens)).toContain(`${button}https://spiralny.com/queens-100-commission-brokerage/\n`);
+    expect(await linkOf(forged)).toContain(`${button}https://spiralny.com/100-commission-brokerage/`);
   });
 
   it("checks for a reply right before sending, even one no event has told it about yet", async () => {

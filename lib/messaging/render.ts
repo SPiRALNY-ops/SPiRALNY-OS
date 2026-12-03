@@ -7,6 +7,7 @@
  *  - the new part of an incoming email, without the quoted thread below it.
  */
 import { PLAN_LABELS, type Plan } from "@/lib/leads/types";
+import { plainName } from "@/lib/names";
 
 export type MergeContext = {
   lead: { full_name: string | null; email: string | null; phone: string | null; plan: Plan | null } | null;
@@ -48,7 +49,8 @@ const ALIASES: Record<string, MergeKey> = {
 };
 
 function value(key: MergeKey, c: MergeContext): string | null {
-  const l = c.lead;
+  // A "name" that looks like a link counts as no name (see plainName).
+  const l = c.lead && !plainName(c.lead.full_name) ? { ...c.lead, full_name: null } : c.lead;
   switch (key) {
     case "first_name":
       return firstWord(l?.full_name);
@@ -97,7 +99,7 @@ export function merge(template: string, c: MergeContext, escape: (s: string) => 
   if (unknown.size) return { ok: false, error: `Spiral OS doesn't know ${[...unknown].map((k) => `{{${k}}}`).join(", ")}.` };
   if (blank.size) {
     const k = [...blank][0];
-    return { ok: false, error: `{{${k}}} is blank for this lead. Fill it in, or give it a fallback like {{${k}|there}}.` };
+    return { ok: false, error: `{{${k}}} is blank for this lead (or isn't a plain name). Fill it in, or give it a fallback like {{${k}|there}}.` };
   }
   return { ok: true, text };
 }

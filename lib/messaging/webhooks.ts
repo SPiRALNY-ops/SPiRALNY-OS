@@ -4,7 +4,11 @@
  * from APP_URL plus the path and query exactly as they arrived. A webhook that isn't signed with
  * this account's Auth Token, or names another account, is refused.
  */
+import { readForm } from "@/lib/request-body";
 import { validTwilioSignature, type TwilioConfig } from "@/lib/sources/twilio";
+
+/** The most a Twilio webhook may send (a text is at most 1,600 characters, plus ten media links). */
+export const TWILIO_MAX_BODY = 64 * 1024;
 
 /** Twilio reads an empty <Response/> as "nothing to send back" (TwiML, text/xml). */
 export const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
@@ -15,12 +19,10 @@ export type TwilioWebhook = { ok: true; params: Map<string, string>; search: URL
 export async function readTwilioWebhook(request: Request, config: Pick<TwilioConfig, "accountSid" | "authToken"> | null, appUrl: string | null): Promise<TwilioWebhook> {
   if (!config || !appUrl) return { ok: false, response: Response.json({ error: "Twilio isn't set up on this server." }, { status: 503 }) };
   const raw = new URL(request.url);
-  let form: FormData;
-  try {
-    form = await request.formData();
-  } catch {
-    return { ok: false, response: Response.json({ error: "Expected a form." }, { status: 400 }) };
-  }
+  // Read before the signature can be checked, so capped: Twilio's own webhooks are a few KB.
+  const form = await readForm(request, TWILIO_MAX_BODY);
+  if (form === "too-large") return { ok: false, response: Response.json({ error: "Too large." }, { status: 413 }) };
+  if (form === "unreadable") return { ok: false, response: Response.json({ error: "Expected a form." }, { status: 400 }) };
   const entries: [string, string][] = [];
   for (const [k, v] of form.entries()) if (typeof v === "string") entries.push([k, v]);
   const signedUrl = `${appUrl.replace(/\/+$/, "")}${raw.pathname}${raw.search}`;

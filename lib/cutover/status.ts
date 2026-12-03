@@ -69,6 +69,10 @@ export const MANUAL_IDS = [
 ] as const;
 export type ManualId = (typeof MANUAL_IDS)[number];
 
+/** The change check runs every 10 minutes; past this, it has stopped. */
+const CHECK_STALE_MS = 30 * 60_000;
+const moment = (iso: string) =>
+  new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
 
 export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Promise<Stage[]> {
@@ -78,7 +82,7 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
     testing: number;
     contact_entries: number;
     zapier_seen: Date | string | null;
-    hl_last_run: Date | string | null;
+    hl_last_check: Date | string | null;
     welcome_on: boolean;
   }>(
     `select (select min(mode_changed_at) from spiral.automations where mode = 'test' and archived_at is null) as testing_since,
@@ -86,7 +90,7 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
             (select count(*)::int from spiral.automations where mode = 'test' and archived_at is null) as testing,
             (select count(*)::int from spiral.form_submissions e join spiral.forms f on f.id = e.form_id where f.kind = 'contact' and e.created_at > now() - interval '30 days') as contact_entries,
             (select max(at) from spiral.lead_events where kind = 'tag_added' and data->>'via' = 'Zapier') as zapier_seen,
-            (select max(finished_at) from spiral.highlevel_runs where status = 'done') as hl_last_run,
+            (select max(finished_at) from spiral.highlevel_runs where kind = 'changes' and status = 'done') as hl_last_check,
             exists (select 1 from spiral.automations where key = 'signup_welcome' and mode = 'on') as welcome_on`,
   );
   const [mailRead, calendarToken, changesSince] = await Promise.all([readMarker(db, "gmail_import_at"), readMarker(db, "calendar_sync_token"), readMarker(db, "highlevel_changes_since")]);
@@ -96,6 +100,9 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
     return { id, title, detail, how: "manual", done: Boolean(t), note: t ? `Ticked by ${t.by}, ${day(t.at)}.` : null };
   };
   const auto = (id: string, title: string, detail: string, done: boolean, note: string | null): Item => ({ id, title, detail, how: "auto", done, note });
+  // One source with Settings → Bringing leads over: the last finished change check.
+  const lastCheck = facts.hl_last_check ? new Date(facts.hl_last_check).toISOString() : null;
+  const checkFresh = Boolean(lastCheck && Date.now() - new Date(lastCheck).getTime() < CHECK_STALE_MS);
   const testingDays = facts.testing_since ? Math.floor((Date.now() - new Date(facts.testing_since).getTime()) / 86_400_000) : 0;
   const cancelFrom = state.lastHighLevelMarketing ? new Date(new Date(state.lastHighLevelMarketing).getTime() + 30 * 86_400_000).toISOString() : null;
 
@@ -104,7 +111,7 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
       title: "Everything connected",
       intro: "Each part of Spiral OS that takes over from HighLevel, set up on the live server.",
       items: [
-        auto("own_address", "Spiral OS on Spiral NY's own address", "Links in emails, forms and unsubscribe pages use it.", ownDomain, s.appUrl ? `Now: ${s.appUrl}` : "Not set (APP_URL)."),
+        auto("own_address", "Spiral OS on Spiral NY's own address", "Links in emails, forms and unsubscribe pages use it.", ownDomain, s.appUrl ? `Now: ${s.appUrl}` : "Not set yet: OpsLabs sets it where Spiral OS is hosted."),
         auto("email", "Email as info@spiralny.com", "Sends and reads replies through Spiral NY's Google Workspace.", s.mailbox, mailRead ? `Replies last read ${day(mailRead)}.` : s.mailbox ? "Connected; no replies read yet." : null),
         auto("texts", "Texts through Spiral NY's Twilio", "The Messaging Service, its webhooks and STOP handling.", s.texts, null),
         auto("calls", "Calls through Spiral NY's Twilio number", "The number's “A call comes in” webhook points at Spiral OS.", s.calls, null),
@@ -126,7 +133,19 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
           facts.testing + facts.live > 0 && (testingDays >= 7 || facts.live > 0),
           facts.testing ? `${facts.testing} in Test since ${day(new Date(facts.testing_since!).toISOString())} (${testingDays} ${testingDays === 1 ? "day" : "days"}).` : facts.live ? `${facts.live} on.` : "None in Test yet.",
         ),
-        auto("changes", "HighLevel's changes still coming across", "New contacts, messages and opt-outs from HighLevel every 10 minutes.", Boolean(changesSince), facts.hl_last_run ? `Last read ${day(new Date(facts.hl_last_run).toISOString())}.` : null),
+        auto(
+          "changes",
+          "HighLevel's changes still coming across",
+          "New contacts, messages and opt-outs from HighLevel every 10 minutes.",
+          Boolean(changesSince) && checkFresh,
+          lastCheck
+            ? checkFresh
+              ? `Last checked ${moment(lastCheck)}.`
+              : `Last checked ${moment(lastCheck)}, over 30 minutes ago: the check may have stopped.`
+            : changesSince
+              ? "No check has run yet."
+              : "Starts once the leads are brought over.",
+        ),
       ],
     },
     {

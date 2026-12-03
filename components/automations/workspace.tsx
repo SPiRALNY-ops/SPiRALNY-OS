@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { CircleAlert, Laptop, Loader2, MousePointerClick } from "lucide-react";
 import { toast } from "sonner";
 import { archiveAction, discardDraftAction, publishAction, saveDraftAction } from "@/app/(os)/settings/automation-actions";
+import { InfoTip } from "@/components/analytics/info-tip";
 import { ModeSwitch, runCounts } from "@/components/settings/automations-section";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -137,16 +138,22 @@ export function AutomationWorkspace({
     <div className="flex flex-col gap-6">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <h1 className="brand-underline w-fit text-2xl leading-tight font-bold tracking-tight break-words">{doc.name || "Untitled automation"}</h1>
+          <div className="flex items-start gap-1">
+            <h1 className="brand-underline w-fit text-2xl leading-tight font-bold tracking-tight break-words">{doc.name || "Untitled automation"}</h1>
+            {doc.description && (
+              <span className="pt-1">
+                <InfoTip label="What it's for">{doc.description}</InfoTip>
+              </span>
+            )}
+          </div>
           <p className="mt-3 flex flex-wrap items-center gap-2 text-sm">
             {doc.folder && <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">{doc.folder}</span>}
             <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">
               {summary.unpublished ? "Never published" : `Version ${summary.version}`}
               {summary.customized ? ", changed here" : summary.source === "library" ? ", from the library" : ""}
             </span>
-            <span className="text-muted-foreground">{runCounts(summary)}</span>
+            <span className="text-muted-foreground">{runCounts(summary) || "Nobody has been through it yet."}</span>
           </p>
-          {doc.description && <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{doc.description}</p>}
         </div>
         {summary.unpublished ? (
           <p className="max-w-56 text-sm text-muted-foreground sm:text-right">Off. Publish it first; then it can be switched to Test or On.</p>
@@ -214,7 +221,7 @@ export function AutomationWorkspace({
           onChange={setTab}
           tabs={[
             { key: "builder", label: "Builder" },
-            { key: "settings", label: "Settings" },
+            { key: "settings", label: "Details" },
             { key: "try", label: "Try it on a lead" },
             { key: "people", label: "Who's been through it", count: runs.length || undefined },
             { key: "log", label: "Every step taken" },

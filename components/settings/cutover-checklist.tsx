@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { CircleCheck, CircleDashed, Cog } from "lucide-react";
+import { CircleCheck, CircleDashed } from "lucide-react";
 import { toast } from "sonner";
 import { setLastMarketingAction, tickCutoverAction } from "@/app/(os)/settings/cutover-actions";
 import { useLeadAction } from "@/components/leads/use-lead-action";
@@ -20,18 +20,15 @@ export function CutoverChecklist({ stages, sideBySide: sbs, canTick, lastMarketi
   const done = all.filter((i) => i.done).length;
   return (
     <div className="flex flex-col gap-6">
-      <section aria-label="How far along" className="hero-band rounded-2xl bg-sidebar p-5 text-sidebar-foreground sm:p-7">
+      <section aria-label="How far along" className="hero-band rounded-2xl bg-[#252526] p-5 text-sidebar-foreground shadow-sm ring-1 ring-white/5 sm:p-7">
         <p className="text-sm font-semibold">How far along</p>
         <p className="mt-1 text-5xl font-bold tracking-tight">
           {done} <span className="text-2xl font-semibold">of {all.length} steps done</span>
         </p>
+        {/* One equal segment per step, the done ones filled from the left. */}
         <div className="mt-5 flex h-4 w-full gap-0.5 overflow-hidden rounded-md" aria-hidden>
-          {stages.map((s) => (
-            <div key={s.title} className="flex flex-1 gap-0.5">
-              {s.items.map((i) => (
-                <span key={i.id} className={cn("h-full flex-1 first:rounded-l-md last:rounded-r-md", i.done ? "bg-brand" : "bg-sidebar-accent")} />
-              ))}
-            </div>
+          {all.map((i, n) => (
+            <span key={i.id} className={cn("h-full flex-1", n < done ? "bg-brand" : "bg-white/10")} />
           ))}
         </div>
         <ul className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
@@ -60,14 +57,8 @@ export function CutoverChecklist({ stages, sideBySide: sbs, canTick, lastMarketi
                     {i.note && <p className="mt-1 text-[13px] leading-snug break-words">{i.note}</p>}
                     {i.id === "marketing_wait" && <LastMarketing value={lastMarketing} canEdit={canTick} />}
                   </div>
-                  {i.how === "manual" ? (
-                    <Tick id={i.id} title={i.title} done={i.done} canTick={canTick} />
-                  ) : (
-                    <span className="inline-flex min-h-6 shrink-0 items-center gap-1 text-xs text-muted-foreground" title="Spiral OS checks this itself">
-                      <Cog aria-hidden className="size-3.5" />
-                      <span className="sr-only sm:not-sr-only">Checked by Spiral OS</span>
-                    </span>
-                  )}
+                  {/* Steps outside Spiral OS are ticked by hand; the rest Spiral OS sees for itself (said once, above). */}
+                  {i.how === "manual" ? <Tick id={i.id} title={i.title} done={i.done} canTick={canTick} /> : <span className="sr-only">(Spiral OS checks this itself.)</span>}
                 </li>
               ))}
             </ol>

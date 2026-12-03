@@ -17,7 +17,7 @@ import type { Db } from "@/lib/db/types";
 import { alertTeam, personForPhone } from "@/lib/messaging/inbound";
 import { countAsContact } from "@/lib/messaging/outbox";
 import { allowlist, readSettings, type MessagingSettings } from "@/lib/messaging/settings";
-import type { SendMode } from "@/lib/messaging/types";
+import { SUPPRESSION_LABELS, type SendMode, type SuppressionReason } from "@/lib/messaging/types";
 import { isAutomatedSender, toE164 } from "@/lib/phone";
 
 type Tx = Pick<Db, "query">;
@@ -155,6 +155,9 @@ export async function mayCall(db: Tx, o: { personId: string; userId: string; mod
   if (lead.removed_at) return { ok: false, error: "This lead was removed from Leads." };
   const to = toE164(lead.phone);
   if (!to) return { ok: false, error: "They have no phone number Spiral OS can call." };
+  // Their "do not call" (from HighLevel, or set by the team) holds for calls made by hand too.
+  const [dnc] = await db.query<{ reason: SuppressionReason }>("select reason from spiral.suppressions where channel = 'call' and address = $1", [to]);
+  if (dnc) return { ok: false, error: `They asked not to be called (${SUPPRESSION_LABELS[dnc.reason]}). Marcel or OpsLabs can lift it in Settings, Opt-outs, if they ask for a call.` };
   const [me] = await db.query<{ cell_phone: string | null }>("select cell_phone from spiral.profiles where user_id = $1", [o.userId]);
   if (!me?.cell_phone) return { ok: false, error: "Add your cell in Settings first: Spiral OS rings it, then connects you." };
   if (o.mode === "outbox") return { ok: false, error: "Calling leads is switched off here (it follows the Texts switch in Settings)." };

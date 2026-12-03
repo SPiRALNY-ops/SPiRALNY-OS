@@ -16,6 +16,7 @@ import { emit } from "@/lib/automations/events";
 import type { Db } from "@/lib/db/types";
 import { isAutomatedSender, toE164, toStoredPhone } from "@/lib/phone";
 import { HistoryExpired, type GmailFullMessage, type Mailbox } from "@/lib/sources/gmail-workspace";
+import { verifiedSender } from "@/lib/sources/mail-auth";
 import { headerMap, parseAddress, readPayload } from "@/lib/sources/mime";
 import { acquireLease, readMarker, releaseLease, renewLease, writeMarker } from "@/lib/sync/lease";
 import { queueMessage, suppress } from "./outbox";
@@ -275,7 +276,12 @@ async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }
   const h = headerMap(meta.payload?.headers);
   const sender = parseAddress(h.get("from"));
   if (!sender) return "skipped";
-  const outgoing = labels.has("SENT") || sender.address === deps.mailAddress;
+  // Mail info@ sent itself carries Gmail's SENT label. One that only says it's from info@ (anyone
+  // can write that) counts as ours only when Gmail confirmed it (DMARC/DKIM/SPF); else it's skipped,
+  // never shown as Spiral NY's own words or as the lead's.
+  const fromUs = sender.address === deps.mailAddress;
+  if (fromUs && !labels.has("SENT") && !verifiedSender(meta.payload?.headers ?? [], [deps.mailAddress]).verified) return "skipped";
+  const outgoing = labels.has("SENT") || fromUs;
 
   if (!outgoing && (BOUNCE_FROM.test(sender.address) || h.has("x-failed-recipients"))) {
     return (await handleBounce(deps, meta, h)) ? "bounced" : "skipped";
@@ -345,25 +351,31 @@ async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }
 
 /**
  * A bounce: the addresses it names that Spiral OS emailed become opt-outs ("the email bounced"),
- * and the email that bounced is marked as not delivered.
+ * and the email that bounced is marked as not delivered. Anyone can send info@ something that looks
+ * like a bounce, so it only counts for an email it's really about: one in the same Gmail thread (Gmail
+ * files a bounce with the email it returns), or one whose Message-ID it quotes.
  */
 async function handleBounce(deps: { db: Db; mailbox: Mailbox }, meta: GmailFullMessage, h: Map<string, string>): Promise<boolean> {
   const named = (h.get("x-failed-recipients") ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   let candidates = named;
+  let text = "";
   if (!candidates.length) {
     const read = readPayload((await deps.mailbox.full(meta.id)).payload);
-    const text = `${read.text ?? ""}\n${read.html ? htmlToText(read.html) : ""}`.toLowerCase();
-    candidates = [...new Set(text.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) ?? [])];
+    text = `${read.text ?? ""}\n${read.html ? htmlToText(read.html) : ""}`;
+    candidates = [...new Set(text.toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) ?? [])];
   }
   if (!candidates.length) return false;
+  const refs = [...idsIn(h.get("in-reply-to")), ...idsIn(h.get("references")), ...idsIn(text)];
   return deps.db.transaction(async (tx) => {
-    // Only addresses Spiral OS actually emailed in the last two weeks: a bounce can't opt out anyone else.
+    // Only addresses Spiral OS actually emailed in the last two weeks, in the email this bounce is
+    // about: a bounce can't opt out anyone else.
     const hits = await tx.query<{ id: string; to_address: string; person_id: string | null }>(
       `select distinct on (to_address) id, to_address, person_id from spiral.messages
         where channel = 'email' and direction = 'out' and status in ('sent', 'delivered')
           and to_address = any($1::text[]) and sent_at > now() - interval '14 days'
+          and (thread_key = $2 or rfc_message_id = any($3::text[]))
         order by to_address, sent_at desc`,
-      [candidates],
+      [candidates, meta.threadId, refs],
     );
     for (const hit of hits) {
       await tx.query("update spiral.messages set status = 'failed', error = $2, error_code = 'bounced', updated_at = now() where id = $1", [

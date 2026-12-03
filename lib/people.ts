@@ -112,8 +112,12 @@ export async function upsertPerson(tx: Tx, p: PersonInput): Promise<string | nul
     set.push(`${column} = $${params.length}`);
   };
   // Fill blanks only (and never a field the team changed by hand).
+  const filled: { field: "email" | "phone"; to: string }[] = [];
   const fill = (column: keyof PersonMatch, value: string | null) => {
-    if (value && !existing![column] && !edited.has(column)) assign(column, value);
+    if (value && !existing![column] && !edited.has(column)) {
+      assign(column, value);
+      if (column === "email" || column === "phone") filled.push({ field: column, to: value });
+    }
   };
   fill("full_name", p.fullName);
   fill("email", email);
@@ -142,6 +146,15 @@ export async function upsertPerson(tx: Tx, p: PersonInput): Promise<string | nul
   if (stageClock) set.push("stage_changed_at = now()");
 
   await tx.query(`update spiral.people set ${set.join(", ")} where id = $1`, params);
+  // A website form that adds an email or phone to someone already known says so in their history:
+  // anyone can type a known person's email into a public form, so a number that arrived that way is
+  // something the team should be able to see before texting it.
+  if (p.origin === "website")
+    for (const f of filled)
+      await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, 'field', $2::jsonb)", [
+        existing.id,
+        JSON.stringify({ field: f.field, from: null, to: f.to, via: p.via === "contact_form" ? "the contact form" : "a website form" }),
+      ]);
   const starts = p.origin === "website";
   for (const e of events) {
     await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, $2, $3::jsonb)", [

@@ -28,13 +28,12 @@ export function AddLeadDialog({ team, viewerId, children }: { team: Person[]; vi
   const [round, setRound] = useState(0); // a fresh, empty form each time it opens
   const [problem, setProblem] = useState<Problem | null>(null);
   const { pending, run } = useLeadAction();
-  // Closing on the way to a lead: focus mustn't jump back to "Add lead", outside the lead's sheet
-  // (the sheet would take that as a click outside and close).
+  // Closing on the way to a lead's page: focus mustn't jump back to "Add lead" on the board being left.
   const toLead = useRef(false);
   const openLead = (id: string) => {
     toLead.current = true;
     setOpen(false);
-    router.push(`/leads/${id}`, { scroll: false });
+    router.push(`/leads/${id}`);
   };
 
   function submit(form: FormData) {

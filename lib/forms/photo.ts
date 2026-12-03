@@ -31,8 +31,12 @@ export function stripMetadata(bytes: Uint8Array): { bytes: Uint8Array; type: Pho
 
 // ---- JPEG ------------------------------------------------------------------------------------
 
-/** Kept before the image data: APP0 (JFIF), APP2 (ICC colour profile), APP14 (Adobe colour), tables, frame. */
+/**
+ * Kept before the image data: APP0 (JFIF), APP2 only as an ICC colour profile (APP2 also carries
+ * MPF, a second embedded picture with its own EXIF), APP14 (Adobe colour), tables, frame.
+ */
 const DROP_JPEG = new Set([0xe1, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xef, 0xfe]);
+const isIcc = (seg: Uint8Array) => ascii(seg, 4, 12) === "ICC_PROFILE\0";
 
 function stripJpeg(b: Uint8Array): Uint8Array {
   const out: Uint8Array[] = [b.subarray(0, 2)];
@@ -49,8 +53,7 @@ function stripJpeg(b: Uint8Array): Uint8Array {
     }
     if (marker === 0xda || marker === 0xd9) {
       if (orientation && orientation !== 1 && !wroteExif) out.push(minimalExif(orientation));
-      out.push(b.subarray(i)); // start of scan (or end): the image data, kept as it is
-      return concat(out);
+      return concat([...out, ...imageData(b, i)]);
     }
     if (marker >= 0xd0 && marker <= 0xd7) throw new PhotoError("A damaged JPEG.");
     if (i + 4 > b.length) throw new PhotoError("A damaged JPEG.");
@@ -58,7 +61,7 @@ function stripJpeg(b: Uint8Array): Uint8Array {
     if (len < 2 || i + 2 + len > b.length) throw new PhotoError("A damaged JPEG.");
     const seg = b.subarray(i, i + 2 + len);
     if (marker === 0xe1 && ascii(seg, 4, 6) === "Exif\0\0") orientation ??= readOrientation(seg.subarray(10));
-    if (!DROP_JPEG.has(marker)) {
+    if (!DROP_JPEG.has(marker) && (marker !== 0xe2 || isIcc(seg))) {
       // The orientation goes right after JFIF (APP0), where EXIF readers look for it.
       if (marker !== 0xe0 && !wroteExif && orientation && orientation !== 1) {
         out.push(minimalExif(orientation));
@@ -69,6 +72,46 @@ function stripJpeg(b: Uint8Array): Uint8Array {
     i += 2 + len;
   }
   throw new PhotoError("A damaged JPEG.");
+}
+
+/**
+ * From the first scan to the end of the image: the scans and the tables between them (a progressive
+ * JPEG has several), never a metadata segment slipped between them, and nothing after the end
+ * marker (where files can hide whole other files).
+ */
+function imageData(b: Uint8Array, start: number): Uint8Array[] {
+  const out: Uint8Array[] = [];
+  const damaged = () => new PhotoError("A damaged JPEG.");
+  let j = start;
+  for (;;) {
+    const m = b[j + 1];
+    if (m === 0xd9) {
+      out.push(b.subarray(j, j + 2));
+      return out;
+    }
+    if (j + 4 > b.length) throw damaged();
+    const len = (b[j + 2] << 8) | b[j + 3];
+    if (len < 2 || j + 2 + len > b.length) throw damaged();
+    let end = j + 2 + len;
+    if (m === 0xda) {
+      // The entropy-coded data runs to the next marker: FF 00 is a stuffed byte, FF D0–D7 a restart.
+      while (end < b.length) {
+        if (b[end] !== 0xff) end++;
+        else if (b[end + 1] === 0x00 || (b[end + 1] >= 0xd0 && b[end + 1] <= 0xd7)) end += 2;
+        else if (b[end + 1] === 0xff) end++;
+        else break;
+      }
+      if (end >= b.length) {
+        // No end marker (a cut-off file): keep what's there and close it.
+        out.push(b.subarray(j), Uint8Array.from([0xff, 0xd9]));
+        return out;
+      }
+    }
+    const metadata = (m >= 0xe0 && m <= 0xef) || m === 0xfe;
+    if (!metadata) out.push(b.subarray(j, end));
+    j = end;
+    if (b[j] !== 0xff) throw damaged();
+  }
 }
 
 /** Orientation (1–8) from a TIFF block, or null. */

@@ -6,6 +6,7 @@
  * A message sent "now" is sent before the action answers, so the page shows how it went.
  */
 import { refresh } from "next/cache";
+import { isManager } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { leadsUser, parse, run } from "@/lib/leads/action-kit";
@@ -83,6 +84,13 @@ export async function addLeadTag(input: unknown) {
 export async function removeLeadTag(input: unknown) {
   return run(S.RemoveTag, input, m.removeTag);
 }
+/** Anyone on the team may stop emails or texts; only Marcel or OpsLabs may allow them again. */
 export async function setLeadOptOut(input: unknown) {
-  return run(S.SetOptOut, input, m.setOptOut);
+  const user = await leadsUser();
+  const parsed = parse(S.SetOptOut, input);
+  if (!parsed.ok) return parsed;
+  if (!parsed.data.optedOut && !isManager(user)) return { ok: false as const, error: "Only Marcel or OpsLabs can let them get messages again." };
+  const r = await m.setOptOut(await getDb(), user.id, parsed.data);
+  refresh();
+  return r;
 }

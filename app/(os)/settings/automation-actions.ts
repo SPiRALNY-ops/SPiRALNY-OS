@@ -13,6 +13,7 @@ import { dryRun, type DryRun } from "@/lib/automations/dry-run";
 import { catchUpMeetings, setMode } from "@/lib/automations/engine";
 import { definitionProblems } from "@/lib/automations/validate";
 import { env } from "@/lib/env";
+import { formatPhone } from "@/lib/leads/format";
 import { stageLabel, type Stage } from "@/lib/leads/types";
 import { appUrl } from "@/lib/messaging/server";
 import { parse } from "@/lib/leads/action-kit";
@@ -98,7 +99,7 @@ export async function findLeadsAction(input: unknown): Promise<ActionResult<{ le
   );
   return {
     ok: true,
-    leads: rows.map((r) => ({ id: r.id, name: r.full_name ?? r.email ?? r.phone ?? "Unnamed lead", detail: [r.email, r.phone, stageLabel(r.stage as Stage)].filter(Boolean).join(", ") })),
+    leads: rows.map((r) => ({ id: r.id, name: r.full_name ?? r.email ?? r.phone ?? "Unnamed lead", detail: [r.email, r.phone ? formatPhone(r.phone) : null, stageLabel(r.stage as Stage)].filter(Boolean).join(", ") })),
   };
 }
 

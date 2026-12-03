@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { FORM_KINDS } from "@/lib/forms/definition";
 import type { FormSummary } from "@/lib/forms/store";
 import { Panel, Section } from "./section";
@@ -24,7 +24,7 @@ export function FormsSection({ forms }: { forms: FormSummary[] }) {
           {forms.map((f) => (
             <li
               key={f.slug}
-              className="group relative grid items-center gap-x-6 gap-y-1 border-b px-5 py-4 transition-colors last:rounded-b-2xl last:border-b-0 first:rounded-t-2xl hover:bg-muted/40 sm:grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_8rem_auto]"
+              className="group relative grid items-center gap-x-6 gap-y-1 border-b px-5 py-4 transition-colors last:rounded-b-2xl last:border-b-0 first:rounded-t-2xl hover:bg-muted/40 sm:grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_8rem_1rem]"
             >
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold">
@@ -35,9 +35,13 @@ export function FormsSection({ forms }: { forms: FormSummary[] }) {
                     {f.name}
                   </Link>
                 </h3>
+                {/* What kind of form (unless its name says so); on narrower screens, its use and state too. */}
                 <p className="mt-0.5 text-[13px] text-muted-foreground">
-                  {FORM_KINDS[f.kind]}
-                  <span className="lg:hidden">. {sentCounts(f)}</span>
+                  {FORM_KINDS[f.kind] !== f.name && <span>{FORM_KINDS[f.kind]}. </span>}
+                  <span className="lg:hidden">
+                    {sentCounts(f)}
+                    {f.status === "paused" && <span className="font-semibold text-foreground"> Paused.</span>}
+                  </span>
                 </p>
               </div>
               <p className="hidden text-[13px] text-muted-foreground lg:block">{sentCounts(f)}</p>
@@ -48,10 +52,7 @@ export function FormsSection({ forms }: { forms: FormSummary[] }) {
                   <span className="text-[13px] text-muted-foreground">Taking answers</span>
                 )}
               </p>
-              <span aria-hidden className="hidden items-center gap-1 text-sm font-semibold text-muted-foreground group-hover:text-foreground sm:inline-flex">
-                {f.kind === "welcome" ? "Questions and links" : "Questions and embed code"}
-                <ArrowRight className="size-3.5" />
-              </span>
+              <ChevronRight aria-hidden className="hidden size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 sm:block" />
             </li>
           ))}
         </ul>

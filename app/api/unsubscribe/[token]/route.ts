@@ -2,6 +2,7 @@ import { parseKey } from "@/lib/crypto";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { unsubscribe } from "@/lib/messaging/optout";
+import { readForm } from "@/lib/request-body";
 
 /**
  * Unsubscribe, by POST only (a link checker or preview that opens a GET must never unsubscribe
@@ -19,8 +20,9 @@ export async function POST(request: Request, ctx: RouteContext<"/api/unsubscribe
     return new Response("Unsubscribe isn't available right now.", { status: 503 });
   }
   const result = await unsubscribe(await getDb(), token, key);
-  const form = await request.formData().catch(() => null);
-  if (form?.get("from") === "page") {
+  // Only a word or two is ever sent ("List-Unsubscribe=One-Click", or from=page).
+  const form = await readForm(request, 4 * 1024);
+  if (form instanceof FormData && form.get("from") === "page") {
     // APP_URL, not the address this server saw: behind Railway's proxy that's an internal one.
     const back = new URL(`/u/${encodeURIComponent(token)}`, env().APP_URL ?? request.url);
     back.searchParams.set("done", result.status === "invalid" ? "invalid" : "1");

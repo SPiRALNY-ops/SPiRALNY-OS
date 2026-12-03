@@ -20,12 +20,12 @@ export async function UserMenu() {
   // The second line says who this is: the role, or the email when the name already says the role.
   const detail = user ? (user.name && user.name !== ROLE_LABEL[user.role] ? ROLE_LABEL[user.role] : user.email) : null;
   return (
-    <div className="flex items-center gap-2.5">
+    <div className="flex items-center gap-2.5 lg:rail:flex-col lg:rail:gap-1">
       {/* Charcoal on orange is 4.7:1, so the initials stay readable. */}
       <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full bg-brand text-xs font-bold text-[#252526]">
         {initials(name)}
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 lg:rail:sr-only">
         <p className="truncate text-sm font-medium text-sidebar-foreground">{name}</p>
         {detail && (
           <p className="truncate text-xs text-sidebar-muted" title={detail}>

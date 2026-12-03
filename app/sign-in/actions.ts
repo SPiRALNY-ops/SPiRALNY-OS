@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { safeNext } from "@/lib/auth/next-path";
 import { query } from "@/lib/db";
 import { supabaseAuthConfigured } from "@/lib/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -13,15 +14,6 @@ const credentials = z.object({
   password: z.string().min(1, "Enter your password."),
   next: z.string().optional(),
 });
-
-/**
- * Only same-site paths are allowed after sign-in. With none asked for: Marcel and OpsLabs land on
- * Analytics, the team on Leads (Analytics is Marcel's).
- */
-function safeNext(next: string | undefined, role?: string): string {
-  if (next && next.startsWith("/") && !next.startsWith("//") && next !== "/") return next;
-  return role === "team" ? "/leads" : "/analytics";
-}
 
 export async function signIn(_prev: SignInState, formData: FormData): Promise<SignInState> {
   const parsed = credentials.safeParse({

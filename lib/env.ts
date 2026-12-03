@@ -29,7 +29,7 @@ const schema = z.object({
   // Shared secret the Railway cron service sends to /api/cron/sync.
   CRON_SECRET: optionalString,
 
-  // Google (OAuth app in the outreachify.io Workspace, signed in as admin@outreachify.io).
+  // Google (OAuth app in the outreachify.io Workspace, signed in as GOOGLE_ACCOUNT_EMAIL).
   GOOGLE_CLIENT_ID: optionalString,
   GOOGLE_CLIENT_SECRET: optionalString,
   // The only Google account allowed to connect. Whatever it can read, Spiral OS can read.
@@ -41,6 +41,9 @@ const schema = z.object({
   LEAD_SHEET_ID: optionalString,
   // Gmail search that finds the WPForms "Spiral OS" notifications.
   GMAIL_FORMS_QUERY: z.string().default('subject:"Spiral OS entry"'),
+  // Who may send those notifications (domains or exact addresses, comma-separated). An entry only
+  // adds or moves a lead, or starts an automation, when Gmail confirms it came from one of these.
+  FORM_EMAIL_SENDERS: z.string().default("spiralny.com"),
 
   // Instantly API v2 key (scope all:read).
   INSTANTLY_API_KEY: optionalString,

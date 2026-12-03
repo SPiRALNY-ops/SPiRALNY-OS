@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { FIELD_KINDS, type FieldDef, type FieldKind } from "@/lib/leads/custom-fields";
-import { fieldLabel, hint, Section } from "./section";
+import { fieldLabel, hint, Panel, Section } from "./section";
 
 const kindLabel = (k: FieldKind) => FIELD_KINDS.find((x) => x.key === k)!.label;
 const toLines = (options: string[]) => options.join("\n");
@@ -41,18 +41,20 @@ export function FieldsSection({ fields, canEdit }: { fields: FieldDef[]; canEdit
       {active.length === 0 ? (
         <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No extra fields yet.</p>
       ) : (
-        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4">
-          {active.map((f) => (
-            <FieldRow key={f.key} field={f} canEdit={canEdit} />
-          ))}
-        </ul>
+        <Panel>
+          <ul className="divide-y">
+            {active.map((f) => (
+              <FieldRow key={f.key} field={f} canEdit={canEdit} />
+            ))}
+          </ul>
+        </Panel>
       )}
       {hidden.length > 0 && (
         <div className="flex flex-col gap-2">
           <h3 className="text-sm font-semibold text-muted-foreground">Hidden fields</h3>
-          <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4">
+          <ul className="divide-y rounded-2xl border border-dashed">
             {hidden.map((f) => (
-              <li key={f.key} className="flex min-h-14 flex-wrap items-center gap-3 rounded-xl border border-dashed px-4 py-2.5 text-sm">
+              <li key={f.key} className="flex min-h-12 flex-wrap items-center gap-3 px-5 py-2 text-sm">
                 <span className="min-w-0 flex-1 text-muted-foreground">
                   {f.label}, {kindLabel(f.kind).toLowerCase()}
                 </span>
@@ -77,7 +79,7 @@ function FieldRow({ field, canEdit }: { field: FieldDef; canEdit: boolean }) {
   const { pending, run } = useLeadAction();
   if (editing) {
     return (
-      <li className="col-span-full rounded-xl border bg-card px-4 py-3">
+      <li className="px-5 py-3">
         <form
           className="flex flex-col gap-3"
           onSubmit={(e) => {
@@ -109,16 +111,16 @@ function FieldRow({ field, canEdit }: { field: FieldDef; canEdit: boolean }) {
     );
   }
   return (
-    <li className="flex min-h-14 flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-2.5 text-sm">
-      <span className="min-w-0 flex-1">
-        <span className="font-semibold">{field.label}</span>
-        <span className="block text-xs text-muted-foreground">
-          {kindLabel(field.kind)}
-          {field.kind === "select" ? `: ${field.options.join(", ")}` : ""}
-        </span>
+    <li className="group/row grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-0.5 px-5 py-2 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto]">
+      <span className="min-w-0 truncate font-semibold" title={field.label}>
+        {field.label}
+      </span>
+      <span className="min-w-0 truncate text-[13px] text-muted-foreground max-md:col-start-1 max-md:row-start-2">
+        {kindLabel(field.kind)}
+        {field.kind === "select" ? `: ${field.options.join(", ")}` : ""}
       </span>
       {canEdit && (
-        <span className="flex items-center gap-1">
+        <span className="flex items-center gap-1 transition-opacity focus-within:opacity-100 max-md:col-start-2 max-md:row-span-2 max-md:row-start-1 [@media(hover:hover)]:md:opacity-0 [@media(hover:hover)]:md:group-hover/row:opacity-100 [@media(hover:hover)]:md:focus-within:opacity-100">
           <Button type="button" size="icon-sm" variant="ghost" aria-label={`Edit ${field.label}`} onClick={() => setEditing(true)}>
             <Pencil aria-hidden />
           </Button>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 
 export type SegmentedOption<K extends string> = {
@@ -14,7 +15,8 @@ export type SegmentedOption<K extends string> = {
 
 /**
  * One choice out of a few, side by side: Board or List, Text or Email, Off / Test / On. A radio group
- * (arrow keys move between choices), drawn the same everywhere.
+ * (arrow keys move between choices), drawn the same everywhere. With `manual`, arrow keys only move the
+ * focus and Enter or Space chooses: for choices with consequences (an automation's Off / Test / On).
  */
 export function Segmented<K extends string>({
   label,
@@ -23,6 +25,7 @@ export function Segmented<K extends string>({
   onChange,
   size = "md",
   disabled = false,
+  manual = false,
   className,
 }: {
   label: string;
@@ -32,9 +35,15 @@ export function Segmented<K extends string>({
   size?: "sm" | "md";
   /** The whole control (someone who can see but not change it, or while saving). */
   disabled?: boolean;
+  /** Arrow keys move the focus only; Enter or Space chooses. */
+  manual?: boolean;
   className?: string;
 }) {
   const enabled = disabled ? [] : options.filter((o) => !o.disabled);
+  const has = (k: K | null | undefined): k is K => k != null && enabled.some((o) => o.key === k);
+  // Where Tab lands: the option being moved to, else the chosen one, else (it can't be chosen now) the first that can.
+  const [focusKey, setFocusKey] = useState<K | null>(null);
+  const tabKey = has(focusKey) ? focusKey : has(value) ? value : enabled[0]?.key;
   const step = (from: K, by: number) => {
     const i = enabled.findIndex((o) => o.key === from);
     return enabled[(i + by + enabled.length) % enabled.length]?.key ?? from;
@@ -50,9 +59,15 @@ export function Segmented<K extends string>({
         const by = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
         if (!by) return;
         e.preventDefault();
-        const next = step(value, by);
-        onChange(next);
+        // Step from the option that has the focus (not the saved choice, which may not have changed yet).
+        const at = (e.target as HTMLElement).closest("[data-key]")?.getAttribute("data-key") as K | null;
+        const next = step(has(at) ? at : (tabKey ?? value), by);
+        setFocusKey(next);
+        if (!manual && next !== value) onChange(next);
         (e.currentTarget.querySelector(`[data-key="${next}"]`) as HTMLElement | null)?.focus();
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusKey(null);
       }}
     >
       {options.map((o) => {
@@ -67,7 +82,8 @@ export function Segmented<K extends string>({
             aria-label={o.ariaLabel}
             title={o.reason}
             disabled={disabled || o.disabled}
-            tabIndex={selected ? 0 : -1}
+            tabIndex={o.key === tabKey ? 0 : -1}
+            onFocus={() => setFocusKey(o.key)}
             onClick={() => !selected && onChange(o.key)}
             className={cn(
               "inline-flex items-center justify-center gap-1.5 rounded-full font-medium whitespace-nowrap transition-colors",

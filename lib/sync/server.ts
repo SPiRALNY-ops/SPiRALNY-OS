@@ -19,6 +19,7 @@ export function syncConfigFromEnv(): SyncConfig {
     gscSiteUrl: e.GSC_SITE_URL,
     leadSheetId: e.LEAD_SHEET_ID,
     gmailQuery: e.GMAIL_FORMS_QUERY,
+    formSenders: e.FORM_EMAIL_SENDERS.split(",").map((s) => s.trim()).filter(Boolean),
     instantlyApiKey: e.INSTANTLY_API_KEY,
   };
 }
@@ -136,6 +137,8 @@ export type LastRun = {
 export type ConnectionsStatus = {
   google: GoogleConnection | null;
   googleClientConfigured: boolean;
+  /** The one Google account allowed to connect (GOOGLE_ACCOUNT_EMAIL), when set. */
+  googleAccount: string | null;
   running: boolean;
   sources: { key: SyncSource; readiness: Readiness; lastRun: LastRun | null }[];
 };
@@ -161,6 +164,7 @@ export async function getConnectionsStatus(): Promise<ConnectionsStatus> {
   return {
     google,
     googleClientConfigured: Boolean(config.google && config.encryptionKey),
+    googleAccount: env().GOOGLE_ACCOUNT_EMAIL ?? null,
     running: isSyncRunning() || runs.some((r) => r.status === "running"),
     sources: SYNC_ORDER.map((key) => {
       const r = bySource.get(key);

@@ -14,7 +14,7 @@ import { daysInLabel, formatPhone, initials } from "@/lib/leads/format";
 import { STAGES, type LeadCard, type Stage } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
 import { markOpened } from "./board-memory";
-import { STAGE_COLORS } from "./stage-series";
+import { STAGE_MARKS } from "./stage-series";
 
 /** When the last drag ended: the click that follows a drop must not also open the lead. */
 export const dragGuard = { endedAt: 0 };
@@ -47,7 +47,7 @@ export function LastMessageLine({ card, className }: { card: LeadCard; className
       <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="sr-only">{m.channel === "call" ? "Call" : m.channel === "sms" ? "Text" : "Email"}:</span>
       <span className={cn("min-w-0 truncate", unread && "font-medium")}>
-        {m.direction === "out" && m.channel !== "call" && "You: "}
+        {m.by && `${m.by}: `}
         {m.text}
       </span>
     </p>
@@ -75,7 +75,7 @@ export function MoveMenu({ card, onMove, className }: { card: LeadCard; onMove: 
         <DropdownMenuSeparator />
         {STAGES.filter((s) => s.key !== card.stage).map((s) => (
           <DropdownMenuItem key={s.key} onSelect={() => onMove(s.key)}>
-            <span aria-hidden className="size-2.5 rounded-[3px]" style={{ background: STAGE_COLORS[s.key] ?? "transparent" }} />
+            <span aria-hidden className="size-2.5 rounded-full" style={{ background: STAGE_MARKS[s.key] }} />
             {s.label}
           </DropdownMenuItem>
         ))}
@@ -147,11 +147,14 @@ export function LeadCardView({
           </span>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
-          {/* How long in this stage; left out on a narrow card, where the name needs the room. */}
-          <span title={`In ${STAGES.find((s) => s.key === card.stage)?.label} since ${card.stageChangedLabel}`} className="text-xs text-muted-foreground @max-[17rem]:sr-only">
-            <span className="sr-only">In this stage: </span>
-            {card.daysInStage <= 0 ? "Today" : daysInLabel(card.daysInStage)}
-          </span>
+          {/* How long in this stage (when that's known: not from HighLevel's import alone); left out
+              on a narrow card, where the name needs the room. */}
+          {card.stageKnown && (
+            <span title={`In ${STAGES.find((s) => s.key === card.stage)?.label} since ${card.stageChangedLabel}`} className="text-xs text-muted-foreground @max-[17rem]:sr-only">
+              <span className="sr-only">In this stage: </span>
+              {card.daysInStage <= 0 ? "Today" : daysInLabel(card.daysInStage)}
+            </span>
+          )}
           {card.assigned && <Assignee name={card.assigned.name} />}
           {/* Above the link's full-card tap area. With a mouse it appears over the corner on hover or
               focus (taking no room otherwise); on a touch screen it's always there. */}

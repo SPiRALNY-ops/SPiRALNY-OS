@@ -1,6 +1,6 @@
 /**
  * Gmail API v1 (read only): find the WPForms "Spiral OS entry" notifications
- * in admin@outreachify.io and read their text.
+ * in the connected Google account (GOOGLE_ACCOUNT_EMAIL) and read their text.
  * Shapes from https://gmail.googleapis.com/$discovery/rest?version=v1.
  */
 import { requestJson, type Fetch } from "./http";
@@ -81,9 +81,16 @@ function decodeEntities(s: string): string {
   });
 }
 
-export type ReadableMessage = { id: string; subject: string; receivedAt: Date; text: string };
+export type ReadableMessage = {
+  id: string;
+  subject: string;
+  receivedAt: Date;
+  text: string;
+  /** The message's own headers, in order (Gmail's Authentication-Results first): see mail-auth.ts. */
+  headers: { name: string; value: string }[];
+};
 
-/** Subject, received time and plain text (text/plain preferred, else the HTML part converted). */
+/** Subject, received time, headers and plain text (text/plain preferred, else the HTML part converted). */
 export function readMessage(message: GmailMessage): ReadableMessage {
   const headers = message.payload?.headers ?? [];
   const subject = headers.find((h) => h.name.toLowerCase() === "subject")?.value ?? "";
@@ -95,5 +102,6 @@ export function readMessage(message: GmailMessage): ReadableMessage {
     subject,
     receivedAt: new Date(Number(message.internalDate ?? Date.now())),
     text: text.replace(/\r\n/g, "\n"),
+    headers,
   };
 }

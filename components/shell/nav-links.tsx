@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -18,6 +18,7 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { TOOLS, type ToolIcon } from "@/lib/tools";
 
@@ -62,18 +63,21 @@ export function NavList({
   const live = TOOLS.filter((t) => t.live);
   const later = TOOLS.filter((t) => !t.live);
   const onLater = later.some((t) => isAt(pathname, `/${t.slug}`));
-  const [openLater, setOpenLater] = useState(false);
-  const showLater = openLater || onLater;
+  // Open on its own while one of them is the page; folding it is always the viewer's choice.
+  const [openLater, setOpenLater] = useState<boolean | null>(null);
+  const showLater = openLater ?? onLater;
+  // The sidebar and the phone menu both render this list: each needs its own id.
+  const laterId = useId();
 
   return (
     <nav aria-label="Spiral OS tools" className="flex h-full flex-col gap-0.5">
       {live.map((tool) => {
         const n = counts?.[tool.slug] ?? 0;
         return (
-          <NavItem key={tool.slug} href={`/${tool.slug}`} icon={ICONS[tool.icon]} active={isAt(pathname, `/${tool.slug}`)} onNavigate={onNavigate}>
-            <span className="truncate">{tool.name}</span>
+          <NavItem key={tool.slug} name={tool.name} href={`/${tool.slug}`} icon={ICONS[tool.icon]} active={isAt(pathname, `/${tool.slug}`)} onNavigate={onNavigate}>
+            <span className="truncate lg:rail:sr-only">{tool.name}</span>
             {n > 0 && (
-              <span className="ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 text-xs font-bold text-[#252526] tabular">
+              <span className="ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 text-xs font-bold text-[#252526] tabular lg:rail:absolute lg:rail:top-0.5 lg:rail:right-0.5 lg:rail:h-4 lg:rail:min-w-4 lg:rail:px-1 lg:rail:text-[10px]">
                 {n}
                 <span className="sr-only"> {n === 1 ? "unread reply" : "unread replies"}</span>
               </span>
@@ -85,24 +89,25 @@ export function NavList({
       <button
         type="button"
         aria-expanded={showLater}
-        aria-controls="nav-later"
-        onClick={() => setOpenLater((v) => !v)}
-        className="mt-5 flex min-h-9 items-center gap-2 rounded-lg px-3 text-left text-xs font-medium text-sidebar-muted transition-colors hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        aria-controls={laterId}
+        onClick={() => setOpenLater(!showLater)}
+        title="Coming soon"
+        className="mt-5 flex min-h-9 items-center gap-2 rounded-lg px-3 text-left text-xs font-medium text-sidebar-muted transition-colors hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:rail:justify-center lg:rail:px-0"
       >
         <ChevronRight aria-hidden className={cn("size-3.5 transition-transform", showLater && "rotate-90")} />
-        Coming soon
+        <span className="lg:rail:sr-only">Coming soon</span>
       </button>
-      <div id="nav-later" hidden={!showLater} className="flex flex-col gap-0.5">
+      <div id={laterId} hidden={!showLater} className="flex flex-col gap-0.5">
         {later.map((tool) => (
-          <NavItem key={tool.slug} href={`/${tool.slug}`} icon={ICONS[tool.icon]} active={isAt(pathname, `/${tool.slug}`)} onNavigate={onNavigate} muted>
-            <span className="truncate">{tool.name}</span>
+          <NavItem key={tool.slug} name={tool.name} href={`/${tool.slug}`} icon={ICONS[tool.icon]} active={isAt(pathname, `/${tool.slug}`)} onNavigate={onNavigate} muted>
+            <span className="truncate lg:rail:sr-only">{tool.name}</span>
           </NavItem>
         ))}
       </div>
 
       <div className="mt-auto pt-4">
-        <NavItem href={settingsHref} icon={Settings} active={isAt(pathname, "/settings")} onNavigate={onNavigate}>
-          Settings
+        <NavItem name="Settings" href={settingsHref} icon={Settings} active={isAt(pathname, "/settings")} onNavigate={onNavigate}>
+          <span className="lg:rail:sr-only">Settings</span>
         </NavItem>
       </div>
     </nav>
@@ -110,6 +115,7 @@ export function NavList({
 }
 
 function NavItem({
+  name,
   href,
   icon: Icon,
   active,
@@ -117,6 +123,8 @@ function NavItem({
   onNavigate,
   children,
 }: {
+  /** Shown as a tooltip when the sidebar is folded to icons. */
+  name: string;
   href: string;
   icon: LucideIcon;
   active: boolean;
@@ -125,12 +133,14 @@ function NavItem({
   children: React.ReactNode;
 }) {
   return (
+    <Tooltip>
+      <TooltipTrigger asChild>
     <Link
       href={href}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "relative flex min-h-10 items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
+        "relative flex min-h-10 items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors lg:rail:justify-center lg:rail:px-0",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
         active
           ? "bg-sidebar-accent font-semibold text-sidebar-accent-foreground"
@@ -143,5 +153,11 @@ function NavItem({
       <Icon aria-hidden className={cn("size-[18px] shrink-0", active && "text-brand")} />
       {children}
     </Link>
+      </TooltipTrigger>
+      {/* Only when folded: with the labels showing it would just repeat them. */}
+      <TooltipContent side="right" className="hidden lg:rail:inline-flex" aria-hidden>
+        {name}
+      </TooltipContent>
+    </Tooltip>
   );
 }

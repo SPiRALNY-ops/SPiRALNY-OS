@@ -39,6 +39,22 @@ const CONFIG: SyncConfig = {
 const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64url");
 const at = (iso: string) => String(Date.parse(iso));
 
+/** What Gmail puts on a notification that really came from Spiral NY's website. */
+const FROM_SITE = [
+  {
+    name: "Authentication-Results",
+    value:
+      "mx.google.com;\r\n       dkim=pass header.i=@spiralny.com header.s=google header.b=AbCd;\r\n       spf=pass (google.com: domain of wordpress@spiralny.com designates 209.85.220.41 as permitted sender) smtp.mailfrom=wordpress@spiralny.com;\r\n       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=spiralny.com",
+  },
+  { name: "From", value: "SPiRALNY <wordpress@spiralny.com>" },
+];
+/** Someone else's email made to look like one: Gmail's own verdict fails; their forged one is lower down. */
+const SPOOFED = [
+  { name: "Authentication-Results", value: "mx.google.com; spf=softfail smtp.mailfrom=x@mailer.example; dmarc=fail (p=NONE) header.from=spiralny.com" },
+  { name: "From", value: "SPiRALNY <wordpress@spiralny.com>" },
+  { name: "Authentication-Results", value: "mx.google.com; dmarc=pass header.from=spiralny.com" },
+];
+
 /** Gmail messages keyed by id. */
 const MESSAGES: Record<string, object> = {
   m1: {
@@ -46,7 +62,7 @@ const MESSAGES: Record<string, object> = {
     internalDate: at("2026-11-10T15:00:00Z"),
     payload: {
       mimeType: "multipart/alternative",
-      headers: [{ name: "Subject", value: "Spiral OS entry: complete" }],
+      headers: [...FROM_SITE, { name: "Subject", value: "Spiral OS entry: complete" }],
       parts: [{ mimeType: "text/plain", body: { data: b64(COMPLETE_TEXT) } }],
     },
   },
@@ -55,7 +71,7 @@ const MESSAGES: Record<string, object> = {
     internalDate: at("2026-11-12T18:30:00Z"),
     payload: {
       mimeType: "text/html",
-      headers: [{ name: "Subject", value: "Spiral OS entry: abandoned" }],
+      headers: [...FROM_SITE, { name: "Subject", value: "Spiral OS entry: abandoned" }],
       body: { data: b64(ABANDONED_HTML) },
     },
   },
@@ -64,8 +80,8 @@ const MESSAGES: Record<string, object> = {
     internalDate: at("2026-11-14T10:00:00Z"),
     payload: {
       mimeType: "text/plain",
-      headers: [{ name: "Subject", value: "Spiral OS entry: abandoned" }],
-      body: { data: b64(COMPLETE_TEXT.replace("Type: complete", "Type: abandoned").replace("jane@example.com", "admin@outreachify.io")) },
+      headers: [...FROM_SITE, { name: "Subject", value: "Spiral OS entry: abandoned" }],
+      body: { data: b64(COMPLETE_TEXT.replace("Type: complete", "Type: abandoned").replace("jane@example.com", "test@outreachify.io")) },
     },
   },
   // A new lead who arrives between daily syncs (the every-minute forms check).
@@ -74,8 +90,27 @@ const MESSAGES: Record<string, object> = {
     internalDate: at("2026-11-19T16:00:00Z"),
     payload: {
       mimeType: "text/plain",
-      headers: [{ name: "Subject", value: "Spiral OS entry: abandoned" }],
+      headers: [...FROM_SITE, { name: "Subject", value: "Spiral OS entry: abandoned" }],
       body: { data: b64(COMPLETE_TEXT.replace("Type: complete", "Type: abandoned").replace("jane@example.com", "nia@example.com")) },
+    },
+  },
+  // Forged: a "complete" sign-up for Bob (a real lead) and a stranger, from someone else's server.
+  m7: {
+    id: "m7",
+    internalDate: at("2026-11-19T17:00:00Z"),
+    payload: {
+      mimeType: "text/plain",
+      headers: [...SPOOFED, { name: "Subject", value: "Spiral OS entry: complete" }],
+      body: { data: b64(COMPLETE_TEXT.replace("jane@example.com", "bob@example.com")) },
+    },
+  },
+  m8: {
+    id: "m8",
+    internalDate: at("2026-11-19T17:05:00Z"),
+    payload: {
+      mimeType: "text/plain",
+      headers: [{ name: "From", value: "wordpress@spiralny.com" }, { name: "Subject", value: "Spiral OS entry: abandoned" }],
+      body: { data: b64(COMPLETE_TEXT.replace("Type: complete", "Type: abandoned").replace("jane@example.com", "eve@example.com")) },
     },
   },
   m3: {
@@ -226,7 +261,7 @@ describe("daily sync", () => {
 
   const connectGoogle = () =>
     saveGoogleConnection(db, parseKey(HEX_KEY), {
-      accountEmail: "admin@outreachify.io",
+      accountEmail: "google@opslabs.example",
       refreshToken: "1//test-refresh",
       scopes: ALL_GOOGLE_SCOPES,
       connectedBy: "dev@localhost",
@@ -258,7 +293,7 @@ describe("daily sync", () => {
       ["ga4", "success"],
     ]);
 
-    // Form entries: two parsed, the reply ignored, our own test (admin@outreachify.io) skipped.
+    // Form entries: two parsed, the reply ignored, our own test (an outreachify.io address) skipped.
     expect(results[0].message).toMatch(/1 OpsLabs test entry was skipped/);
     const entries = await db.query<{ entry_type: string; email: string; amount_cents: number | null }>(
       "select entry_type, email, amount_cents from spiral.form_entries order by received_at",
@@ -379,6 +414,41 @@ describe("daily sync", () => {
     const lease = await acquireLease(db); // a daily sync is running
     expect(await check()).toEqual({ status: "busy" });
     await releaseLease(db, lease!);
+  });
+
+  it("a sign-up starts automations with its plan and the page it was filled on", async () => {
+    await connectGoogle();
+    await sync();
+    const rows = await db.query<{ data: { formKind: string; entryType: string; plan: string | null; pageUrl?: string } }>(
+      "select data from spiral.automation_events where type = 'form.submitted' order by id",
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    for (const { data } of rows) expect(data).toMatchObject({ formKind: "signup", entryType: expect.stringMatching(/^(complete|abandoned)$/) });
+    // The entries' own page addresses come along ("pick up where you left off" links back there).
+    const pages = (await db.query<{ page_url: string | null }>("select page_url from spiral.form_entries where person_id is not null")).map((r) => r.page_url).filter(Boolean);
+    expect(pages.length).toBeGreaterThan(0);
+    expect(rows.map((r) => r.data.pageUrl).filter(Boolean)).toEqual(expect.arrayContaining(pages));
+  });
+
+  it("counts an entry Gmail can't confirm came from the website in Analytics only, never in Leads", async () => {
+    await connectGoogle();
+    await sync();
+    const events = async () => (await db.query("select id from spiral.automation_events")).length;
+    const before = { people: (await db.query("select id from spiral.people")).length, events: await events() };
+    world.gmailIds = [...world.gmailIds, "m7", "m8"];
+    const results = await runSync({ db, fetch: fakeApis(world), today: TODAY, config: CONFIG }, ["forms"]);
+    expect(results[0].message).toMatch(/2 entries came from a sender Gmail couldn't confirm/);
+    expect(
+      await db.query("select gmail_message_id as id, person_id, sender, sender_verified from spiral.form_entries where gmail_message_id in ('m1', 'm7', 'm8') order by 1"),
+    ).toEqual([
+      { id: "m1", person_id: expect.any(String), sender: "wordpress@spiralny.com", sender_verified: true },
+      { id: "m7", person_id: null, sender: "wordpress@spiralny.com", sender_verified: false },
+      { id: "m8", person_id: null, sender: "wordpress@spiralny.com", sender_verified: false },
+    ]);
+    // Bob isn't moved to Signed, Eve isn't added, and nothing can start an automation.
+    expect(await db.query("select stage from spiral.people where email = 'bob@example.com'")).toEqual([{ stage: "new" }]);
+    expect(await db.query("select id from spiral.people")).toHaveLength(before.people);
+    expect(await events()).toBe(before.events);
   });
 
   it("never overwrites a source the team set by hand in Leads", async () => {

@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { LeadRecordView, NotInLeads } from "@/components/leads/record/record-view";
 import { RecordSkeleton } from "@/components/leads/record/record-skeleton";
-import { canSee, requireUser } from "@/lib/auth/session";
+import { canSee, isManager, requireUser } from "@/lib/auth/session";
 import { leadIdFrom } from "@/lib/leads/params";
 
 export const metadata: Metadata = { title: "Lead" };
@@ -23,5 +23,5 @@ async function FullRecord({ params }: { params: Promise<{ id: string }> }) {
   if (!canSee(user, "leads")) return <NotInLeads />;
   const id = leadIdFrom((await params).id);
   if (!id) return <NotInLeads />;
-  return <LeadRecordView id={id} viewerId={user.id} />;
+  return <LeadRecordView id={id} viewerId={user.id} manager={isManager(user)} />;
 }

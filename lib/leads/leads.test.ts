@@ -97,6 +97,9 @@ describe("migration 0010", () => {
       "0.9",
       "1",
       "Premium 90%",
+      "Platinum No Commission Splits - $498.16",
+      "Premium Package",
+      "Referral Licensed Agent Package & Park your License Agent Package",
       "Unknown",
       "",
     ];
@@ -105,7 +108,10 @@ describe("migration 0010", () => {
       expect([s, row.plan]).toEqual([s, normalizePlan(s)]);
     }
     expect(normalizePlan("Gold 90% Commission Package - $100")).toBe("90%"); // the price never wins
-    const migration = readFileSync(path.join(MIGRATIONS_DIR, "0010_leads.sql"), "utf8").replace(/\s+/g, " ");
+    // The no-splits page names its 100% plan only by the package.
+    expect(normalizePlan("Platinum No Commission Splits - $498.16")).toBe("100%");
+    // The newest backfill carries today's rule.
+    const migration = readFileSync(path.join(MIGRATIONS_DIR, "0021_plan_names.sql"), "utf8").replace(/\s+/g, " ");
     expect(migration).toContain(planCaseSql("e.plan").replace(/\s+/g, " "));
   });
 });

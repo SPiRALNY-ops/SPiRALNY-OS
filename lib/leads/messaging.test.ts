@@ -198,9 +198,9 @@ describe("writing a message", () => {
     );
     const t = await queueFromComposer(db, ME, input({ templateId: sms.id, body: "Hi {{first_name}}, edited" }), ctx());
     expect(await message((t as { messageId: string }).messageId)).toMatchObject({ body_text: "Hi Jane, edited", template_id: sms.id });
-    await db.query("update spiral.people set full_name = '<b>Jane</b>' where id = $1", [jane]);
+    await db.query("update spiral.people set full_name = 'O''Neil & Co' where id = $1", [jane]);
     const h = await queueFromComposer(db, ME, input({ channel: "email", subject: "Welcome", body: "", templateId: html.id }), ctx());
-    expect(await message((h as { messageId: string }).messageId)).toMatchObject({ body_html: "<h1>Welcome &lt;b&gt;Jane&lt;/b&gt;</h1>", body_text: "Welcome <b>Jane</b>" });
+    expect(await message((h as { messageId: string }).messageId)).toMatchObject({ body_html: "<h1>Welcome O&#39;Neil</h1>", body_text: "Welcome O'Neil" });
     // A template for the other channel, or an archived one, is refused.
     expect(await queueFromComposer(db, ME, input({ templateId: html.id }), ctx())).toMatchObject({ ok: false, error: "That template isn't available any more." });
   });
@@ -362,7 +362,7 @@ describe("tags and opt-outs", () => {
 describe("replies on the board (there's no separate Inbox)", () => {
   let sam: string;
   const clock = { today: "2026-12-02", tz: NY, now: AFTERNOON };
-  const filters = (over: Partial<Filters> = {}): Filters => ({ q: "", stage: null, plan: null, source: null, state: null, origin: null, assigned: null, show: null, ...over });
+  const filters = (over: Partial<Filters> = {}): Filters => ({ q: "", stage: null, plan: null, source: null, state: null, origin: null, tag: null, assigned: null, show: null, ...over });
   const card = async (id: string) => {
     const board = await readBoard(db, filters(), ME, 50, clock);
     return Object.values(board.cards).flat().find((c) => c.id === id)!;
@@ -388,10 +388,16 @@ describe("replies on the board (there's no separate Inbox)", () => {
   it("a reply from the team becomes the last message, and opening it clears unread", async () => {
     const mine = await queueFromComposer(db, ME, input(), ctx());
     await db.query("update spiral.messages set status = 'sent', sent_at = now() - interval '1 hour' where id = $1", [(mine as { messageId: string }).messageId]);
-    expect((await card(jane)).lastMessage).toMatchObject({ direction: "out", channel: "sms" });
+    expect((await card(jane)).lastMessage).toMatchObject({ direction: "out", channel: "sms", by: "You" });
     await markRead(db, ME, { id: jane });
     expect((await card(jane)).unread).toBe(0);
     expect(await unreadConversations(db)).toBe(1);
+  });
+
+  it("filters by tag, whatever its case (Settings, Tags links each count here)", async () => {
+    expect(await addTag(db, ME, { id: sam, name: "Hot lead" })).toMatchObject({ ok: true });
+    expect(await listed({ tag: "hot LEAD" })).toEqual(["Sam Agent"]);
+    expect(await listed({ tag: "nobody has this" })).toEqual([]);
   });
 
   it("the chips: unread replies, new leads nobody has contacted, tasks due", async () => {
@@ -409,6 +415,25 @@ describe("replies on the board (there's no separate Inbox)", () => {
     expect(await listed({ show: "due" })).toEqual(["Jane Doe"]);
     // The board's columns count what the chip shows.
     expect((await readBoard(db, filters({ show: "due" }), ME, 50, clock)).total).toBe(1);
+  });
+
+  it("says who sent ours, and a person's own words come before automated email", async () => {
+    // HighLevel's automation emailed Sam after Sam wrote: the card still shows Sam's words.
+    await db.query(
+      "insert into spiral.messages (person_id, channel, direction, status, purpose, body_text, snippet, provider, provider_id, sent_at) values ($1, 'email', 'out', 'sent', 'automated', 'Here is everything', 'Here is everything', 'highlevel', 'h1', now() - interval '1 hour')",
+      [sam],
+    );
+    expect((await card(sam)).lastMessage).toMatchObject({ direction: "in", by: null, text: "Hello" });
+    // With nothing but automated email, it's named for what it is.
+    const [z] = await db.query<{ id: string }>("insert into spiral.people (email, origin) values ('z@x.com', 'highlevel') returning id");
+    await db.query(
+      "insert into spiral.messages (person_id, channel, direction, status, purpose, body_text, snippet, provider, provider_id, sent_at) values ($1, 'email', 'out', 'sent', 'automated', 'Welcome', 'Welcome', 'highlevel', 'h2', now())",
+      [z.id],
+    );
+    expect((await card(z.id)).lastMessage).toMatchObject({ by: "HighLevel", text: "Welcome" });
+    // Imported with no move since: how long they've been in the stage isn't known.
+    expect((await card(z.id)).stageKnown).toBe(false);
+    expect((await card(sam)).stageKnown).toBe(true);
   });
 
   it("a call is worded, and held messages and out-of-office replies are never the last message", async () => {

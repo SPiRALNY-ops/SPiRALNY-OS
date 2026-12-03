@@ -93,7 +93,7 @@ function List({
         <li key={s.id} className="flex flex-col items-stretch">
           <StepCard step={s} selected={selected === s.id} problem={problems.get(s.id)} onSelect={onSelect} />
           {s.type === "if" && (
-            <div className={cn("mt-2 grid gap-3", depth < 1 ? "lg:grid-cols-2" : "")}>
+            <div className={cn("mt-2 grid items-start gap-3", depth < 1 ? "lg:grid-cols-2" : "")}>
               {(["then", "else"] as const).map((side) => (
                 <section key={side} aria-label={side === "then" ? "When yes" : "Otherwise"} className="rounded-2xl border border-dashed p-2.5">
                   <p className="px-1 text-xs font-semibold text-muted-foreground">{side === "then" ? "Yes" : "Otherwise"}</p>
@@ -133,7 +133,8 @@ const StepCard = memo(function StepCard({ step: s, selected, problem, onSelect }
       aria-describedby={problem ? `problem-${s.id}` : undefined}
       className={cn(
         "flex w-full items-start gap-3 rounded-2xl border bg-card p-3.5 text-left transition-shadow hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-        selected && "ring-2 ring-foreground",
+        // One selection style for the start and every step.
+        selected && "ring-2 ring-brand ring-offset-2 ring-offset-background",
         problem && "border-bad",
         s.type === "end" && "bg-muted",
       )}
@@ -157,14 +158,15 @@ const StepCard = memo(function StepCard({ step: s, selected, problem, onSelect }
 
 function AddStep({ label, meeting, onPick }: { label: string; meeting: boolean; onPick: (t: Step["type"]) => void }) {
   return (
-    <div className="flex flex-col items-center py-1">
-      <span aria-hidden className="h-3 w-px bg-border" />
+    // The "+" shows when the pointer is over the gap between two steps (or it has focus); always on touch screens.
+    <div className="group/add relative flex flex-col items-center py-1 before:absolute before:inset-y-0 before:left-1/2 before:w-px before:bg-border before:content-['']">
+      <span aria-hidden className="h-3" />
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
             aria-label={label}
-            className="inline-flex size-7 items-center justify-center rounded-full border bg-card text-muted-foreground transition-colors hover:border-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:border-foreground data-[state=open]:text-foreground"
+            className="relative inline-flex size-7 items-center justify-center rounded-full border bg-card text-muted-foreground transition-[color,border-color,opacity] hover:border-foreground hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:border-foreground data-[state=open]:text-foreground data-[state=open]:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/add:opacity-100"
           >
             <Plus aria-hidden className="size-4" />
           </button>
@@ -189,7 +191,7 @@ function AddStep({ label, meeting, onPick }: { label: string; meeting: boolean; 
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
-      <span aria-hidden className="h-3 w-px bg-border" />
+      <span aria-hidden className="h-3" />
     </div>
   );
 }

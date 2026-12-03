@@ -3,7 +3,7 @@
  * Endpoints from https://accounts.google.com/.well-known/openid-configuration;
  * flow from https://developers.google.com/identity/protocols/oauth2/web-server.
  *
- * Spiral OS signs in once as admin@outreachify.io (an "Internal" OAuth app in
+ * Spiral OS signs in once as GOOGLE_ACCOUNT_EMAIL (an "Internal" OAuth app in
  * that Workspace), keeps the refresh token encrypted, and reads Spiral NY's
  * Google data with the access that account was given.
  */

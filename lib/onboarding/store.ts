@@ -205,13 +205,22 @@ export async function listOnboardings(db: Tx): Promise<OnboardingView[]> {
     created_at: Date | string;
     finished_at: Date | string | null;
   }>(
-    `select id, person_id, first_name, last_name, form_name, accounts, personal_email, phone, bio, photo_file_id, google_email,
+    // Everything still open, and the last 10 finished (however long ago), so the page always shows what it has done.
+    `with shown as (
+       (select o.id from spiral.onboardings o
+         where o.status in ('waiting', 'approved', 'working', 'needs_attention')
+           and exists (select 1 from spiral.people p where p.id = o.person_id and p.removed_at is null)
+         order by o.created_at desc limit 200)
+       union all
+       (select o.id from spiral.onboardings o where o.status in ('done', 'declined')
+         order by coalesce(o.finished_at, o.declined_at, o.created_at) desc limit 10)
+     )
+     select id, person_id, first_name, last_name, form_name, accounts, personal_email, phone, bio, photo_file_id, google_email,
             password_crypt is not null as has_password, status, steps, last_error, created_at, finished_at
        from spiral.onboardings o
-      where (status in ('waiting', 'approved', 'working', 'needs_attention') and exists (select 1 from spiral.people p where p.id = o.person_id and p.removed_at is null))
-         or (status in ('done', 'declined') and coalesce(finished_at, declined_at, created_at) > now() - interval '60 days')
-      order by case status when 'needs_attention' then 0 when 'waiting' then 1 when 'approved' then 2 when 'working' then 2 else 3 end, created_at desc
-      limit 200`,
+      where o.id in (select id from shown)
+      order by case status when 'needs_attention' then 0 when 'waiting' then 1 when 'approved' then 2 when 'working' then 2 else 3 end,
+               coalesce(finished_at, declined_at, created_at) desc`,
   );
   return rows.map((r) => ({
     id: r.id,

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 
 type Item = { href: string; label: string };
 export const SETTINGS_GROUPS: { title: string | null; items: Item[] }[] = [
-  { title: null, items: [{ href: "/settings/you", label: "Your alerts and signature" }] },
+  { title: null, items: [{ href: "/settings/you", label: "Alerts and signature" }] },
   {
     title: "Messages",
     items: [
@@ -18,7 +18,7 @@ export const SETTINGS_GROUPS: { title: string | null; items: Item[] }[] = [
     ],
   },
   {
-    title: "Automations",
+    title: "Automations and forms",
     items: [
       { href: "/settings/automations", label: "Automations" },
       { href: "/settings/forms", label: "Forms" },

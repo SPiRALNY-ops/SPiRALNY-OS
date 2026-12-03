@@ -2,10 +2,11 @@
 
 import { startTransition, useOptimistic, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, Mail, MessageSquareText, MoreHorizontal, Phone, Trash2, UserRound } from "lucide-react";
+import { ChevronDown, CircleDot, Mail, MessageSquareText, MoreHorizontal, Phone, Trash2, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { assignLead, logContact, moveStage, removeLead, restoreLead } from "@/app/(os)/leads/actions";
 import { startCall } from "@/app/(os)/leads/call-actions";
+import { markConversationUnread } from "@/app/(os)/leads/message-actions";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,20 +27,20 @@ import {
 } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
 import { initials } from "@/lib/leads/format";
-import { STAGE_COLORS } from "../stage-series";
+import { STAGE_MARKS } from "../stage-series";
 import { actionFailed, useLeadAction } from "../use-lead-action";
 import { openComposer } from "../conversation/compose-bus";
 import { TagsRow } from "./tags-row";
 
 const ORIGIN: Record<string, string> = {
-  website: "through a form on the website",
+  website: "from a website form",
   manual: "added by hand",
-  highlevel: "imported from HighLevel",
-  phone: "by texting or calling Spiral NY",
+  highlevel: "from HighLevel",
+  phone: "by text or call",
 };
 
 const pill =
-  "inline-flex h-9 items-center gap-1.5 rounded-full border bg-card px-3.5 text-sm font-semibold transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring";
+  "inline-flex h-8 items-center gap-1.5 rounded-full border bg-card px-2.5 text-[13px] font-semibold transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring sm:px-3.5";
 
 const firstSeen = (label: string) => (label === "Today" || label === "Yesterday" ? label.toLowerCase() : `on ${label}`);
 
@@ -63,19 +64,21 @@ export function RecordHeader({
 }) {
   const card = rec.card;
   return (
-    // One row where there's room: who they are (with tags) on the left; stage, assignee and the ways to reach them on the right.
-    <header className="flex flex-wrap items-center gap-x-3 gap-y-3">
-      <div className="flex min-w-0 flex-1 basis-80 items-center gap-3">
-        <span aria-hidden className="hidden size-11 shrink-0 place-items-center rounded-full bg-brand-soft text-sm font-bold text-foreground sm:grid">
+    // One row where there's room: who they are (with tags) on the left; stage, assignee and the ways to
+    // reach them on the right. On a phone: the name, then the stage and the ways to reach them; how
+    // they came in, the assignee and the tags are under About.
+    <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex min-w-0 flex-1 basis-60 items-center gap-3">
+        <span aria-hidden className="hidden size-9 shrink-0 place-items-center rounded-full bg-brand-soft text-[13px] font-bold text-foreground sm:grid">
           {card.name === "No name yet" || /[@\d]/.test(card.name.charAt(0)) ? "?" : initials(card.name)}
         </span>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-xl leading-tight font-bold tracking-tight sm:text-2xl" title={card.name}>
+          <h1 className="truncate text-lg leading-tight font-bold tracking-tight sm:text-xl" title={card.name}>
             {card.name}
           </h1>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <p className="text-sm text-muted-foreground">
-              Came in {firstSeen(card.firstSeenLabel)}, {ORIGIN[rec.origin] ?? "into Spiral OS"}.
+          <div className="mt-0.5 hidden flex-wrap items-center gap-x-2.5 gap-y-1 sm:flex">
+            <p className="text-[13px] text-muted-foreground">
+              Came in {firstSeen(card.firstSeenLabel)}, {ORIGIN[rec.origin] ?? "into Spiral OS"}
             </p>
             <TagsRow personId={card.id} tags={rec.tags} choices={tagChoices} />
           </div>
@@ -83,11 +86,40 @@ export function RecordHeader({
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <StageSelect id={card.id} stage={card.stage} />
-        <AssignSelect id={card.id} assigned={card.assigned} team={team} viewerId={viewerId} />
+        <span className="hidden sm:contents">
+          <AssignSelect id={card.id} assigned={card.assigned} team={team} viewerId={viewerId} />
+        </span>
       </div>
-      <span aria-hidden className="mx-1 hidden h-6 w-px bg-border xl:block" />
+      <span aria-hidden className="mx-0.5 hidden h-6 w-px bg-border xl:block" />
       <ContactActions id={card.id} name={card.name} phone={card.phone} email={card.email} calling={calling} />
     </header>
+  );
+}
+
+/**
+ * On a phone, what the header leaves out (how they came in, who has them, their tags) sits at the top
+ * of About instead.
+ */
+export function PhoneLeadDetails({
+  rec,
+  tagChoices,
+  team,
+  viewerId,
+}: {
+  rec: LeadRecord;
+  tagChoices: { id: string; name: string; people: number }[];
+  team: Person[];
+  viewerId: string;
+}) {
+  const card = rec.card;
+  return (
+    <section aria-label="This lead" className="flex flex-col gap-2.5 border-b px-4 py-3 sm:hidden">
+      <p className="text-[13px] text-muted-foreground">
+        Came in {firstSeen(card.firstSeenLabel)}, {ORIGIN[rec.origin] ?? "into Spiral OS"}
+      </p>
+      <AssignSelect id={card.id} assigned={card.assigned} team={team} viewerId={viewerId} />
+      <TagsRow personId={card.id} tags={rec.tags} choices={tagChoices} />
+    </section>
   );
 }
 
@@ -103,14 +135,13 @@ function StageSelect({ id, stage }: { id: string; stage: Stage }) {
         actionFailed(error);
       }
     });
-  const color = STAGE_COLORS[shown];
   return (
     <label className="relative inline-flex items-center">
       <span className="sr-only">Stage</span>
       <span
         aria-hidden
-        className="pointer-events-none absolute left-3 size-2.5 rounded-full border border-foreground/20"
-        style={{ background: color ?? "transparent" }}
+        className="pointer-events-none absolute left-3 size-2.5 rounded-full"
+        style={{ background: STAGE_MARKS[shown] }}
       />
       <select
         value={shown}
@@ -217,7 +248,9 @@ function ContactActions({
         }),
     });
   const primary =
-    "inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+    "inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-[13px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4";
+  // On a phone the three are icons (named for screen readers), so the row fits beside the stage.
+  const word = (w: string) => <span className="max-sm:sr-only">{w}</span>;
 
   // "contents": the buttons are one group in the header's row; a follow-up question takes a row of its own under it.
   return (
@@ -227,29 +260,29 @@ function ContactActions({
           (calling?.ready ? (
             <button type="button" aria-expanded={choosing} onClick={() => setChoosing((v) => !v)} className={primary}>
               <Phone aria-hidden className="size-4" />
-              Call
+              {word("Call")}
             </button>
           ) : (
             <a href={href.call} onClick={() => setAsking("call")} className={primary}>
               <Phone aria-hidden className="size-4" />
-              Call
+              {word("Call")}
             </a>
           ))}
         {phone && (
           <button type="button" onClick={() => openComposer(id, "sms")} className={pill}>
             <MessageSquareText aria-hidden className="size-4" />
-            Text
+            {word("Text")}
           </button>
         )}
         {email && (
           <button type="button" onClick={() => openComposer(id, "email")} className={pill}>
             <Mail aria-hidden className="size-4" />
-            Email
+            {word("Email")}
           </button>
         )}
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
-            <button type="button" aria-label="More actions" className={cn(pill, "w-9 justify-center px-0")}>
+            <button type="button" aria-label="More actions" className={cn(pill, "w-8 justify-center px-0 sm:px-0")}>
               <MoreHorizontal aria-hidden className="size-4" />
             </button>
           </DropdownMenuTrigger>
@@ -262,6 +295,11 @@ function ContactActions({
               </DropdownMenuItem>
             ))}
             <DropdownMenuSeparator />
+            {/* Back on the board with its unread dot, for whoever picks it up next. */}
+            <DropdownMenuItem onSelect={() => run(() => markConversationUnread({ id }), { onOk: () => toast.success("Marked unread") })}>
+              <CircleDot aria-hidden />
+              Mark as unread
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={remove}>
               <Trash2 aria-hidden />
               Remove from Leads (spam or a test)

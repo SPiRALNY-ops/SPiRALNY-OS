@@ -74,6 +74,14 @@ don't build it until asked (user's call, 2026-12-03).
   property: Tailwind writes arbitrary breakpoints first, so the named one wins.
 - Sidebar: live tools first (Leads with its unread count), the plan's later tools folded under "Coming soon",
   Settings at the bottom (straight to Sending for Marcel/OpsLabs, to "Your alerts and signature" for the team).
+  From `lg` it folds to a 64px rail of icons (`components/shell/rail-toggle.tsx`: the choice in localStorage and on
+  `<html data-rail>`, put back before the first paint by `RAIL_SCRIPT`; style it with the `rail:` variant, always as
+  `lg:rail:…`; labels become `lg:rail:sr-only`, tooltips show only when folded).
+- Lists are rows on one surface, two lines tall at most, actions on hover (always shown on touch screens:
+  `[@media(hover:hover)]:opacity-0` + `group-hover`), a chevron when the whole row opens something. A switch that acts
+  at once (Off/Test/On for an automation or for sending) saves on its own and asks before On; everything else on a
+  Settings page waits for `SaveBar` (left-aligned, under where the panels start). Stage markers: `STAGE_MARKS`
+  (filled for Signed and Not interested too; `STAGE_COLORS` stays the validated open-stage series).
 
 ## Stack
 Next.js 16 (App Router, `cacheComponents` on) · React 19 · TypeScript · Tailwind v4 · shadcn/ui (Radix) ·
@@ -92,7 +100,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   hashes redirect to their tab. Detail panels open with `openItem()` (history.pushState `?item=page:/x/` or
   `search:…`; Back closes) and load from `/api/analytics/item` (zod-checked, 401 not redirect, `cachedItem`).
 - Leads: `app/(os)/leads/` — `page.tsx` (board or list, state in the address via `lib/leads/params.ts`: view,
-  filters, search, sort, and `?show=` waiting/unread/due) and `[id]/page.tsx` (a lead's own page; there is no sheet
+  filters, search, sort, `?tag=` (by name, any case; Settings → Tags links each count here), and `?show=`
+  waiting/unread/due) and `[id]/page.tsx` (a lead's own page; there is no sheet
   over the board). Read ids with `leadIdFrom()`. Every Leads read awaits `connection()` first and
   is never cached (several people edit at once); `actions.ts` checks the user and zod-parses input in every
   action, runs `lib/leads/mutations.ts` (one transaction + one `lead_events` history line each), and ends with
@@ -101,20 +110,31 @@ With Cache Components: anything that reads cookies, search params or the databas
   The board (`leads-frame.tsx`): one header row (title; Board/List and the attention chips in the `PageHeader`
   toolbar; search, Filters, Add lead on the right), the three attention chips
   from `lib/leads/attention.ts` (waiting = New with no first contact since `leads_live_at`; unread = their messages
-  nobody opened; due = open tasks due today or earlier; a chip with nothing hides). Cards show the name, an unread
+  nobody opened; due = open tasks due today or earlier; a chip with nothing hides; on phones each chip keeps its short
+  word ("1 waiting") and Board/List sits beside the search). Cards show the name, an unread
   dot, the last message (`LAST_MESSAGE_JOINS`: emails, texts and calls, not alerts, tests, held or auto-replies;
-  calls in words like "Missed call") with its age, then days in stage, the next task and the assignee. The board
+  a person's own message before an automated one; calls in words like "Missed call") with who sent it (`by`: "You", a
+  teammate's first name, "HighLevel", "Automated") and its age, then days in stage (only when `stageKnown`: an
+  imported lead's stage date is the import, so it shows nothing until someone moves it), the next task and the
+  assignee. From `3xl` a stage with nobody in it takes a narrower column. The board
   fills the screen and each column scrolls (Signed and Not interested share the fifth column, 6 rows each, below
   `3xl` and get a full column each from it: `CLOSED_COLUMN_CARDS` = 30 loaded; `@dnd-kit/core` from `xl`; one stage at
   a time below; "Move to…" is the
   keyboard and phone way; optimistic moves with Undo; `moveStage` refuses if someone moved the card first). The
   query picks the shown ids first, then joins last message and unread for those only. The list (`lead-list.tsx`) is
-  a fixed-column table from `xl` (plan, source and state from `2xl`, only when any row has them), a list below.
-  A lead's page (`components/leads/record/`): `RecordLayout` = header (one row where it fits: name, how they came
-  in and tags; stage, assignee, Call, Text, Email, and ⋯ for logging a contact or removing), then from `xl` three
+  a fixed-column table from `xl` (plan, source and state from `2xl`; those, next task and assignee only when any row
+  has them; every row two lines tall), a list below.
+  A lead's page (`components/leads/record/`): `RecordLayout` = exactly the window's height (the page never scrolls,
+  each column does), header (a back icon, then one row where it fits: name, how they came in and tags (on phones under
+  About instead, `PhoneLeadDetails`); stage, assignee, Call, Text, Email (icons only on phones), and ⋯ for logging a
+  contact, "Mark as unread" or removing), then from `xl` three
   columns, each scrolling on its own: About (`details-panel.tsx`, labels beside values by container width, edited in
-  place, opt-outs, custom fields with empty ones folded), the conversation (chat-style, a reading column of at most
-  52rem, opens at the newest, day dividers, composer at the bottom), and `ActivityStack` (Tasks, Notes, History one
+  place, opt-outs (anyone can stop; only Marcel/OpsLabs can allow again, and an unsubscribe or spam report only after
+  "They asked": `liftProblem` code `they_asked`), custom fields with empty ones folded), the conversation (chat-style,
+  a reading column of at most 52rem, opens at the newest, day dividers; every email has one "Show the full email";
+  the composer at the bottom: the words first (one line until used), then one row with Text/Email, "To …", the
+  mode note behind "?", templates, fields, schedule and Send, which stays pressable and says what's missing), and
+  `ActivityStack` (Tasks, Notes (rows, not cards), History one
   under another, no tabs; Meetings, Automations and Files only when there are some). 1024–1279: the conversation beside one
   column that switches About / Tasks and notes. Below: tabs (Conversation first). One DOM; CSS and a little state
   choose what shows. "← Leads" goes back to the board as it was left (`board-memory.ts`, sessionStorage: a real Back
@@ -134,7 +154,13 @@ With Cache Components: anything that reads cookies, search params or the databas
   Contacted. Email = Gmail API as `MAIL_SENDER` (info@) through a service account with domain-wide delegation
   (`lib/sources/google-service-account.ts`, `gmail-workspace.ts`, `mime.ts`; scopes gmail.send + gmail.readonly
   only); `inbound.ts importMail` reads info@'s history every minute (keeps only leads' mail and Spiral OS threads;
-  bounces → opt-out; out-of-office kept but never a reply; Gmail-sent mail kept as "from Gmail"). Texts = Twilio
+  bounces → opt-out only when they name one of our messages (thread or Message-ID); out-of-office kept but never a
+  reply; Gmail-sent mail kept as "from Gmail", but mail that only claims to be from info@ without Gmail's own
+  verdict (`lib/sources/mail-auth.ts`) is skipped). Who really sent an email is read from the first
+  Authentication-Results header, and only when Gmail (mx.google.com) wrote it: DMARC pass, or DKIM/SPF aligned with the
+  From domain. Public endpoints read bodies through `lib/request-body.ts` (counted as they arrive, dropped past the
+  limit: forms, Twilio 64 KB, unsubscribe 4 KB, Zapier 256 KB). Names that look like links or markup never fill
+  `{{first_name}}` (`lib/names.ts` `plainName`). Texts = Twilio
   Messaging Service (`lib/sources/twilio.ts`); webhooks `/api/webhooks/twilio/{sms,status}` check the signature
   against `APP_URL` + path (`webhooks.ts`), a new number takes `pg_advisory_xact_lock` before making a lead
   (origin "phone"), duplicate SIDs are dropped, STOP/START (OptOutType or the keywords; never "YES") update the
@@ -154,13 +180,20 @@ With Cache Components: anything that reads cookies, search params or the databas
   `SettingsNav` beside the page (a scrolling row on phones)): one page per area, each loading only its own data
   (`settingsViewer()` in `components/settings/settings-page.tsx`): you, sending, templates, calls, automations,
   forms, tags, fields, opt-outs, highlevel, cutover. `/settings` opens Sending for Marcel/OpsLabs and You for the
-  team; old `/settings#automations`-style links go to their page (`OLD_HASHES`). The builder
+  team; old `/settings#automations`-style links go to their page (`OLD_HASHES`). Sending's Off/Test/On and Pause save
+  at once on their own (`setSendingMode`, `setSendingPaused`; On asks first), the rest with Save. Tags: one row each
+  with its leads (a link to `/leads?tag=`) and the automations it starts (`automationsByTag`); rename and delete say
+  first that a renamed tag no longer starts them. Opt-outs: one row per person (`listOptOuts` groups by lead, else
+  by address; searches name, email and phone; pages of `OPT_OUTS_PAGE` = 25), channel chips that Marcel/OpsLabs can
+  lift (never a STOP); calls have opt-outs too ("do not call", from HighLevel or by hand), and `mayCall` refuses
+  them. The builder
   (`settings/automations/[key]`) and the form editor (`settings/forms/[slug]`) sit outside the group, full width.
   Imports and syncs must never start an automation: their events are emitted with `starts: false`.
 - HighLevel import (Leads v2 R2): read-only. `lib/sources/highlevel.ts` sends only GET plus POST `/contacts/search`
   (anything else throws `HighLevelRefused`), paces 8 a second (each parallel request takes its own slot), waits out a
   429, stops at 20,000 requests left today (`HighLevelBudgetError` → the run pauses until the window resets), and
-  downloads files only from HighLevel's own hosts and paths (the token only to its API host; a call's recording via
+  downloads files only from HighLevel's own hosts and paths (each redirect checked again, at most 3; the token only to
+  its API host; a call's recording via
   `recordingUrl`, GET `.../messages/{id}/locations/{loc}/recording`, never the carrier's api.twilio.com address). Env: `GHL_PRIVATE_TOKEN`,
   `GHL_LOCATION_ID`. `lib/highlevel/`: `rules.ts` (client-safe: key tags, reasons), `map.ts` (pure rules: secrets
   never kept, field targets, opt-out channels, plan, facts → reasons → placement, messages, appointments), `store.ts`
@@ -222,14 +255,25 @@ With Cache Components: anything that reads cookies, search params or the databas
   right-most X-Forwarded-For, skipped under `next dev`), `photo.ts` (type from the bytes; EXIF/XMP/comments/text
   chunks removed, a JPEG keeps only its orientation), `store.ts` (`syncForms`: library forms created, and ones nobody
   edited follow the code; `submitEntry`: photo to storage, person found or made (`via: "contact_form"`, so the
-  first-contact nudge doesn't start), `form_submissions` row, `form.submitted` event, Welcome → onboarding). Public
+  first-contact nudge doesn't start), `form_submissions` row, `form.submitted` event (a second one from the same
+  person and form within a day starts nothing), Welcome → onboarding). Library forms with texting consent link
+  spiralny.com's own policy pages (`SPIRAL_POLICY_LINKS`). Public
   page `/f/<slug>` (always light: `.force-light` takes the light tokens back and `dark:` skips it; `?embed=1` is the
   bare form, which posts its height to the page around it); `POST /api/forms/[slug]` (multipart, checks in order:
   active, size, honeypot/time trap (bots are thanked, nothing kept), rate, link, answers). `next.config.ts` lets only
   spiralny.com frame `/f/*`; `proxy.ts` skips `f/` and `api/forms/`. Settings → Forms and `/settings/forms/<slug>`
   (wording, questions with move/change/remove, consent links, accounts, paused, live preview, embed code, what was
   sent; owner/OpsLabs). Sent forms show in the lead's history with their answers. Automations' `{{onboarding_link}}`
-  is that lead's own signed link (`welcomeToken`); `/api/dev/forms` (dev only) makes one.
+  is that lead's own signed link (`welcomeToken`); `/api/dev/forms` (dev only) makes one. `{{form_page}}` is the
+  spiralny.com page a sign-up was filled on (from the WPForms email; `sitePage` keeps only https pages of
+  spiralny.com, since the address comes from a hidden form field).
+  The sign-up chain, matched to HighLevel's "Workflow Welcome New Agent & PL&R Tag" (read 2026-12-03): WPForms sign-up
+  (Stripe inside the form) → `form.submitted` → `signup_welcome` (Park Your License → "✅ Welcome to SPiRALNY" with the
+  Parking License text, Referral → the same subject with the Referral text, every 90%/100% sign-up → "✅ Welcome to
+  SPiRALNY – Unlock Your Exclusive Access" with HighLevel's current text; once per person, where HighLevel re-entered
+  and sent it twice when both the WPForms and Stripe Zaps tagged) → the Welcome form link → onboarding. "Successful
+  licensing asociation" (a tag the team adds) → `licensing_association_welcome`. Unfinished sign-up →
+  `unfinished_signup` ("✅ You're Almost There!", linking back to `{{form_page}}`). Stripe itself is never connected.
   Onboarding: `lib/onboarding/` — `crypt.ts` (SHA-512 crypt, Drepper's spec and vectors; the password becomes a `$6$`
   hash at once and only that is kept, AES-GCM encrypted, until Google has it; dropped on decline or after 30 days),
   `store.ts` (made from a Welcome form with a proposed `firstlast@spiralny.com`, team text; approve (anyone on the
@@ -237,14 +281,17 @@ With Cache Components: anything that reads cookies, search params or the databas
   Google account via `lib/sources/google-directory.ts` (a service account with its own admin role, no `sub`; marked
   "creating" first so a lost reply is recognised; an address someone else has stops for the team), group(s), Cloud
   login via `lib/sources/wordpress.ts` (Application Password; "exists" is an error code with HTTP 500; random password,
-  they set theirs at wp-login.php?action=lostpassword), then "Your SPiRALNY accounts are ready" (never a password) and
-  "New website profile" to `ONBOARDING_NOTIFY`, and `kind = 'agent'`; 3 tries then "Needs a look" + team text),
+  they set theirs at wp-login.php?action=lostpassword), then "Your SPiRALNY accounts are ready" (never a password; only
+  when something was set up, so not for Park Your License), "Your SPiRALNY signature" (filled in with their name, cell
+  and SPiRALNY email; to that address when they have one) and "New website profile" to `ONBOARDING_NOTIFY`, and
+  `kind = 'agent'`; 3 tries then "Needs a look" + team text),
   `server.ts` (env connections, `/api/cron/onboarding` every minute, `kickOnboarding` after approval). `/onboarding`
   (the tool is live): needs a look, waiting for your yes (editable address, what will be made), being set up (refreshes
-  itself), finished. Calendar: `lib/calendar/sync.ts` reads `CALENDAR_OWNER`'s primary calendar as them
+  itself), the last 10 finished (however old). Calendar: `lib/calendar/sync.ts` reads `CALENDAR_OWNER`'s primary calendar as them
   (`calendar.events.readonly`, domain-wide delegation) with a sync token (`/api/cron/calendar` every minute; a 410
   reads everything again and reports only real changes; the first read ever starts nothing); meetings with known
-  people (by email; Spiral NY's own addresses, strangers and all-day entries ignored) become `appointments`
+  people (by email; Spiral NY's own addresses, strangers and all-day entries ignored; only meetings the owner organises
+  or with a place or a video link, `ourMeeting`, since anyone can put an invitation on a calendar) become `appointments`
   (source google, `<eventId>|<email>`) and `appointment.booked/changed/canceled` events. The record shows Google's copy
   when HighLevel imported the same meeting. Files: `lib/storage` uses a private Supabase Storage bucket in production
   (`SUPABASE_SECRET_KEY` on the apikey header only; Storage's real error code is in the body). Data: `0014_public_forms.sql`
@@ -276,9 +323,14 @@ With Cache Components: anything that reads cookies, search params or the databas
   email, as a draft). `/settings/automations/<key>` (`components/automations/workspace.tsx`): header (version, Off/Test/On
   once published), a sticky change bar (not saved / draft saved; the first problem in words links to its step; Save
   draft, Publish (owner/OpsLabs; anyone on the team drafts), Undo, Discard; leaving unsaved asks), and tabs: Builder
-  (`flow.tsx`: the start card, step cards, a "+" at every point with the step menu from `config.ts`, if/otherwise as two
-  paths side by side, problems on their card; `step-panel.tsx` beside: each step's fields in plain words, "Insert a
-  field", a live email preview (`email-preview.tsx`), move/remove (asks); from `lg`, an outline in words below it),
+  (`flow.tsx`: the start card, step cards, a "+" between steps shown on hover or focus (always on touch) with the step
+  menu from `config.ts`, if/otherwise as two paths side by side, each as tall as its own steps, one selection style,
+  problems on their card; `step-panel.tsx` beside: each step's fields in plain words, the words in
+  `components/ui/token-editor.tsx` (fields and links as chips: "First name or “there”", a link alone on its line as a
+  button; click one to change its fallback or its words and address; "Insert a field", "Add a link", "Edit as text";
+  the value is the same text as before (`lib/tokens.ts` splits it), Enter is a line break, paste and copy are plain
+  text with fields in their {{…}} form; also the email subject, texts, team alerts and Settings → Templates), a live
+  email preview (`email-preview.tsx`), move/remove (asks); from `lg`, an outline in words below it),
   Settings (name, what it's for, folder, `TriggerEditor`: start + narrowing + "only if" rows from `conditions.tsx`, once
   per person, exits; archive for custom ones), Try it on a lead (`try-it.tsx` → `dry-run.ts`: every step, when, the
   lead's own words, checks, quiet hours, a pretend meeting when they have none; sends and changes nothing; uses the
@@ -288,9 +340,11 @@ With Cache Components: anything that reads cookies, search params or the databas
   `customized_at` and `syncLibrary` never touches it again), `discardDraft`, `archiveAutomation` (custom only, Off,
   runs end)); `tree.ts` (pure step-tree edits); `queries.ts` lists never-published ones too. Data: `0017_automation_builder.sql`.
 - The cutover (Leads v2 R7): `/settings/cutover` ("Switching over" in the Settings list; `lib/cutover/status.ts`,
-  `components/settings/cutover-checklist.tsx`): the charcoal band (steps done, a bar by stage), then four stages in order (panels, two columns from `2xl`)
+  `components/settings/cutover-checklist.tsx`): the charcoal band (steps done, one equal segment per step filled from
+  the left), then four stages in order (panels, two columns from `2xl`)
   (everything connected, side by side, switching over, before cancelling). Spiral OS ticks what it can see (each
-  connection, the sending modes, automations in Test/On, the contact form used, HighLevel's change check); the outside
+  connection, the sending modes, automations in Test/On, the contact form used, HighLevel's change check: the last
+  finished `changes` run, the same one "Bringing leads over" shows, and not done once it's over 30 minutes old); the outside
   steps (HighLevel's email workflows paused, Zaps repointed, numbers moved, toll-free and A2P, final import, archive, old
   mail domains, HighLevel's Google access, cancelling) are ticked by Marcel or OpsLabs, kept with who and when in
   `settings` key `cutover`, plus the date of HighLevel's last marketing email (cancel no earlier than 30 days after:
@@ -307,8 +361,10 @@ With Cache Components: anything that reads cookies, search params or the databas
   previews that catch up after typing pauses (the builder's email preview), and no remount keyed on text being typed.
 - `app/sign-in/` — Supabase email + password sign-in (team logins land on Leads, Marcel and OpsLabs on
   Analytics). `proxy.ts` refreshes the session (`getClaims`) and lets Server Action POSTs through when signed
-  out (the action's own `requireUser()` redirects; a proxy redirect would hand the page HTML).
-- `lib/auth/session.ts` — `getSession` / `requireUser` / `canSee` (roles: owner, team, opslabs).
+  out (the action's own `requireUser()` redirects; a proxy redirect would hand the page HTML). `?next=` is followed
+  only to a path on this site (`lib/auth/next-path.ts` `safeNext`).
+- `lib/auth/session.ts` — `getSession` / `requireUser` / `canSee` / `isManager` (roles: owner, team, opslabs;
+  managers = owner and OpsLabs).
 - `lib/db/` — Postgres (`DATABASE_URL`) or embedded PGlite locally; `runMigrations`.
 - `supabase/migrations/` — numbered, re-runnable SQL. All tables in schema `spiral`, RLS on, no grants to
   anon/authenticated. Apply to Supabase with `npm run db:migrate`.
@@ -324,7 +380,9 @@ With Cache Components: anything that reads cookies, search params or the databas
   connections panel (stays on the Overview). New sections show "Shows once X is connected", never sample numbers.
   `lib/tools.ts` — the 10 tools.
 - `lib/sources/` — one API client per source (plain `fetch`, injected for tests): Google OAuth (PKCE),
-  GA4 Data API, Search Console, Gmail, Instantly v2, and the WPForms notification parser. Every endpoint
+  GA4 Data API, Search Console, Gmail, Instantly v2, and the WPForms notification parser (a sign-up email touches
+  Leads only when Gmail confirms it came from `FORM_EMAIL_SENDERS`, default spiralny.com; any other counts in
+  Analytics only, `form_entries.sender_verified`). Every endpoint
   and field name comes from the official spec (Google discovery docs, Instantly OpenAPI); cite it in the file.
 - `lib/sync/` — `runSync` holds a database lease (`lease.ts`, `spiral.sync_state`, heartbeat per step; also
   progress markers) and runs forms → lead sheet → instantly → gsc → ga4, logging each in `spiral.sync_runs`.
@@ -349,7 +407,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   2026-12-01): its sync links rows for Analytics only (`setStage: false`); people known only from the sheet
   (`origin = 'lead_sheet'`) stay off the board until they fill a form or are added by hand. A source set by hand
   bumps `people_version`, which is part of the Analytics data version. Plans: `lib/plans.ts` (`normalizePlan`
-  and the same rule in SQL, `planCaseSql`, tested against each other).
+  and the same rule in SQL, `planCaseSql`, tested against each other; package names count too: "Platinum No
+  Commission Splits" is 100%, "Premium" is 90%; the newest backfill, `0021_plan_names.sql`, carries the SQL copy).
 
 ## Commands
 - `npm run dev` — local app (no env needed; embedded database + dev-only session)

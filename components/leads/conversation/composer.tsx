@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { sendMessage } from "@/app/(os)/leads/message-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { InfoTip } from "@/components/analytics/info-tip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
 import { momentIn, nextMorning } from "@/lib/leads/moment";
@@ -37,6 +38,8 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
   const [sendAt, setSendAt] = useState<Date | null>(null);
   const [quiet, setQuiet] = useState<{ error: string; until: string; label: string } | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const subjectRef = useRef<HTMLInputElement>(null);
+  const [missing, setMissing] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const { pending, run } = useLeadAction();
 
@@ -46,11 +49,15 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
   const { subject, body } = useMemo(() => parseDraft(raw), [raw]);
   const setBody = (next: string | ((b: string) => string)) =>
     writeDraft(key, { subject, body: typeof next === "function" ? next(body) : next });
-  const setSubject = (v: string) => writeDraft(key, { subject: v, body });
+  const setSubject = (v: string) => {
+    setMissing(null);
+    writeDraft(key, { subject: v, body });
+  };
   const setChannel = (c: Channel) => {
     setChannelState(c);
     setTemplate(null);
     setQuiet(null);
+    setMissing(null);
   };
 
   const ch = info[channel];
@@ -66,8 +73,11 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
     () =>
       onCompose(info.personId, (c) => {
         setChannel(c);
-        formRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-        setTimeout(() => bodyRef.current?.focus({ preventScroll: true }), 300);
+        // After the page has switched to the conversation (phones), bring the composer into view.
+        setTimeout(() => {
+          formRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          bodyRef.current?.focus({ preventScroll: true });
+        }, 60);
       }),
     [info.personId],
   );
@@ -140,8 +150,28 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
   }
 
   const templates = info.templates.filter((t) => t.channel === channel);
-  const canSend = !blocked && !pending && (designed ? true : body.trim().length > 0) && (channel === "sms" || reply || subject.trim().length > 0);
+  const hasWords = designed ? true : body.trim().length > 0;
+  const needsSubject = channel === "email" && !reply && !subject.trim();
+  const canSend = !blocked && !pending && hasWords && !needsSubject;
   const name = info.firstName ?? "them";
+  // Send stays pressable once there are words: what's still missing is said, never a silent grey button.
+  const trySend = () => {
+    if (needsSubject) {
+      setMissing("Add a subject first.");
+      subjectRef.current?.focus();
+      return;
+    }
+    if (canSend) send();
+  };
+  const modeNote =
+    ch.mode === "live"
+      ? null
+      : ch.mode === "outbox"
+        ? {
+            badge: "Not sending",
+            tip: `${NOUN[channel].label}s are switched off in Settings, Sending: what you send is kept here, marked “Not sent”, and nothing leaves Spiral OS.`,
+          }
+        : { badge: "Test mode", tip: `Only the team and Settings' test list get ${NOUN[channel].many}; anyone else's is kept here, marked “Not sent”.` };
 
   return (
     <form
@@ -149,49 +179,16 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
       aria-label={`Write to ${name}`}
       onSubmit={(e) => {
         e.preventDefault();
-        if (canSend) send();
+        trySend();
       }}
-      className="flex flex-col gap-2.5"
+      className="flex flex-col gap-2"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="group" aria-label="Send as" className="inline-flex rounded-full bg-muted p-0.5">
-          {(["sms", "email"] as const).map((c) => {
-            const Icon = c === "email" ? Mail : MessageSquareText;
-            const on = channel === c;
-            return (
-              <button
-                key={c}
-                type="button"
-                aria-pressed={on}
-                onClick={() => setChannel(c)}
-                className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                  on ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Icon aria-hidden className="size-4" />
-                {NOUN[c].label}
-              </button>
-            );
-          })}
-        </div>
-        {ch.address && !blocked && <p className="min-w-0 truncate text-xs text-muted-foreground">To {ch.address}</p>}
-      </div>
-
       {blocked ? (
-        <p role="status" className="rounded-lg bg-muted px-3 py-2.5 text-sm">
+        <p role="status" className="rounded-lg bg-muted px-3 py-2 text-sm">
           {blocked}
         </p>
       ) : (
         <>
-          {ch.mode !== "live" && (
-            <p className="text-xs text-muted-foreground">
-              {ch.mode === "outbox"
-                ? `${NOUN[channel].label}s are switched off in Settings: what you send is kept here, marked “Not sent”.`
-                : `Test mode: only the team and the test list get ${NOUN[channel].many}; anyone else's is kept, marked “Not sent”.`}
-            </p>
-          )}
-
           {channel === "email" &&
             (reply ? (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
@@ -211,18 +208,21 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                   Subject
                 </label>
                 <Input
+                  ref={subjectRef}
                   id={`subject-${info.personId}`}
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="Subject"
                   maxLength={200}
+                  aria-invalid={missing ? true : undefined}
+                  aria-describedby={missing ? `missing-${info.personId}` : undefined}
                   className="h-9"
                 />
                 {info.reply && (
                   <button
                     type="button"
                     onClick={() => setReplying(true)}
-                    className="inline-flex min-h-6 items-center shrink-0 text-xs font-semibold text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                    className="inline-flex min-h-6 shrink-0 items-center text-xs font-semibold text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     Reply instead
                   </button>
@@ -256,45 +256,79 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSend) {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                     e.preventDefault();
-                    send();
+                    trySend();
                   }
                 }}
-                rows={2}
+                rows={1}
                 maxLength={channel === "sms" ? 1600 : 20000}
                 placeholder={channel === "email" ? `Write an email to ${name}…` : `Write a text to ${name}…`}
-                className="max-h-64 min-h-16 resize-none field-sizing-content"
+                // One line until it's in use, then room to write; it grows with the words.
+                className="max-h-64 min-h-10 resize-none py-2 field-sizing-content focus:min-h-20"
               />
             </>
           )}
+        </>
+      )}
 
-          {quiet ? (
-            <div role="group" aria-label="Quiet hours" className="flex flex-col gap-2 rounded-lg bg-muted p-3 text-sm">
-              <p className="font-semibold">{quiet.error}</p>
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" disabled={pending} onClick={() => send({ at: new Date(quiet.until) })}>
-                  Send at {quiet.label}
-                </Button>
-                <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => send({ anyway: true })}>
-                  Send now anyway
-                </Button>
-                <Button type="button" size="sm" variant="ghost" onClick={() => setQuiet(null)}>
-                  Not now
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2">
+      {quiet && !blocked ? (
+        <div role="group" aria-label="Quiet hours" className="flex flex-col gap-2 rounded-lg bg-muted p-3 text-sm">
+          <p className="font-semibold">{quiet.error}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" disabled={pending} onClick={() => send({ at: new Date(quiet.until) })}>
+              Send at {quiet.label}
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => send({ anyway: true })}>
+              Send now anyway
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setQuiet(null)}>
+              Not now
+            </Button>
+          </div>
+        </div>
+      ) : (
+        // One row: how it goes and to whom on the left; the tools and Send on the right.
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          <div role="group" aria-label="Send as" className="inline-flex shrink-0 rounded-full bg-muted p-0.5">
+            {(["sms", "email"] as const).map((c) => {
+              const Icon = c === "email" ? Mail : MessageSquareText;
+              const on = channel === c;
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setChannel(c)}
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                    on ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Icon aria-hidden className="size-3.5" />
+                  {NOUN[c].label}
+                </button>
+              );
+            })}
+          </div>
+          {ch.address && !blocked && <p className="max-w-60 min-w-0 truncate text-xs text-muted-foreground">To {ch.address}</p>}
+          {modeNote && !blocked && (
+            <span className="inline-flex shrink-0 items-center text-xs font-semibold text-muted-foreground">
+              {modeNote.badge}
+              <InfoTip label={`About “${modeNote.badge}”`}>{modeNote.tip}</InfoTip>
+            </span>
+          )}
+          {!blocked && (
+            <div className="ml-auto flex items-center gap-1">
               {templates.length > 0 && (
                 <Popover>
                   <PopoverTrigger asChild>
-                    <Button type="button" variant="outline" size="sm">
+                    <Button type="button" variant="ghost" size="icon" aria-label="Templates" title="Templates" className="size-8">
                       <FileText aria-hidden />
-                      Templates
                     </Button>
                   </PopoverTrigger>
-                  <PopoverContent align="start" className="max-h-80 w-72 overflow-y-auto p-1.5">
+                  <PopoverContent align="end" className="max-h-80 w-72 overflow-y-auto p-1.5">
+                    <p className="px-2.5 pt-1.5 pb-1 text-xs font-semibold">Templates</p>
                     <ul className="flex flex-col">
                       {templates.map((t) => (
                         <li key={t.id}>
@@ -304,9 +338,7 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                             className="flex w-full flex-col items-start rounded-md px-2.5 py-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
                           >
                             <span className="text-sm font-semibold">{t.name}</span>
-                            <span className="line-clamp-1 text-xs text-muted-foreground">
-                              {t.format === "html" ? "Designed email" : t.body.slice(0, 90)}
-                            </span>
+                            <span className="line-clamp-1 text-xs text-muted-foreground">{t.format === "html" ? "Designed email" : t.body.slice(0, 90)}</span>
                           </button>
                         </li>
                       ))}
@@ -317,12 +349,11 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
               {!designed && (
                 <Popover>
                   <PopoverTrigger asChild>
-                    <Button type="button" variant="outline" size="sm">
+                    <Button type="button" variant="ghost" size="icon" aria-label="Insert a field" title="Insert a field" className="size-8">
                       <Braces aria-hidden />
-                      Insert a field
                     </Button>
                   </PopoverTrigger>
-                  <PopoverContent align="start" className="w-64 p-1.5">
+                  <PopoverContent align="end" className="w-64 p-1.5">
                     <p className="px-2.5 pt-1.5 pb-1 text-xs text-muted-foreground">Filled in for each lead when it&apos;s sent.</p>
                     <ul className="flex flex-col">
                       {MERGE_FIELDS.map((f) => (
@@ -342,29 +373,38 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                 </Popover>
               )}
               {channel === "sms" && body && (
-                <span className="text-xs text-muted-foreground tabular" aria-live="polite">
-                  {segments.length} characters, {segments.texts === 1 ? "1 text" : `${segments.texts} texts`}
+                <span className="px-1 text-xs text-muted-foreground tabular" aria-live="polite">
+                  {segments.length}
+                  <span className="sr-only"> characters</span>
+                  {segments.texts > 1 ? `, ${segments.texts} texts` : <span className="sr-only">, 1 text</span>}
                 </span>
               )}
-              <div className="ml-auto flex items-center gap-2">
-                <SchedulePicker sendAt={sendAt} onChange={setSendAt} timeZone={info.timeZone} />
-                <Button type="submit" disabled={!canSend} aria-keyshortcuts="Control+Enter Meta+Enter">
-                  <Send aria-hidden />
-                  {pending ? "Sending…" : sendAt ? "Schedule" : "Send"}
-                </Button>
-              </div>
+              <SchedulePicker sendAt={sendAt} onChange={setSendAt} timeZone={info.timeZone} />
+              <Button type="submit" size="sm" disabled={pending || !hasWords} aria-keyshortcuts="Control+Enter Meta+Enter" className="h-8 px-3.5">
+                <Send aria-hidden />
+                {pending ? "Sending…" : sendAt ? "Schedule" : "Send"}
+              </Button>
             </div>
           )}
-          {sendAt && !quiet && (
-            <p className="flex items-center gap-2 text-xs text-muted-foreground">
-              <CalendarClock aria-hidden className="size-3.5" />
-              Goes out {momentIn(sendAt, info.timeZone, new Date())}, New York time.
-              <button type="button" onClick={() => setSendAt(null)} className="inline-flex min-h-6 items-center font-semibold underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-                Send now instead
-              </button>
-            </p>
-          )}
-        </>
+        </div>
+      )}
+      {missing && !blocked && (
+        <p id={`missing-${info.personId}`} role="alert" className="text-xs font-semibold text-bad">
+          {missing}
+        </p>
+      )}
+      {sendAt && !quiet && !blocked && (
+        <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+          <CalendarClock aria-hidden className="size-3.5" />
+          Goes out {momentIn(sendAt, info.timeZone, new Date())}, New York time.
+          <button
+            type="button"
+            onClick={() => setSendAt(null)}
+            className="inline-flex min-h-6 items-center font-semibold underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            Send now instead
+          </button>
+        </p>
       )}
     </form>
   );
@@ -386,7 +426,7 @@ function SchedulePicker({ sendAt, onChange, timeZone }: { sendAt: Date | null; o
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" size="icon" aria-label={sendAt ? "Change when it goes out" : "Send later"} aria-pressed={Boolean(sendAt)}>
+        <Button type="button" variant="ghost" size="icon" aria-label={sendAt ? "Change when it goes out" : "Send later"} title="Send later" aria-pressed={Boolean(sendAt)} className="size-8">
           <CalendarClock aria-hidden />
         </Button>
       </PopoverTrigger>

@@ -83,32 +83,21 @@ export function MessageItem({ m }: { m: ConversationMessage }) {
       ) : (
         <div className={cn("w-full max-w-[92%] rounded-xl border p-3.5 text-sm", mine ? "bg-secondary" : "bg-card", notSent && "border-dashed")}>
           {m.subject && <p className="mb-1.5 font-semibold break-words">{m.subject}</p>}
-          <p className={cn("break-words whitespace-pre-wrap", long && !all && "line-clamp-4")}>{m.text}</p>
-          {long && (
+          {/* One control for every email: "Show the full email" opens it as sent when there is one, else unfolds the words. */}
+          {!full && <p className={cn("break-words whitespace-pre-wrap", long && !all && "line-clamp-4")}>{m.text}</p>}
+          {(long || m.hasFullEmail) && (
             <button
               type="button"
-              aria-expanded={all}
-              onClick={() => setAll((v) => !v)}
+              aria-expanded={m.hasFullEmail ? full : all}
+              onClick={() => (m.hasFullEmail ? setFull((v) => !v) : setAll((v) => !v))}
               className="mt-1 inline-flex min-h-6 items-center text-xs font-semibold text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
             >
-              {all ? "Show less" : "Show all"}
+              {(m.hasFullEmail ? full : all) ? "Show less" : "Show the full email"}
             </button>
           )}
-          {m.hasFullEmail && (
+          {full && (
             <div className="mt-2">
-              <button
-                type="button"
-                aria-expanded={full}
-                onClick={() => setFull((v) => !v)}
-                className="inline-flex min-h-6 items-center text-xs font-semibold text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                {full ? "Hide the full email" : "Show the full email"}
-              </button>
-              {full && (
-                <div className="mt-2">
-                  <EmailFrame messageId={m.id} subject={m.subject} />
-                </div>
-              )}
+              <EmailFrame messageId={m.id} subject={m.subject} />
             </div>
           )}
         </div>

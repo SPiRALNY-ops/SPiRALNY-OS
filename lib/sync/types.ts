@@ -17,6 +17,8 @@ export type SyncConfig = {
   gscSiteUrl?: string;
   leadSheetId?: string;
   gmailQuery: string;
+  /** Who may send the form notifications (domains or addresses); see lib/sources/mail-auth.ts. */
+  formSenders?: string[];
   instantlyApiKey?: string;
 };
 

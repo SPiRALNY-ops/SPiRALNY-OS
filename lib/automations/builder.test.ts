@@ -98,7 +98,7 @@ describe("the builder", () => {
     expect(r.steps.map((s) => [s.kind, s.at, s.text])).toEqual([
       ["wait", "2026-12-04T02:00:00.000Z", "Wait 1 day, until 9 PM"],
       // 9 PM is quiet hours: held until 9 AM.
-      ["send", "2026-12-04T14:00:00.000Z", "Texts 6465550134 (held until the morning)"],
+      ["send", "2026-12-04T14:00:00.000Z", "Texts (646) 555-0134 (held until the morning)"],
       ["check", null, "Checks whether their plan is Referral: yes."],
       ["change", "2026-12-04T14:00:00.000Z", "Add the tag “referral nudge”"],
       ["check", null, "Checks whether they have the tag “referral nudge”: yes."],
@@ -107,7 +107,8 @@ describe("the builder", () => {
     ]);
     expect(r.steps[1].preview).toEqual({ body: "Hi Jane, any questions?" });
     expect(r.steps[5].preview?.subject).toBe("For Jane");
-    expect(r.steps[5].preview?.body).toContain("Start here: https://os.spiralny.com/f/welcome-referral?t=test-welcome-referral");
+    // The words as written (Try it shows a link as its words): their own Welcome form for their plan.
+    expect(r.steps[5].preview?.body).toContain("[Start here](https://os.spiralny.com/f/welcome-referral?t=test-welcome-referral)");
     expect(await db.query("select (select count(*) from spiral.messages) + (select count(*) from spiral.automation_runs) + (select count(*) from spiral.person_tags) as n")).toEqual(before);
 
     // A meeting automation with no meeting coming up: it says so and pretends one tomorrow at 2 PM.

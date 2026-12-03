@@ -2,6 +2,7 @@
  * Checking what someone typed into a form, the same way in the browser (to say what's wrong at
  * once) and on the server (which decides). Errors are in plain words, one per field. Client-safe.
  */
+import { plainName } from "@/lib/names";
 import { normalizePlan, type Plan } from "@/lib/plans";
 import type { Field, FormDefinition } from "./definition";
 
@@ -60,11 +61,16 @@ function checkOne(f: Field, raw: string | FileInfo | null | undefined): { value:
   }
 }
 
+/** Answers that become the person's name must be a name (never a web address: see plainName). */
+const NAME_TARGETS = new Set(["first_name", "last_name", "full_name"]);
+
 export function checkAnswers(d: FormDefinition, input: Record<string, string | FileInfo | null | undefined>): Checked {
   const values: Values = {};
   const errors: Record<string, string> = {};
   for (const f of d.fields) {
-    const r = checkOne(f, input[f.key]);
+    let r = checkOne(f, input[f.key]);
+    if ("value" in r && typeof r.value === "string" && f.target && NAME_TARGETS.has(f.target) && !plainName(r.value))
+      r = { error: "Type just your name here." };
     if ("error" in r) errors[f.key] = r.error;
     else values[f.key] = r.value;
   }

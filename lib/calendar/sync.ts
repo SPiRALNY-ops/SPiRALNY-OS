@@ -29,9 +29,46 @@ const own = (email: string) => {
   return OWN_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`));
 };
 
+/** Where online meetings happen. Only links to these ever reach a lead as {{appointment_place}}. */
+export const MEETING_HOSTS = ["meet.google.com", "zoom.us", "teams.microsoft.com", "teams.live.com", "webex.com", "gotomeeting.com", "whereby.com"];
+
+const meetingUrl = (raw: string | undefined): string | null => {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" && MEETING_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`)) ? u.href : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Where the meeting is, as reminders say it: a street address as written, or a link to a known
+ * meeting service (Meet, Zoom, Teams…). Any other link in the location is left out, so a reminder
+ * from Spiral NY never sends a lead to a site nobody here chose.
+ */
 export function placeOf(e: CalendarEvent): string | null {
-  const video = e.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri;
-  return (e.location?.trim() || e.hangoutLink || video || null)?.slice(0, 500) ?? null;
+  const video = meetingUrl(e.hangoutLink) ?? meetingUrl(e.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri);
+  const location = e.location?.trim();
+  if (location) {
+    const links = location.match(/https?:\/\/[^\s<>"]+/gi) ?? [];
+    const linkish = links.length > 0 || /www\.|[a-z0-9-]+\.[a-z]{2,}\/|@/i.test(location);
+    if (!linkish) return location.slice(0, 500);
+    const meeting = links.map(meetingUrl).find(Boolean);
+    if (meeting) return meeting.slice(0, 500);
+  }
+  return video?.slice(0, 500) ?? null;
+}
+
+/**
+ * A meeting Marcel (or Spiral NY's team) made, or one he accepted. Anyone can send him an invite
+ * and Google adds it to his calendar; such an invite, with a lead's email on it, must not start
+ * Spiral NY's reminders to that lead.
+ */
+export function ourMeeting(e: CalendarEvent): boolean {
+  if (e.organizer?.self) return true;
+  if (e.organizer?.email && own(e.organizer.email.toLowerCase())) return true;
+  return (e.attendees ?? []).some((a) => a.self && (a.organizer || a.responseStatus === "accepted"));
 }
 
 type Status = "booked" | "confirmed" | "canceled";
@@ -89,7 +126,13 @@ export async function applyEvent(tx: Tx, e: CalendarEvent, starts: boolean, now:
     [`${e.id.replace(/[\\%_]/g, (c) => `\\${c}`)}|%`],
   );
   const startIso = e.start?.dateTime ? new Date(e.start.dateTime).toISOString() : null;
-  const live = e.status !== "cancelled" && startIso !== null && e.eventType !== "workingLocation" && e.eventType !== "outOfOffice" && e.eventType !== "focusTime";
+  const live =
+    e.status !== "cancelled" &&
+    startIso !== null &&
+    e.eventType !== "workingLocation" &&
+    e.eventType !== "outOfOffice" &&
+    e.eventType !== "focusTime" &&
+    ourMeeting(e);
   const seen = new Set<string>();
 
   if (live) {

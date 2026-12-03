@@ -162,7 +162,7 @@ export function TryIt({ definition, timeZone }: { definition: Definition; timeZo
                     {s.preview && (
                       <div className="mt-2 rounded-xl border bg-muted/50 p-3 text-sm">
                         {s.preview.subject && <p className="mb-2 font-semibold break-words">{s.preview.subject}</p>}
-                        <p className="break-words whitespace-pre-wrap">{s.preview.body}</p>
+                        <p className="break-words whitespace-pre-wrap">{withLinks(s.preview.body)}</p>
                       </div>
                     )}
                   </div>
@@ -179,4 +179,27 @@ export function TryIt({ definition, timeZone }: { definition: Definition; timeZo
       )}
     </div>
   );
+}
+
+/**
+ * [Words](link) as the email shows it: the words, underlined (the address on hover). A link this copy
+ * of Spiral OS can't make yet ("[their Welcome form link]") says so after the words.
+ */
+const LINK = /\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+|\[[^\]\n]{1,80}\])\)/g;
+function withLinks(body: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  let last = 0;
+  for (const m of body.matchAll(LINK)) {
+    out.push(body.slice(last, m.index));
+    const blank = m[2].startsWith("[");
+    out.push(
+      <span key={m.index} title={blank ? undefined : m[2]} className="font-semibold underline underline-offset-4">
+        {m[1]}
+      </span>,
+    );
+    if (blank) out.push(<span key={`${m.index}b`} className="text-muted-foreground"> ({m[2].slice(1, -1)})</span>);
+    last = m.index + m[0].length;
+  }
+  out.push(body.slice(last));
+  return out;
 }

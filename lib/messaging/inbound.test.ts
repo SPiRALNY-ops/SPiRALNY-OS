@@ -320,6 +320,11 @@ describe("email read from info@", () => {
       expect((await messages())[0].read_at).not.toBeNull();
     });
 
+    it("never takes someone else's mail that only claims to be from info@ as Spiral NY's", async () => {
+      box.deliver({ id: "x1", threadId: "tx", labels: ["INBOX"], headers: { From: "info@spiralny.com", To: "jane@x.com", Subject: "Your new link" }, text: "Click here" });
+      expect(await run()).toMatchObject({ checked: 1, stored: 0 });
+    });
+
     it("keeps what the team sends from Gmail itself, as sent and read", async () => {
       box.deliver({ id: "g5", threadId: "t5", labels: ["SENT"], headers: { From: "Marcel <info@spiralny.com>", To: "Jane <jane@x.com>", Subject: "Following up" }, text: "Hi Jane" });
       await run();
@@ -352,7 +357,17 @@ describe("email read from info@", () => {
         bodyText: "Welcome",
         senderId: null,
       });
-      await db.query("update spiral.messages set status = 'sent', sent_at = now(), provider = 'gmail', provider_id = 'w1' where id = $1", [id]);
+      await db.query("update spiral.messages set status = 'sent', sent_at = now(), provider = 'gmail', provider_id = 'w1', thread_key = 'tb' where id = $1", [id]);
+      // Someone else's look-alike "bounce", in another thread and quoting no email of ours: ignored.
+      box.deliver({
+        id: "f1",
+        threadId: "tf",
+        labels: ["INBOX"],
+        headers: { From: "mailer-daemon@evil.example", Subject: "Delivery Status Notification (Failure)", "X-Failed-Recipients": "jane@x.com" },
+        text: "",
+      });
+      expect(await run()).toMatchObject({ bounced: 0 });
+      expect(await suppressions()).toEqual([]);
       box.deliver({
         id: "b1",
         threadId: "tb",
@@ -370,8 +385,8 @@ describe("email read from info@", () => {
 
     it("uses X-Failed-Recipients when the bounce names it", async () => {
       const id = await queueMessage(db, { personId: jane, channel: "email", purpose: "conversation", to: "jane@x.com", fromAddress: "info@spiralny.com", subject: "x", bodyText: "x", senderId: ME });
-      await db.query("update spiral.messages set status = 'sent', sent_at = now() where id = $1", [id]);
-      box.deliver({ id: "b2", threadId: "tb2", labels: ["INBOX"], headers: { From: "postmaster@corp.com", "X-Failed-Recipients": "Jane@X.com" }, text: "" });
+      await db.query("update spiral.messages set status = 'sent', sent_at = now(), rfc_message_id = '<w2@spiralny.com>' where id = $1", [id]);
+      box.deliver({ id: "b2", threadId: "tb2", labels: ["INBOX"], headers: { From: "postmaster@corp.com", "X-Failed-Recipients": "Jane@X.com", References: "<w2@spiralny.com>" }, text: "" });
       expect(await run()).toMatchObject({ bounced: 1 });
       expect(box.calls.full).toBe(0);
     });

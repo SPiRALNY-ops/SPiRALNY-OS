@@ -50,7 +50,7 @@ export function ConversationPanel({ personId, conversation }: { personId: string
   const defaultChannel: Channel = (lastTheirs?.channel as Channel | undefined) ?? (c.sms.address && !c.sms.blocked ? "sms" : "email");
 
   return (
-    <div className="flex h-[calc(100svh-8.5rem)] min-h-96 flex-col overflow-hidden rounded-2xl border bg-card lg:h-auto lg:min-h-0 lg:flex-1">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border bg-card">
       <h2 className="sr-only">Conversation</h2>
       <div
         ref={scroller}
@@ -58,7 +58,7 @@ export function ConversationPanel({ personId, conversation }: { personId: string
           const el = e.currentTarget;
           following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
-        className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5 lg:overscroll-contain"
+        className="relative min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5 lg:overscroll-contain"
       >
         {/* On a wide screen the thread is a reading column, so theirs and ours stay close. */}
         <div className="mx-auto h-full w-full max-w-[52rem]">
@@ -99,7 +99,7 @@ export function ConversationPanel({ personId, conversation }: { personId: string
         )}
         </div>
       </div>
-      <div className="border-t bg-card p-3 sm:p-4">
+      <div className="border-t bg-card px-3 py-2.5 sm:px-4 sm:py-3">
         <div className="mx-auto w-full max-w-[52rem]">
           <Composer info={c} defaultChannel={defaultChannel} />
         </div>

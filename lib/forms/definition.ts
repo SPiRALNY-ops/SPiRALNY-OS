@@ -112,6 +112,9 @@ export function targetFits(type: FieldType, target: FieldTarget): boolean {
 export const DEFAULT_SMS_CONSENT =
   "Yes, SPiRALNY may text me about my inquiry and my application, including appointment reminders. Message frequency varies. Message and data rates may apply. Reply STOP to unsubscribe, HELP for help.";
 
+/** spiralny.com's own policy pages (both checked live on 2026-12-03), shown beside the texting consent. */
+export const SPIRAL_POLICY_LINKS = { privacy: "https://spiralny.com/privacy-policy/", terms: "https://spiralny.com/terms-of-use/" };
+
 /** The four forms HighLevel hosted for Spiral NY, with its questions (Settings can change them). */
 export const FORM_LIBRARY: { slug: string; name: string; kind: FormKind; definition: FormDefinition }[] = [
   {
@@ -130,6 +133,7 @@ export const FORM_LIBRARY: { slug: string; name: string; kind: FormKind; definit
       ],
       submitLabel: "Send",
       thanks: { title: "Thank you!", body: "We got your message and will be in touch soon." },
+      links: SPIRAL_POLICY_LINKS,
     },
   },
   ...(

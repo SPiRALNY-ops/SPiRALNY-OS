@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -8,7 +8,7 @@ import { panelId, tabId, UnderlineTabs } from "@/components/ui/underline-tabs";
 import { cn } from "@/lib/utils";
 import { onCompose } from "../conversation/compose-bus";
 import { AutoRefresh } from "../auto-refresh";
-import { lastBoard, openedFromBoard } from "../board-memory";
+import { lastBoard, takeOpened } from "../board-memory";
 
 type Pane = "conversation" | "about" | "activity";
 
@@ -41,17 +41,19 @@ export function RecordLayout({
   const panel = (key: Pane) => ({ role: "tabpanel" as const, id: panelId(base, key), "aria-labelledby": tabId(base, key) });
 
   return (
-    <div className="flex min-h-[calc(100svh-3.5rem)] flex-col lg:h-svh lg:min-h-0">
-      <div className="border-b bg-background px-4 pt-3 pb-3.5 sm:px-6 lg:px-6">
+    // Exactly the window's height (under the phone's top bar): the header stays, each column scrolls
+    // on its own, and on a phone the composer sits at the bottom of the screen.
+    <div className="flex h-[calc(100dvh-3.5rem)] flex-col lg:h-dvh">
+      <div className="flex shrink-0 items-start gap-2 border-b bg-background py-2.5 pr-4 pl-2 sm:pr-6 sm:pl-3 lg:pl-4">
         <BackToLeads personId={personId} />
-        <div className="mt-1.5">{header}</div>
+        <div className="min-w-0 flex-1">{header}</div>
       </div>
 
       {/* Below 1024: which column shows. */}
       <UnderlineTabs
         label="Show"
         base={base}
-        className="sticky top-14 z-10 bg-background px-4 sm:px-6 lg:hidden"
+        className="shrink-0 bg-background px-4 sm:px-6 lg:hidden"
         value={pane}
         onChange={setPane}
         tabs={[
@@ -61,7 +63,7 @@ export function RecordLayout({
         ]}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 p-4 sm:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:p-6 xl:grid-cols-[280px_minmax(0,1fr)_320px] 2xl:grid-cols-[300px_minmax(0,1fr)_360px] 3xl:grid-cols-[380px_minmax(0,1fr)_440px]">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 p-3 sm:px-6 sm:py-4 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:p-6 xl:grid-cols-[280px_minmax(0,1fr)_320px] 2xl:grid-cols-[300px_minmax(0,1fr)_360px] 3xl:grid-cols-[minmax(380px,1fr)_minmax(0,2.4fr)_minmax(440px,1.2fr)]">
         <section
           {...panel("about")}
           className={cn("flex min-h-0 flex-col lg:order-2 xl:order-1", pane !== "about" && "max-lg:hidden", side !== "about" && "lg:max-xl:hidden")}
@@ -69,7 +71,7 @@ export function RecordLayout({
           {/* 1024 to 1279: About or Activity in the right column. */}
           <h2 className="sr-only">About them</h2>
           <SideSwitch side={side} onChange={setSide} />
-          <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border bg-card lg:overscroll-contain">{about}</div>
+          <div className="relative min-h-0 flex-1 overflow-y-auto rounded-2xl border bg-card lg:overscroll-contain">{about}</div>
         </section>
 
         <section {...panel("conversation")} className={cn("flex min-h-0 flex-col lg:order-1 xl:order-2", pane !== "conversation" && "max-lg:hidden")}>
@@ -82,7 +84,7 @@ export function RecordLayout({
         >
           <h2 className="sr-only">Tasks, notes and history</h2>
           <SideSwitch side={side} onChange={setSide} />
-          <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border bg-card lg:overscroll-contain">{activity}</div>
+          <div className="relative min-h-0 flex-1 overflow-y-auto rounded-2xl border bg-card lg:overscroll-contain">{activity}</div>
         </section>
       </div>
       <AutoRefresh />
@@ -118,19 +120,25 @@ function SideSwitch({ side, onChange }: { side: "about" | "activity"; onChange: 
  */
 function BackToLeads({ personId }: { personId: string }) {
   const router = useRouter();
+  // Read once on arrival (the note is cleared as it's read; set only on true, so a second effect run keeps it).
+  const fromBoard = useRef<string | null>(null);
+  useEffect(() => {
+    if (takeOpened(personId)) fromBoard.current = personId;
+  }, [personId]);
   return (
     <Link
       href="/leads"
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // a new tab gets plain Leads
         e.preventDefault();
-        if (openedFromBoard(personId) && window.history.length > 1) router.back();
+        if (fromBoard.current === personId && window.history.length > 1) router.back();
         else router.push(lastBoard());
       }}
-      className="inline-flex min-h-6 items-center gap-1.5 rounded-full text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+      aria-label="Back to Leads"
+      title="Back to Leads"
+      className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <ArrowLeft aria-hidden className="size-4" />
-      Leads
+      <ArrowLeft aria-hidden className="size-5" />
     </Link>
   );
 }

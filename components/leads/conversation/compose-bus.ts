@@ -3,8 +3,8 @@
 import type { Channel } from "@/lib/messaging/types";
 
 /**
- * The record's Text and Email buttons open the composer on that channel (it may be further down the
- * sheet): a small event the composer listens for, keyed by the lead so two open records never mix.
+ * The lead page's Text and Email buttons open the composer on that channel (on a phone it's under
+ * another tab): a small event the composer listens for, keyed by the lead so two pages never mix.
  */
 const EVENT = "spiral:compose";
 

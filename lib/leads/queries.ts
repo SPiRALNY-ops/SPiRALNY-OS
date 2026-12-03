@@ -65,15 +65,16 @@ type CardRow = LastMessageRow & {
   last_contacted_at: Date | string | null;
   task_title: string | null;
   task_due: string | null;
+  stage_known?: boolean;
 };
 
 
 
 /** Today in New York and the time zone: what every date on a card is worded against. */
-export type Clock = { today: string; tz: string; now?: Date };
+export type Clock = { today: string; tz: string; now?: Date; viewerId?: string };
 const clock = (): Clock => ({ today: todayIn(env().TIMEZONE), tz: env().TIMEZONE, now: new Date() });
 
-function toCard(r: CardRow, { today, tz, now }: Clock): LeadCard {
+function toCard(r: CardRow, { today, tz, now, viewerId }: Clock): LeadCard {
   const day = (v: Date | string) => todayIn(tz, new Date(v));
   return {
     id: r.id,
@@ -88,6 +89,7 @@ function toCard(r: CardRow, { today, tz, now }: Clock): LeadCard {
     stageChangedAt: iso(r.stage_changed_at)!,
     daysInStage: Math.max(0, daysBetween(day(r.stage_changed_at), today)),
     stageChangedLabel: dayLabel(day(r.stage_changed_at), today),
+    stageKnown: r.stage_known ?? true,
     firstSeenAt: iso(r.first_seen_at)!,
     firstSeenLabel: dayLabel(day(r.first_seen_at), today),
     lastContactedAt: iso(r.last_contacted_at),
@@ -95,7 +97,7 @@ function toCard(r: CardRow, { today, tz, now }: Clock): LeadCard {
     nextTask: r.task_title
       ? { title: r.task_title, dueOn: r.task_due, due: dueOf(r.task_due, today), label: dueLabel(r.task_due, today) }
       : null,
-    lastMessage: lastMessageOf(r, tz, now ?? new Date()),
+    lastMessage: lastMessageOf(r, tz, now ?? new Date(), viewerId),
     unread: r.unread ?? 0,
   };
 }
@@ -104,6 +106,7 @@ const CARD_SELECT = `
   p.id, p.full_name, p.email, p.phone, p.stage, p.plan, p.source, p.state, p.assigned_to,
   coalesce(pr.full_name, pr.email) as assigned_name,
   p.stage_changed_at, p.first_seen_at, p.last_contacted_at,
+  (p.origin <> 'highlevel' or exists (select 1 from spiral.lead_events se where se.person_id = p.id and se.kind = 'stage')) as stage_known,
   t.title as task_title, t.due_on::text as task_due,
   ${LAST_MESSAGE_SELECT}`;
 
@@ -151,6 +154,11 @@ function filterSql(f: Filters, viewerId: string, ctx: Context, start = 1): { whe
   }
   if (f.state) add((n) => `p.state = ${n}`, f.state);
   if (f.origin) add((n) => `p.origin = ${n}`, f.origin);
+  if (f.tag)
+    add(
+      (n) => `exists (select 1 from spiral.person_tags pt join spiral.tags t on t.id = pt.tag_id where pt.person_id = p.id and lower(t.name) = lower(${n}))`,
+      f.tag,
+    );
   if (f.assigned === "none") parts.push("p.assigned_to is null");
   else if (f.assigned === "me") add((n) => `p.assigned_to = ${n}::uuid`, viewerId);
   else if (f.assigned) add((n) => `p.assigned_to = ${n}::uuid`, f.assigned);
@@ -228,7 +236,7 @@ export async function readBoard(db: Pick<Db, "query">, filters: Filters, viewerI
     cards: Object.fromEntries(STAGES.map((s) => [s.key, []])) as unknown as Record<Stage, LeadCard[]>,
     total: Object.values(counts).reduce((a, b) => a + b, 0),
   };
-  for (const r of rows) result.cards[r.stage].push(toCard(r, c));
+  for (const r of rows) result.cards[r.stage].push(toCard(r, { ...c, viewerId }));
   return result;
 }
 
@@ -256,7 +264,7 @@ export async function readList(db: Pick<Db, "query">, filters: Filters, viewerId
       [limit, ...params],
     ),
   ]);
-  return { rows: rows.map((r) => toCard(r, c)), total: count?.n ?? 0 };
+  return { rows: rows.map((r) => toCard(r, { ...c, viewerId })), total: count?.n ?? 0 };
 }
 
 /** The numbers in the band at the top of the page (never filtered). */
@@ -479,7 +487,7 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
 
   return {
     status: person.removed_at ? "removed" : "ok",
-    card: toCard(person, c),
+    card: toCard(person, { ...c, viewerId }),
     licenseNumber: person.license_number,
     // "Lead sheet: …" is how the old sheet marked its rows; Leads doesn't use the sheet.
     sourceDetail: person.source_detail && !person.source_detail.startsWith("Lead sheet:") ? person.source_detail : null,

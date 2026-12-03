@@ -25,6 +25,8 @@ export type CalendarEvent = {
   start?: { dateTime?: string; date?: string };
   end?: { dateTime?: string; date?: string };
   attendees?: CalendarAttendee[];
+  /** Who made it (Events resource "organizer"; self = the calendar being read). */
+  organizer?: { email?: string; self?: boolean };
   eventType?: string;
 };
 export type EventsPage = { items?: CalendarEvent[]; nextPageToken?: string; nextSyncToken?: string };

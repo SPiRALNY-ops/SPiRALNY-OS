@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { InfoTip } from "@/components/analytics/info-tip";
 import { CircleAlert, CircleCheck, Clock, Loader2, MinusCircle, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { approveAction, declineAction, retryAction } from "@/app/(os)/onboarding/actions";
@@ -33,9 +34,12 @@ export function OnboardingBoard({ items, connections, manager }: { items: Item[]
     const t = setInterval(() => router.refresh(), 3000);
     return () => clearInterval(t);
   }, [working.length, router]);
-  const missing = [!connections.google && "Google account set-up (the provisioning service account)", !connections.wordpress && "SPiRALNY Cloud (a WordPress Application Password)"].filter(
-    Boolean,
-  ) as string[];
+  // In plain words for the team; what exactly is missing is behind the "?" for OpsLabs.
+  const missing = [!connections.google && "Google accounts", !connections.wordpress && "SPiRALNY Cloud logins"].filter(Boolean) as string[];
+  const missingTech = [
+    !connections.google && "Google: the service account with its own admin role (Directory API).",
+    !connections.wordpress && "SPiRALNY Cloud: a WordPress Application Password for spiralny.com.",
+  ].filter(Boolean) as string[];
 
   return (
     <div className="flex flex-col gap-8">
@@ -43,7 +47,17 @@ export function OnboardingBoard({ items, connections, manager }: { items: Item[]
         <p className="flex items-start gap-2 rounded-xl border px-4 py-3 text-sm">
           <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <span>
-            Not connected yet: {missing.join(" and ")}. You can still approve; those steps wait here until {manager ? "they're connected" : "OpsLabs connects them"}, then carry on with Try again.
+            Spiral OS can&apos;t make {missing.join(" or ")} yet. You can still approve; {missing.length === 1 ? "that step waits" : "those steps wait"} here
+            until OpsLabs connects {missing.length === 1 ? "it" : "them"}, then carry on with Try again.
+            {manager && (
+              <InfoTip label="What's missing">
+                {missingTech.map((t) => (
+                  <span key={t} className="block">
+                    {t}
+                  </span>
+                ))}
+              </InfoTip>
+            )}
           </span>
         </p>
       )}
@@ -77,13 +91,11 @@ export function OnboardingBoard({ items, connections, manager }: { items: Item[]
             </Group>
           )}
         </div>
-        {finished.length > 0 && (
-          <Group title="Finished lately">
-            {finished.map((o) => (
-              <FinishedRow key={o.id} o={o} />
-            ))}
-          </Group>
-        )}
+        <Group title="Finished lately" note="The last 10." empty="Nobody has been set up through Spiral OS yet. Each one shows here once their accounts are made.">
+          {finished.map((o) => (
+            <FinishedRow key={o.id} o={o} />
+          ))}
+        </Group>
       </div>
     </div>
   );

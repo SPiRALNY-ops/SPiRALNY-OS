@@ -7,12 +7,16 @@ import { upsertPerson } from "@/lib/people";
 import { emit } from "@/lib/automations/events";
 import { normalizePlan } from "@/lib/plans";
 import { getMessage, listMessageIds, readMessage } from "@/lib/sources/gmail";
+import { verifiedSender } from "@/lib/sources/mail-auth";
 import { parseSpiralEntry } from "@/lib/sources/wpforms-email";
 import { hasRows } from "./store";
 import type { SourceResult, SyncContext } from "./types";
 
 /** Re-read a couple of days before the newest stored email; duplicates are skipped by message ID. */
 const OVERLAP_DAYS = 2;
+
+/** Who may send the notifications when the setting is missing: Spiral NY's own domain. */
+export const DEFAULT_FORM_SENDERS = ["spiralny.com"];
 
 /** OpsLabs' own test entries (our addresses) never count as Spiral NY leads. */
 export const TEST_EMAIL_DOMAINS = ["outreachify.io"];
@@ -45,6 +49,7 @@ export async function syncForms(ctx: SyncContext): Promise<SourceResult> {
   let written = 0;
   let ignored = 0;
   let tests = 0;
+  let unverified = 0;
   const days: string[] = [];
   for (const id of ids.filter((i) => !known.has(i))) {
     const message = readMessage(await getMessage(ctx.fetch, token, id));
@@ -57,8 +62,12 @@ export async function syncForms(ctx: SyncContext): Promise<SourceResult> {
       tests++;
       continue;
     }
+    // Anyone can send an email with this subject. Only one Gmail confirms came from Spiral NY's own
+    // website may add or move a lead or start an automation; any other still counts in Analytics.
+    const sender = verifiedSender(message.headers, config.formSenders ?? DEFAULT_FORM_SENDERS);
+    if (!sender.verified) unverified++;
     await db.transaction(async (tx) => {
-      const personId = await upsertPerson(tx, {
+      const personId = !sender.verified ? null : await upsertPerson(tx, {
         fullName: entry.fullName,
         email: entry.email,
         phone: entry.phone,
@@ -71,8 +80,8 @@ export async function syncForms(ctx: SyncContext): Promise<SourceResult> {
       const inserted = await tx.query(
         `insert into spiral.form_entries
            (gmail_message_id, form_id, form_name, entry_id, entry_type, received_at, full_name, email, phone,
-            license_number, plan, amount_cents, page_url, fields, person_id)
-         values ($1, $2, $3, $4, $5, $6::timestamptz, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15)
+            license_number, plan, amount_cents, page_url, fields, person_id, sender, sender_verified)
+         values ($1, $2, $3, $4, $5, $6::timestamptz, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17)
          on conflict (gmail_message_id) do nothing
          returning id`,
         [
@@ -91,6 +100,8 @@ export async function syncForms(ctx: SyncContext): Promise<SourceResult> {
           entry.pageUrl,
           JSON.stringify(entry.fields),
           personId,
+          sender.from,
+          sender.verified,
         ],
       );
       // A form filled on the website (finished or not) may start automations: welcome emails,
@@ -100,7 +111,15 @@ export async function syncForms(ctx: SyncContext): Promise<SourceResult> {
           type: "form.submitted",
           personId,
           at: message.receivedAt,
-          data: { formId: entry.formId, formName: entry.formName, formKind: "signup", entryType: entry.entryType, plan: normalizePlan(entry.plan) },
+          data: {
+            formId: entry.formId,
+            formName: entry.formName,
+            formKind: "signup",
+            entryType: entry.entryType,
+            plan: normalizePlan(entry.plan),
+            // Where they filled it ("pick up where you left off" links back there).
+            ...(entry.pageUrl ? { pageUrl: entry.pageUrl } : {}),
+          },
         });
     });
     written++;
@@ -109,7 +128,10 @@ export async function syncForms(ctx: SyncContext): Promise<SourceResult> {
 
   const note =
     (ignored ? ` ${ignored} matching ${ignored === 1 ? "email was" : "emails were"} not Spiral OS entries and ${ignored === 1 ? "was" : "were"} ignored.` : "") +
-    (tests ? ` ${tests} OpsLabs test entr${tests === 1 ? "y was" : "ies were"} skipped.` : "");
+    (tests ? ` ${tests} OpsLabs test entr${tests === 1 ? "y was" : "ies were"} skipped.` : "") +
+    (unverified
+      ? ` ${unverified} entr${unverified === 1 ? "y" : "ies"} came from a sender Gmail couldn't confirm as Spiral NY's website (FORM_EMAIL_SENDERS), so ${unverified === 1 ? "it counts" : "they count"} in Analytics only and didn't touch Leads.`
+      : "");
   if (!(await hasRows(db, "spiral.form_entries"))) {
     return {
       status: "skipped",

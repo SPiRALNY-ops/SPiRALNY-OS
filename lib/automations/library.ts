@@ -23,22 +23,12 @@ const CLOUD = "[Click Here to Access the SPiRALNY Cloud](https://spiralny.com/sp
 const ACTIVATE =
   "First Step\n🌟 Activate Your SPiRALNY Account\nTo get started, simply click below to set up your exclusive SPiRALNY Workspace and gain access to SPiRALNY Cloud, our powerful platform designed to streamline your workflow and enhance your productivity.";
 
-/** The welcome email for an agent with a New York license (HighLevel's "Welcome Agent Email"). */
-const WELCOME_LICENSED = [
-  "👋 Welcome to SPiRALNY, {{first_name|there}}!",
-  "We're delighted to officially welcome you to SPiRALNY, where excellence meets opportunity. As part of our elite network of agents, you now have access to industry-leading tools and resources designed to elevate your success.",
-  ACTIVATE,
-  "[Click Here to Create Your SPiRALNY Account]({{onboarding_link}})",
-  `Step Two\n${PROFILES}`,
-  `Step Three\n${ACCESS}`,
-  CLOUD,
-  "Should you have any questions or need assistance during your setup, our team is here to support you every step of the way.",
-  "Welcome to a brokerage designed for you. Welcome to SPiRALNY.",
-  SIGN_OFF,
-].join("\n\n");
-
-/** For someone still getting their license (HighLevel's "Welcome Agent Email (No Licence)"). */
-const WELCOME_UNLICENSED = [
+/**
+ * The 90% and 100% plans (HighLevel's "Welcome Agent Email"). Since March 2026 HighLevel sends this
+ * one text to every commission sign-up, licensed or not: the eAccess steps first, then "we will
+ * associate you immediately" for anyone who already has a license.
+ */
+const WELCOME_COMMISSION = [
   "👋 Welcome to SPiRALNY, {{first_name|there}}!",
   BROKER_LICENSE,
   ACTIVATE,
@@ -48,6 +38,7 @@ const WELCOME_UNLICENSED = [
   `Last Step\n${ACCESS}`,
   CLOUD,
   "Should you have any questions or need assistance during your setup, our team is here to support you every step of the way.",
+  SUPPORT,
   "Welcome to a brokerage designed for you. Welcome to SPiRALNY.",
   SIGN_OFF,
 ].join("\n\n");
@@ -128,15 +119,7 @@ const SPECS: AutomationSpec[] = [
               type: "if",
               when: { planIs: ["Referral"] },
               then: [{ id: "referral", type: "email", subject: "✅ Welcome to SPiRALNY", body: WELCOME_REFERRAL, maxLateMinutes: 2880 }],
-              else: [
-                {
-                  id: "licensed",
-                  type: "if",
-                  when: { hasLicense: true },
-                  then: [{ id: "welcome", type: "email", subject: "✅ Welcome to SPiRALNY – Unlock Your Exclusive Access", body: WELCOME_LICENSED, maxLateMinutes: 2880 }],
-                  else: [{ id: "welcome_new", type: "email", subject: "✅ Welcome to SPiRALNY – Unlock Your Exclusive Access", body: WELCOME_UNLICENSED, maxLateMinutes: 2880 }],
-                },
-              ],
+              else: [{ id: "welcome", type: "email", subject: "✅ Welcome to SPiRALNY – Unlock Your Exclusive Access", body: WELCOME_COMMISSION, maxLateMinutes: 2880 }],
             },
           ],
         },
@@ -162,7 +145,8 @@ const SPECS: AutomationSpec[] = [
             "It looks like you recently started the registration process with SPiRALNY but didn't get a chance to finish.",
             "Your {{plan|SPiRALNY}} sign-up is still waiting for you. If you have any questions or need assistance completing your registration, we're happy to help.",
             "Whenever you're ready, you can pick up right where you left off.",
-            "[Complete your registration](https://spiralny.com/100-commission-brokerage/)",
+            // Back to the page they started on (any of the city pages), else the 100% page.
+            "[Complete your registration and get started with SPiRALNY today]({{form_page|https://spiralny.com/100-commission-brokerage/}})",
             SIGN_OFF,
           ].join("\n\n"),
           maxLateMinutes: 1440,

@@ -30,6 +30,13 @@ export function markOpened(personId: string) {
   store()?.setItem(OPENED, personId);
 }
 
-export function openedFromBoard(personId: string): boolean {
-  return store()?.getItem(OPENED) === personId;
+/**
+ * Whether this lead was just opened from the board; reading it clears the note, so a later visit from
+ * somewhere else (Onboarding, Opt-outs…) doesn't go "back" to that page.
+ */
+export function takeOpened(personId: string): boolean {
+  const s = store();
+  if (s?.getItem(OPENED) !== personId) return false;
+  s.removeItem(OPENED);
+  return true;
 }

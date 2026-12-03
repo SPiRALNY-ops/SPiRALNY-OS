@@ -30,14 +30,17 @@ export function TagsRow({ personId, tags, choices }: { personId: string; tags: T
   return (
     <div className="flex flex-wrap items-center gap-1.5" aria-label="Tags" role="group">
       {tags.map((t) => (
-        <span key={t.id} className="inline-flex h-7 items-center gap-0.5 rounded-full border bg-card pr-0.5 pl-2.5 text-xs font-semibold">
-          {t.name}
+        <span key={t.id} className="group/tag inline-flex h-6 max-w-56 items-center rounded-full border bg-card pl-2.5 text-xs font-semibold">
+          <span className="truncate" title={t.name}>
+            {t.name}
+          </span>
+          {/* The × shows on hover or focus with a mouse; always on touch screens. */}
           <button
             type="button"
             aria-label={`Remove the tag ${t.name}`}
             disabled={pending}
             onClick={() => run(() => removeLeadTag({ id: personId, tagId: t.id }))}
-            className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="-my-px inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/tag:opacity-100"
           >
             <X aria-hidden className="size-3.5" />
           </button>
@@ -47,7 +50,7 @@ export function TagsRow({ personId, tags, choices }: { personId: string; tags: T
         <PopoverTrigger asChild>
           <button
             type="button"
-            className="inline-flex h-7 items-center gap-1 rounded-full border border-dashed px-2.5 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="inline-flex h-6 items-center gap-1 rounded-full border border-dashed px-2.5 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
             <Plus aria-hidden className="size-3.5" />
             {tags.length ? "Tag" : "Add a tag"}

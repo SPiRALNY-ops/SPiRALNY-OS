@@ -30,13 +30,18 @@ export function ProfileSection({ profile, email }: { profile: MyProfile; email: 
         <div className={PANELS}>
           <Panel id="me-alerts" title="Text alerts" description="A text to your cell when a lead texts in.">
             <SettingRow label="Your cell" htmlFor="my-cell" description="Also the phone Spiral OS rings when you call a lead.">
-              <Input id="my-cell" type="tel" autoComplete="tel" value={cell} onChange={(e) => setCell(e.target.value)} placeholder="(917) 555-0100" className="h-9 max-w-64" />
+              <Input id="my-cell" type="tel" autoComplete="tel" value={cell} onChange={(e) => setCell(e.target.value)} placeholder="Your cell number" className="h-9 max-w-64" />
             </SettingRow>
             <SettingRow label="When" description="Only for leads assigned to you, or nobody yet. At most one text per lead every 10 minutes.">
               <label className="flex min-h-9 items-center gap-2.5 text-sm">
                 <input type="checkbox" checked={alerts} onChange={(e) => setAlerts(e.target.checked)} className="size-4 accent-[var(--primary)]" />
                 Text me when a lead texts in
               </label>
+              {alerts && !cell.trim() && (
+                <p role="status" className="mt-1 text-[13px] font-semibold text-bad">
+                  Add your cell above, or these texts have nowhere to go.
+                </p>
+              )}
             </SettingRow>
           </Panel>
           <Panel id="me-signature" title="Email signature" description="Added under every email you write from Spiral OS.">
@@ -44,7 +49,7 @@ export function ProfileSection({ profile, email }: { profile: MyProfile; email: 
               <label htmlFor="my-signature" className="sr-only">
                 Email signature
               </label>
-              <Textarea id="my-signature" value={signature} onChange={(e) => setSignature(e.target.value)} rows={4} maxLength={2000} placeholder={"Marcel Bellucci\nSpiral NY Real Estate\n(646) 551-0590"} />
+              <Textarea id="my-signature" value={signature} onChange={(e) => setSignature(e.target.value)} rows={4} maxLength={2000} placeholder={"Your name\nYour title\nYour phone"} />
             </div>
           </Panel>
         </div>

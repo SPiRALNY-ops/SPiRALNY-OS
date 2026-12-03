@@ -11,7 +11,7 @@ import { openPglite } from "@/lib/db/drivers";
 import { runMigrations } from "@/lib/db/migrate";
 import type { Db } from "@/lib/db/types";
 import type { CalendarEvent, EventsPage, GoogleCalendar } from "@/lib/sources/google-calendar";
-import { placeOf, syncCalendar } from "./sync";
+import { ourMeeting, placeOf, syncCalendar } from "./sync";
 
 function fakeCalendar() {
   let events: CalendarEvent[] = [];
@@ -132,5 +132,31 @@ describe("Marcel's calendar", () => {
     const deps: EngineDeps = { db, timeZone: "America/New_York", appUrl: null, encryptionKey: null, mailFrom: "info@spiralny.com", mailboxConnected: false };
     expect((await processEvents(deps)).started).toBe(1);
     expect(placeOf({ id: "x", location: " 575 Fifth Ave ", hangoutLink: "https://meet.google.com/x" })).toBe("575 Fifth Ave");
+  });
+
+  it("an invite from outside, with a lead on it, is not Spiral NY's meeting", async () => {
+    const cal = fakeCalendar();
+    await syncCalendar({ db, calendar: cal.api, calendarId: "primary" });
+    const outsider = { email: "someone@evil.example", organizer: true };
+    // Google adds it to Marcel's calendar on its own; he hasn't answered it.
+    cal.set(meeting("x1", at(30), [{ email: "jane@example.com" }], { organizer: { email: "someone@evil.example" }, attendees: [{ email: "bellucci@spiralny.com", self: true, responseStatus: "needsAction" }, outsider, { email: "jane@example.com" }] }));
+    await syncCalendar({ db, calendar: cal.api, calendarId: "primary" });
+    expect(await appts()).toEqual([]);
+    expect(await events()).toEqual([]);
+    // Once Marcel accepts it, it's his meeting too.
+    cal.set(meeting("x1", at(30), [{ email: "jane@example.com" }], { organizer: { email: "someone@evil.example" }, attendees: [{ email: "bellucci@spiralny.com", self: true, responseStatus: "accepted" }, outsider, { email: "jane@example.com" }] }));
+    await syncCalendar({ db, calendar: cal.api, calendarId: "primary" });
+    expect(await appts()).toHaveLength(1);
+  });
+
+  it("a reminder only ever links to a known meeting service", () => {
+    expect(ourMeeting({ id: "x", organizer: { email: "team@spiralny.com" } })).toBe(true);
+    expect(ourMeeting({ id: "x", organizer: { self: true } })).toBe(true);
+    expect(ourMeeting({ id: "x", organizer: { email: "a@b.example" }, attendees: [{ email: "m@spiralny.com", self: true, responseStatus: "tentative" }] })).toBe(false);
+    expect(placeOf({ id: "x", location: "Join: https://us02web.zoom.us/j/123?pwd=x" })).toBe("https://us02web.zoom.us/j/123?pwd=x");
+    expect(placeOf({ id: "x", location: "https://evil.example/login", hangoutLink: "https://meet.google.com/abc" })).toBe("https://meet.google.com/abc");
+    expect(placeOf({ id: "x", location: "evil.example/login" })).toBeNull();
+    expect(placeOf({ id: "x", location: "http://zoom.us/j/1" })).toBeNull(); // not https
+    expect(placeOf({ id: "x", hangoutLink: "https://meet.google.com.evil.example/x" })).toBeNull();
   });
 });

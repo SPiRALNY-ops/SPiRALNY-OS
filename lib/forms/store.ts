@@ -187,6 +187,15 @@ export async function submitEntry(db: Db, storage: Storage | null, input: Submit
     );
     if (!inserted.length) throw new LinkUsed();
     const entryId = inserted[0].id;
+    // The same person sending the same open form again within a day starts nothing a second time:
+    // the thanks email and the team's text went out the first time, and since anyone can type
+    // someone else's email into a public form, one address can't be emailed over and over.
+    const [again] = input.link
+      ? []
+      : await tx.query(
+          `select 1 from spiral.form_submissions where form_id = $1 and person_id = $2 and id <> $3 and created_at > $4::timestamptz - interval '1 day' limit 1`,
+          [form.id, personId, entryId, now.toISOString()],
+        );
     if (form.kind === "welcome") {
       if (!input.onboarding) throw new Error("A Welcome form needs the onboarding key and domain.");
       const text = (k: string) => (typeof values[k] === "string" ? (values[k] as string) : null);
@@ -218,6 +227,7 @@ export async function submitEntry(db: Db, storage: Storage | null, input: Submit
       personId,
       at: now,
       data: { formId: form.id, formSlug: form.slug, formName: form.name, formKind: form.kind, entryId, entryType: "complete", ...(who.plan ? { plan: who.plan } : {}) },
+      starts: !again,
     });
     return { ok: true, personId, entryId } as const;
   }).catch((error) => {

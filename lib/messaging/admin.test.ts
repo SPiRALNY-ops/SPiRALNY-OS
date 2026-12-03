@@ -117,12 +117,23 @@ describe("the opt-out list", () => {
     expect(await addOptOut(db, ME, { channel: "sms", address: "jane@x.com" })).toMatchObject({ ok: false });
     await suppress(db, { channel: "sms", address: "+16465550100", reason: "stop" });
 
+    // One row per person: Jane's email and texts together; the unknown number on its own.
     const all = await listOptOuts(db, { q: "", limit: 50 });
-    expect(all.total).toBe(3);
-    expect(all.rows.find((r) => r.address === "+19175550134")).toMatchObject({ reason: "by_hand", label: "set by the team", person: { id: jane.id } });
-    expect(all.rows.find((r) => r.address === "jane@x.com")?.person?.id).toBe(jane.id);
-    expect((await listOptOuts(db, { q: "555-0100", limit: 50 })).rows.map((r) => r.address)).toEqual(["+16465550100"]);
-    expect((await listOptOuts(db, { q: "JANE", limit: 50 })).rows.map((r) => r.address)).toEqual(["jane@x.com"]);
+    expect(all.total).toBe(2);
+    const janes = all.groups.find((g) => g.person?.id === jane.id)!;
+    expect(janes.optOuts.map((o) => [o.channel, o.address, o.label]).sort()).toEqual([
+      ["email", "jane@x.com", "set by the team"],
+      ["sms", "+19175550134", "set by the team"],
+    ]);
+    expect(all.groups.find((g) => !g.person)?.optOuts.map((o) => o.address)).toEqual(["+16465550100"]);
+    expect((await listOptOuts(db, { q: "555-0100", limit: 50 })).groups.flatMap((g) => g.optOuts.map((o) => o.address))).toEqual(["+16465550100"]);
+    // A name, email or phone finds all of that person's opt-outs.
+    expect((await listOptOuts(db, { q: "JANE", limit: 50 })).groups.flatMap((g) => g.optOuts.map((o) => o.address)).sort()).toEqual(["+19175550134", "jane@x.com"]);
+    // A page at a time, newest first.
+    const first = await listOptOuts(db, { q: "", limit: 1 });
+    const second = await listOptOuts(db, { q: "", limit: 1, offset: 1 });
+    expect([first.total, first.groups.length, second.groups.length]).toEqual([2, 1, 1]);
+    expect(first.groups[0].key).not.toBe(second.groups[0].key);
 
     expect(await removeOptOut(db, ME, { channel: "sms", address: "+16465550100" })).toMatchObject({ ok: false, error: expect.stringContaining("START") });
     expect(await removeOptOut(db, ME, { channel: "email", address: "jane@x.com" })).toEqual({ ok: true });

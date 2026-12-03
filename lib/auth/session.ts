@@ -65,6 +65,9 @@ export const TAB_ACCESS: Record<string, Role[]> = {
   analytics: ["owner", "opslabs"],
 };
 
+/** Marcel (owner) and OpsLabs: the ones who may change settings and undo what protects people. */
+export const isManager = (user: Pick<User, "role">) => user.role === "owner" || user.role === "opslabs";
+
 export function canSee(user: User, tab: string): boolean {
   const allowed = TAB_ACCESS[tab];
   return !allowed || allowed.includes(user.role);

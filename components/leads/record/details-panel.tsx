@@ -42,8 +42,11 @@ export function DetailsPanel({
   rec,
   reach,
   fields = [],
+  canLift = false,
 }: {
   rec: LeadRecord;
+  /** Marcel or OpsLabs: may let someone who opted out get emails or texts again. */
+  canLift?: boolean;
   /** Whether they may get emails and texts (from the conversation). */
   reach?: { email: ChannelInfo; sms: ChannelInfo };
   /** The custom fields defined in Settings, with this lead's values. */
@@ -109,8 +112,8 @@ export function DetailsPanel({
             </a>
           )}
         />
-        {reach && c.email && <OptOutRow id={c.id} channel="email" info={reach.email} />}
-        {reach && c.phone && <OptOutRow id={c.id} channel="sms" info={reach.sms} />}
+        {reach && c.email && <OptOutRow id={c.id} channel="email" info={reach.email} canLift={canLift} />}
+        {reach && c.phone && <OptOutRow id={c.id} channel="sms" info={reach.sms} canLift={canLift} />}
       </Group>
       <Group title="Details" id={`details-${c.id}`}>
         <Editable id={c.id} field="plan" label="Plan" value={c.plan ?? ""} onProblem={setProblem} />
@@ -322,35 +325,55 @@ function Editable({
 }
 
 /**
- * Whether they get emails (or texts), and the switch to change it by hand. Someone who replied
- * STOP can only turn texts back on themselves, by texting START.
+ * Whether they get emails (or texts), and the switch to change it by hand. Anyone may stop them;
+ * only Marcel or OpsLabs may allow them again. Someone who replied STOP turns texts back on only by
+ * texting START; someone who unsubscribed or reported spam is allowed again only once they've asked.
  */
-function OptOutRow({ id, channel, info }: { id: string; channel: "email" | "sms"; info: ChannelInfo }) {
+function OptOutRow({ id, channel, info, canLift }: { id: string; channel: "email" | "sms"; info: ChannelInfo; canLift: boolean }) {
   const { pending, run } = useLeadAction();
+  const [asking, setAsking] = useState(false);
   const what = channel === "email" ? "emails" : "texts";
   const out = info.optedOut;
-  const set = (optedOut: boolean) => run(() => setLeadOptOut({ id, channel, optedOut }));
+  const theirChoice = out?.reason === "unsubscribed" || out?.reason === "complaint";
+  const set = (optedOut: boolean, theyAsked = false) =>
+    run(() => setLeadOptOut({ id, channel, optedOut, theyAsked }), { onOk: () => setAsking(false) });
+  const link =
+    "inline-flex min-h-6 items-center shrink-0 text-xs font-semibold text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60";
   return (
     <Row
       label={channel === "email" ? "Emails" : "Texts"}
       action={
-        out?.reason === "stop" ? null : (
-          <button
-            type="button"
-            disabled={pending}
-            onClick={() => set(!out)}
-            className="inline-flex min-h-6 items-center shrink-0 text-xs font-semibold text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
-          >
-            {out ? `Allow ${what} again` : `Stop ${what}`}
+        !out ? (
+          <button type="button" disabled={pending} onClick={() => set(true)} className={link}>
+            Stop {what}
+          </button>
+        ) : out.reason === "stop" || !canLift || asking ? null : (
+          <button type="button" disabled={pending} onClick={() => (theirChoice ? setAsking(true) : set(false))} className={link}>
+            Allow {what} again
           </button>
         )
       }
     >
       {out ? (
-        <span>
-          Stopped {out.since === "Today" || out.since === "Yesterday" ? out.since.toLowerCase() : `on ${out.since}`}
-          <span className="text-muted-foreground"> ({out.label})</span>
-        </span>
+        <>
+          <span>
+            Stopped {out.since === "Today" || out.since === "Yesterday" ? out.since.toLowerCase() : `on ${out.since}`}
+            <span className="text-muted-foreground"> ({out.label})</span>
+          </span>
+          {asking && (
+            <span role="group" aria-label={`Allow ${what} again`} className="mt-2 flex flex-col gap-2 rounded-lg border bg-muted/40 p-2.5 text-[13px]">
+              <span>They {out.label} themselves. Allow {what} again only if they&apos;ve asked to hear from Spiral NY.</span>
+              <span className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" disabled={pending} onClick={() => set(false, true)}>
+                  They asked: allow {what}
+                </Button>
+                <Button type="button" size="sm" variant="outline" onClick={() => setAsking(false)}>
+                  Cancel
+                </Button>
+              </span>
+            </span>
+          )}
+        </>
       ) : (
         <span className="text-muted-foreground">
           Allowed<span className="sr-only">: they can get {what}</span>

@@ -5,7 +5,7 @@ import { LIST_SORTS, PLAN_LABELS, sourceLabel, stageLabel, type LeadCard, type L
 import { Assignee, LastMessageLine, NextTaskLine } from "./lead-card";
 import { LeadLink } from "./lead-link";
 import { ListControls } from "./list-controls";
-import { STAGE_COLORS } from "./stage-series";
+import { STAGE_MARKS } from "./stage-series";
 
 const dash = <span className="text-muted-foreground">—</span>;
 
@@ -18,14 +18,14 @@ const contactOf = (card: LeadCard) => {
 /** The figure each sort is about, for the right side of a phone row. */
 function sortFigure(card: LeadCard, sort: LeadsView["sort"]): string {
   if (sort === "contact") return card.lastContactedLabel ? `Contacted ${card.lastContactedLabel}` : "Never contacted";
-  if (sort === "moved") return `Moved ${card.stageChangedLabel}`;
+  if (sort === "moved") return card.stageKnown ? `Moved ${card.stageChangedLabel}` : "From HighLevel";
   if (sort === "name") return card.lastMessage?.when ?? card.firstSeenLabel;
   return card.firstSeenLabel;
 }
 
 /**
  * Every lead that matches, as rows: a table from `xl` (where every column fits), a list below that.
- * Plan, source and state only get a column when some lead on the page has one.
+ * Plan, source, state, next task and assignee only get a column when some lead on the page has one.
  */
 export function LeadList({ data, view, stageCounts }: { data: ListData; view: LeadsView; stageCounts: Record<string, number> }) {
   const shown = data.rows.length;
@@ -34,6 +34,8 @@ export function LeadList({ data, view, stageCounts }: { data: ListData; view: Le
     plan: data.rows.some((r) => r.plan),
     source: data.rows.some((r) => r.source !== "unknown"),
     state: data.rows.some((r) => r.state),
+    task: data.rows.some((r) => r.nextTask),
+    assigned: data.rows.some((r) => r.assigned),
   };
   return (
     <section aria-labelledby="list-title" className="flex flex-col gap-3">
@@ -90,14 +92,16 @@ export function LeadList({ data, view, stageCounts }: { data: ListData; view: Le
                 <th scope="col" className="w-[20%] py-2.5 pr-3 pl-4 font-medium">Name</th>
                 <th scope="col" className="w-44 py-2.5 pr-3 font-medium">Stage</th>
                 <th scope="col" className="py-2.5 pr-3 font-medium">Last message</th>
-                {has.plan && <th scope="col" className="hidden w-28 py-2.5 pr-3 font-medium 2xl:table-cell">Plan</th>}
+                {has.plan && <th scope="col" className="hidden w-40 py-2.5 pr-3 font-medium 2xl:table-cell">Plan</th>}
                 {has.source && <th scope="col" className="hidden w-24 py-2.5 pr-3 font-medium 2xl:table-cell">Source</th>}
                 {has.state && <th scope="col" className="hidden w-14 py-2.5 pr-3 font-medium 2xl:table-cell">State</th>}
-                <th scope="col" className="w-48 py-2.5 pr-3 font-medium whitespace-nowrap">Next task</th>
-                <th scope="col" className="w-28 py-2.5 pr-3 font-medium">Came in</th>
-                <th scope="col" className="w-14 py-2.5 pr-4 font-medium">
-                  <span className="sr-only">Assigned to</span>
-                </th>
+                {has.task && <th scope="col" className="w-48 py-2.5 pr-3 font-medium whitespace-nowrap">Next task</th>}
+                <th scope="col" className={`w-28 py-2.5 font-medium ${has.assigned ? "pr-3" : "pr-4"}`}>Came in</th>
+                {has.assigned && (
+                  <th scope="col" className="w-14 py-2.5 pr-4 font-medium">
+                    <span className="sr-only">Assigned to</span>
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -117,7 +121,8 @@ export function LeadList({ data, view, stageCounts }: { data: ListData; view: Le
                         </span>
                       )}
                     </div>
-                    <div className="truncate text-xs text-muted-foreground">{contactOf(card)}</div>
+                    {/* Always two lines, so every row is the same height. */}
+                    <div className="h-4 truncate text-xs leading-4 text-muted-foreground">{contactOf(card) ?? "\u00a0"}</div>
                   </td>
                   <td className="py-2.5 pr-3 whitespace-nowrap">
                     <span className="flex min-w-0 items-center gap-1.5">
@@ -138,9 +143,9 @@ export function LeadList({ data, view, stageCounts }: { data: ListData; view: Le
                   {has.plan && <td className="hidden truncate py-2.5 pr-3 2xl:table-cell">{card.plan ? PLAN_LABELS[card.plan] : dash}</td>}
                   {has.source && <td className="hidden truncate py-2.5 pr-3 2xl:table-cell">{card.source === "unknown" ? dash : sourceLabel(card.source)}</td>}
                   {has.state && <td className="hidden py-2.5 pr-3 2xl:table-cell">{card.state ?? dash}</td>}
-                  <td className="py-2.5 pr-3">{card.nextTask ? <NextTaskLine task={card.nextTask} /> : dash}</td>
-                  <td className="truncate py-2.5 pr-3 text-muted-foreground">{card.firstSeenLabel}</td>
-                  <td className="py-2.5 pr-4 text-right">{card.assigned ? <Assignee name={card.assigned.name} /> : null}</td>
+                  {has.task && <td className="py-2.5 pr-3">{card.nextTask ? <NextTaskLine task={card.nextTask} /> : dash}</td>}
+                  <td className={`truncate py-2.5 text-muted-foreground ${has.assigned ? "pr-3" : "pr-4"}`}>{card.firstSeenLabel}</td>
+                  {has.assigned && <td className="py-2.5 pr-4 text-right">{card.assigned ? <Assignee name={card.assigned.name} /> : null}</td>}
                 </tr>
               ))}
             </tbody>
@@ -162,6 +167,5 @@ export function LeadList({ data, view, stageCounts }: { data: ListData; view: Le
 }
 
 function StageDot({ stage }: { stage: LeadCard["stage"] }) {
-  const color = STAGE_COLORS[stage];
-  return <span aria-hidden className="size-2 shrink-0 rounded-full border border-foreground/20" style={{ background: color ?? "transparent" }} />;
+  return <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: STAGE_MARKS[stage] }} />;
 }

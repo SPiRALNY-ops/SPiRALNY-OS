@@ -101,6 +101,8 @@ export type LeadCard = {
   /** Calendar days in the current stage (New York), and the day it moved there, worded. */
   daysInStage: number;
   stageChangedLabel: string;
+  /** False when the only stage date is HighLevel's import (how long they've really been there isn't known). */
+  stageKnown: boolean;
   firstSeenAt: string;
   /** "Today", "Yesterday", "Nov 28" — when they first appeared. */
   firstSeenLabel: string;
@@ -120,6 +122,8 @@ export type Filters = {
   source: LeadSourceKey | null;
   state: UsState | null;
   origin: OriginKey | null;
+  /** Leads with this tag (its name; any case). */
+  tag: string | null;
   /** A user id, "me" or "none". */
   assigned: string | null;
   /** One of the chips above the board: new and not contacted, an unread reply, a task due. */

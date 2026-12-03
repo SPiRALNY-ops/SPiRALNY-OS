@@ -72,6 +72,9 @@ describe("answers", () => {
     expect(usPhone("646.555.0134")).toBe("6465550134");
     expect(usPhone("1-646-555-0134")).toBe("6465550134");
     expect(usPhone("046-555-0134")).toBeNull();
+    // A name is a name: never a web address that would arrive as a link in Spiral NY's email.
+    for (const name of ["evil.example", "Click https://evil.example", "[Jane](https://x.example)", "jane@example.com"])
+      expect(checkAnswers(contact, { full_name: name, email: "a@b.example", message: "Hi" }), name).toEqual({ ok: false, errors: { full_name: "Type just your name here." } });
   });
 
   it("passwords and photos", () => {
@@ -204,6 +207,33 @@ describe("photos", () => {
     expect(has(stripMetadata(jpegWithExif(1)).bytes, "Exif")).toBe(false);
   });
 
+  it("a JPEG keeps a colour profile but not a second embedded picture, metadata between scans, or anything after its end", () => {
+    const sos = [0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0];
+    const jpeg = bytes(
+      [0xff, 0xd8],
+      seg(0xe2, bytes("ICC_PROFILE\0", [1, 1, 9, 9])),
+      seg(0xe2, bytes("MPF\0", "GPSDATA-second-picture")),
+      seg(0xdb, new Array(65).fill(1)),
+      sos,
+      [0x11, 0xff, 0x00, 0xff, 0xd0, 0x22],
+      seg(0xfe, bytes("comment between scans")),
+      seg(0xc4, [0, 1, 2]),
+      sos,
+      [0x33, 0x44],
+      [0xff, 0xd9],
+      bytes("PK\u0003\u0004 a whole zip file"),
+    );
+    const out = stripMetadata(jpeg).bytes;
+    expect(has(out, "ICC_PROFILE")).toBe(true);
+    expect(has(out, "GPSDATA")).toBe(false);
+    expect(has(out, "between scans")).toBe(false);
+    expect(has(out, "zip file")).toBe(false);
+    expect(Buffer.from(out.subarray(-4)).equals(Buffer.from([0x33, 0x44, 0xff, 0xd9]))).toBe(true);
+    // Both scans and the table between them are kept, restart and stuffed bytes untouched.
+    expect(Buffer.from(out).indexOf(Buffer.from([0x11, 0xff, 0x00, 0xff, 0xd0, 0x22]))).toBeGreaterThan(0);
+    expect(Buffer.from(out).indexOf(Buffer.from([0xff, 0xc4, 0, 5, 0, 1, 2]))).toBeGreaterThan(0);
+  });
+
   it("a PNG loses its text and EXIF chunks", () => {
     const png = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], chunk("IHDR", new Array(13).fill(0)), chunk("tEXt", bytes("Comment\0secret")), chunk("eXIf", bytes("GPSDATA")), chunk("IDAT", [1, 2, 3]), chunk("IEND", []));
     const out = stripMetadata(png).bytes;
@@ -297,6 +327,17 @@ describe("submissions", () => {
     expect(again).toMatchObject({ ok: true, personId: r.personId });
     expect((await db.query<{ full_name: string }>("select full_name from spiral.people where id = $1", [r.personId]))[0].full_name).toBe("Jane Q. Roe");
     expect((await recentEntries(db, form.id)).map((x) => x.smsConsent)).toEqual([false, true]);
+    // Sent again within a day: kept, but the thanks email and the team's text don't go out twice.
+    expect((await db.query<{ starts: boolean }>("select starts from spiral.automation_events where type = 'form.submitted' order by id")).map((x) => x.starts)).toEqual([true, false]);
+  });
+
+  it("a number typed into a form for someone already known shows in their history", async () => {
+    const [{ id }] = await db.query<{ id: string }>("insert into spiral.people (email, full_name, origin) values ('ann@example.com', 'Ann Lee', 'website') returning id");
+    const form = (await formBySlug(db, "contact"))!;
+    await submitEntry(db, null, { form, values: checked(form.definition, { full_name: "Ann Lee", email: "ann@example.com", phone: "(646) 555-0199", message: "Hi" }), uploads: [], pageUrl: null, now });
+    expect(await db.query("select kind, actor_id, data from spiral.lead_events where person_id = $1", [id])).toEqual([
+      { kind: "field", actor_id: null, data: { field: "phone", from: null, to: "6465550199", via: "the contact form" } },
+    ]);
   });
 
   it("a Welcome link works once; the password is never kept; the photo is kept without its metadata", async () => {

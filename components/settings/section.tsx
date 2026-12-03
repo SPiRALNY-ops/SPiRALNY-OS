@@ -35,7 +35,7 @@ export function Section({
           </div>
           {intro && <p className="mt-1.5 max-w-3xl text-sm text-muted-foreground">{intro}</p>}
         </div>
-        {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+        {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
       </div>
       {children}
     </section>
@@ -75,7 +75,7 @@ export function Panel({
             </h3>
             {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
           </div>
-          {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+          {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
       {body && <div className="divide-y">{children}</div>}
@@ -120,17 +120,18 @@ export function SettingRow({
 
 /** Under a Settings form: "Save changes" (it follows the page down while something isn't saved). */
 export function SaveBar({ dirty, pending, onUndo }: { dirty: boolean; pending: boolean; onUndo?: () => void }) {
+  // Under the content's left edge (where the panels start), whether one panel or two side by side.
   return (
-    <div className={cn("z-10 flex items-center justify-end gap-3", dirty && "sticky bottom-4")}>
-      {dirty && <p className="rounded-full bg-background/90 px-2 text-sm text-muted-foreground">Changes not saved yet</p>}
+    <div className={cn("z-10 flex flex-wrap items-center gap-3", dirty && "sticky bottom-4")}>
+      <Button type="submit" disabled={pending || !dirty} className={cn(dirty && "shadow-md")}>
+        {dirty ? "Save changes" : "Saved"}
+      </Button>
       {dirty && onUndo && (
         <Button type="button" variant="outline" onClick={onUndo} className="shadow-md">
           Undo changes
         </Button>
       )}
-      <Button type="submit" disabled={pending || !dirty} className={cn(dirty && "shadow-md")}>
-        {dirty ? "Save changes" : "Saved"}
-      </Button>
+      {dirty && <p className="rounded-full bg-background/90 px-2 text-sm text-muted-foreground">Changes not saved yet</p>}
     </div>
   );
 }

@@ -41,7 +41,7 @@ function applyMove(board: BoardData, { id, to }: Move): BoardData {
     cards: {
       ...board.cards,
       [from]: board.cards[from].filter((c) => c.id !== id),
-      [to]: [{ ...card, stage: to, daysInStage: 0, stageChangedLabel: "Today" }, ...board.cards[to]],
+      [to]: [{ ...card, stage: to, daysInStage: 0, stageChangedLabel: "Today", stageKnown: true }, ...board.cards[to]],
     },
   };
 }
@@ -123,8 +123,13 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
             },
           }}
         >
-          {/* Six columns from 1800 wide; below, Signed and Not interested share the fifth. */}
-          <div className="grid min-h-0 flex-1 grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,0.85fr)] gap-3 3xl:grid-cols-6">
+          {/* Six columns from 1800 wide; below, Signed and Not interested share the fifth. From 1800 a
+              stage with nobody in it takes a narrower column (its title still fits), so the ones with
+              leads get the room. */}
+          <div
+            className="grid min-h-0 flex-1 grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,0.85fr)] gap-3 3xl:grid-cols-[var(--open)_minmax(0,1fr)_minmax(0,1fr)]"
+            style={{ "--open": OPEN_STAGES.map((s) => (board.counts[s] ? "minmax(0,1fr)" : "minmax(0,0.6fr)")).join(" ") } as React.CSSProperties}
+          >
             {OPEN_STAGES.map((stage) => (
               <Column key={stage} stage={stage} count={board.counts[stage]} fill>
                 {board.cards[stage].map((card) => (
@@ -143,8 +148,12 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
                   {board.cards[stage].map((card, i) => (
                     <ClosedRow key={card.id} card={card} className={i >= SHARED_COLUMN_ROWS ? "hidden 3xl:flex" : undefined} />
                   ))}
-                  {board.counts[stage] > board.cards[stage].length && (
-                    <Link href={leadsHref(view, { view: "list", filters: { stage }, limit: 0 })} className={moreLink}>
+                  {/* Below 1800 only the first rows show, so "Show all" is there whenever any are hidden. */}
+                  {(board.counts[stage] > board.cards[stage].length || board.cards[stage].length > SHARED_COLUMN_ROWS) && (
+                    <Link
+                      href={leadsHref(view, { view: "list", filters: { stage }, limit: 0 })}
+                      className={cn(moreLink, board.counts[stage] <= board.cards[stage].length && "3xl:hidden")}
+                    >
                       Show all {board.counts[stage]}
                     </Link>
                   )}
@@ -250,7 +259,7 @@ function ClosedRow({ card, className }: { card: LeadCard; className?: string }) 
       )}
     >
       <span className="min-w-0 truncate font-medium">{card.name}</span>
-      <span className="shrink-0 text-xs text-muted-foreground">{card.stageChangedLabel}</span>
+      {card.stageKnown && <span className="shrink-0 text-xs text-muted-foreground">{card.stageChangedLabel}</span>}
     </Link>
   );
 }

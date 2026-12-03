@@ -90,7 +90,7 @@ export function CallsSection({
               </select>
             </SettingRow>
             <SettingRow label="Ring for" htmlFor="ring-seconds">
-              <select id="ring-seconds" value={v.ringSeconds} onChange={(e) => set({ ringSeconds: Number(e.target.value) })} className={cn(selectClass, "max-w-xs")}>
+              <select id="ring-seconds" value={v.ringSeconds} onChange={(e) => set({ ringSeconds: Number(e.target.value) })} className={cn(selectClass, "max-w-sm")}>
                 {[15, 20, 25, 30, 40].map((s) => (
                   <option key={s} value={s}>
                     {s} seconds, then voicemail

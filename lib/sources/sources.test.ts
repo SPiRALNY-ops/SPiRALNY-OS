@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { decrypt, encrypt, parseKey } from "@/lib/crypto";
 import { fetchGa4Daily, ga4Date } from "./ga4";
 import { readMessage, htmlToText, type GmailMessage } from "./gmail";
+import { addressOf, receivedVerdict, verifiedSender } from "./mail-auth";
 import { buildAuthUrl, exchangeCode, GoogleReconnectNeeded, pkcePair, refreshAccessToken } from "./google-oauth";
 import { fetchGscRows } from "./gsc";
 import { requestJson, type Fetch } from "./http";
@@ -293,6 +294,59 @@ describe("Gmail messages", () => {
     const r = readMessage({ id: "m2", payload: { mimeType: "text/html", body: { data: b64(ABANDONED_HTML) } } });
     expect(r.text.split("\n").slice(0, 3)).toEqual(["Spiral OS entry", "Type: abandoned", "Form ID: 25662"]);
     expect(r.text).not.toContain("margin");
+  });
+});
+
+describe("who really sent an email", () => {
+  const ar = (value: string) => ({ name: "Authentication-Results", value });
+  const from = (value: string) => ({ name: "From", value });
+  const GMAIL_PASS =
+    "mx.google.com;\r\n       dkim=pass header.i=@spiralny.com header.s=google header.b=Xy/Z;\r\n       spf=pass (google.com: domain of wp@spiralny.com designates 1.2.3.4 as permitted sender; really) smtp.mailfrom=wp@spiralny.com;\r\n       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=spiralny.com";
+  const SITE = ["spiralny.com"];
+
+  it("confirms Spiral NY's real WPForms notifications (sent as info@ through Google Workspace, 2026-11)", () => {
+    // The shape of the header on the real sign-up emails, signatures shortened.
+    const real =
+      "mx.google.com; dkim=pass header.i=@spiralny.com header.s=google header.b=tDCm6Ric; arc=pass (i=1); spf=pass (google.com: domain of info@spiralny.com designates 209.85.220.41 as permitted sender) smtp.mailfrom=info@spiralny.com; dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=spiralny.com; dara=neutral header.i=@outreachify.io";
+    expect(verifiedSender([from("SPiRALNY <info@spiralny.com>"), ar(real)], SITE)).toEqual({ from: "info@spiralny.com", verified: true });
+  });
+
+  it("reads the address out of a From line", () => {
+    expect(addressOf('"SPiRALNY" <WordPress@SpiralNY.com>')).toBe("wordpress@spiralny.com");
+    expect(addressOf("wp@spiralny.com")).toBe("wp@spiralny.com");
+    expect(addressOf("Nobody")).toBeNull();
+  });
+
+  it("reads Gmail's verdict, comments and folded lines included", () => {
+    expect(receivedVerdict([ar(GMAIL_PASS)])).toEqual({ dkim: ["spiralny.com"], spf: "spiralny.com", dmarc: "spiralny.com" });
+    expect(receivedVerdict([ar("mx.google.com; dkim=fail header.d=spiralny.com; spf=neutral smtp.mailfrom=x@y.com")])).toEqual({
+      dkim: [],
+      spf: null,
+      dmarc: null,
+    });
+    // Someone else's server wrote the first one: no verdict at all.
+    expect(receivedVerdict([ar("evil.example; dmarc=pass header.from=spiralny.com"), ar(GMAIL_PASS)])).toBeNull();
+  });
+
+  it("trusts Spiral NY's own domain only when Gmail confirmed it", () => {
+    expect(verifiedSender([ar(GMAIL_PASS), from("SPiRALNY <wp@spiralny.com>")], SITE)).toEqual({ from: "wp@spiralny.com", verified: true });
+    // DKIM alone (an aligned subdomain) is enough; so is SPF alone.
+    expect(verifiedSender([ar("mx.google.com; dkim=pass header.d=mail.spiralny.com"), from("wp@spiralny.com")], SITE).verified).toBe(true);
+    expect(verifiedSender([ar("mx.google.com; spf=pass smtp.mailfrom=bounce@spiralny.com"), from("wp@spiralny.com")], SITE).verified).toBe(true);
+    // An exact address in the list allows only that address.
+    expect(verifiedSender([ar(GMAIL_PASS), from("wp@spiralny.com")], ["wp@spiralny.com"]).verified).toBe(true);
+    expect(verifiedSender([ar(GMAIL_PASS), from("info@spiralny.com")], ["wp@spiralny.com"]).verified).toBe(false);
+  });
+
+  it("refuses a forged From, a forged verdict, someone else's signature and a missing verdict", () => {
+    const fail = "mx.google.com; dkim=pass header.d=mailer.example; spf=pass smtp.mailfrom=x@mailer.example; dmarc=fail header.from=spiralny.com";
+    expect(verifiedSender([ar(fail), from("wp@spiralny.com")], SITE).verified).toBe(false);
+    expect(verifiedSender([ar(fail), from("wp@spiralny.com"), ar("mx.google.com; dmarc=pass header.from=spiralny.com")], SITE).verified).toBe(false);
+    expect(verifiedSender([from("wp@spiralny.com")], SITE).verified).toBe(false);
+    expect(verifiedSender([ar(GMAIL_PASS), from("wp@spiralny.com.evil.example")], SITE).verified).toBe(false);
+    expect(verifiedSender([ar(GMAIL_PASS), from("someone@evil.example")], SITE).verified).toBe(false);
+    // A signature for the bare "com" never counts as Spiral NY's.
+    expect(verifiedSender([ar("mx.google.com; dkim=pass header.d=com"), from("wp@spiralny.com")], SITE).verified).toBe(false);
   });
 });
 

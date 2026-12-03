@@ -19,21 +19,28 @@ const IN_CONVERSATION = `m.purpose not in ('alert', 'test') and m.status not in 
 /** An inbound message nobody has opened yet. */
 const UNREAD = `u.direction = 'in' and u.read_at is null`;
 
-/** Each card's last message and its unread count (only ever run on the cards being shown). */
+/**
+ * Each card's last message and its unread count (only ever run on the cards being shown). A person's
+ * own words (theirs or the team's) come before automated email: a card full of HighLevel's
+ * automations would say nothing about the conversation.
+ */
 export const LAST_MESSAGE_JOINS = `
   left join lateral (
     select m.channel as lm_channel, m.direction as lm_direction, m.snippet as lm_snippet, m.subject as lm_subject,
-           m.call_result as lm_call_result, coalesce(m.sent_at, m.created_at) as lm_at
+           m.call_result as lm_call_result, coalesce(m.sent_at, m.created_at) as lm_at,
+           m.sender_id::text as lm_sender_id, m.purpose as lm_purpose, m.provider as lm_provider, m.from_name as lm_from_name,
+           (select coalesce(pr.full_name, pr.email) from spiral.profiles pr where pr.user_id = m.sender_id) as lm_sender_name
       from spiral.messages m
      where m.person_id = p.id and m.channel in ('email', 'sms', 'call') and ${IN_CONVERSATION}
-     order by coalesce(m.sent_at, m.created_at) desc, m.id desc
+     order by (m.direction = 'out' and m.purpose in ('automated', 'marketing')), coalesce(m.sent_at, m.created_at) desc, m.id desc
      limit 1
   ) lm on true
   left join lateral (
     select count(*)::int as unread from spiral.messages u where u.person_id = p.id and ${UNREAD}
   ) un on true`;
 
-export const LAST_MESSAGE_SELECT = `lm.lm_channel, lm.lm_direction, lm.lm_snippet, lm.lm_subject, lm.lm_call_result, lm.lm_at, coalesce(un.unread, 0) as unread`;
+export const LAST_MESSAGE_SELECT = `lm.lm_channel, lm.lm_direction, lm.lm_snippet, lm.lm_subject, lm.lm_call_result, lm.lm_at,
+  lm.lm_sender_id, lm.lm_purpose, lm.lm_provider, lm.lm_from_name, lm.lm_sender_name, coalesce(un.unread, 0) as unread`;
 
 export type LastMessageRow = {
   lm_channel: Channel | "call" | null;
@@ -42,12 +49,19 @@ export type LastMessageRow = {
   lm_subject: string | null;
   lm_call_result: string | null;
   lm_at: Date | string | null;
+  lm_sender_id?: string | null;
+  lm_purpose?: string | null;
+  lm_provider?: string | null;
+  lm_from_name?: string | null;
+  lm_sender_name?: string | null;
   unread: number;
 };
 
 export type LastMessage = {
   channel: Channel | "call";
   direction: "in" | "out";
+  /** Who wrote ours, said before the words: "You", a teammate's first name, "HighLevel", "Automated". Null for theirs and calls. */
+  by: string | null;
   /** What the card shows: the words, or what happened on a call. */
   text: string;
   at: string;
@@ -55,8 +69,20 @@ export type LastMessage = {
   when: string;
 };
 
+const firstWord = (s: string | null | undefined) => s?.trim().split(/\s+/)[0] || null;
+
+/** Who sent one of ours, as the card says it (the same rules as the conversation's own labels). */
+function sentBy(r: LastMessageRow, viewerId: string | undefined): string | null {
+  if (r.lm_direction !== "out" || r.lm_channel === "call") return null;
+  const automated = r.lm_purpose === "automated" || r.lm_purpose === "marketing";
+  if (r.lm_sender_id) return r.lm_sender_id === viewerId ? "You" : (firstWord(r.lm_sender_name) ?? "A teammate");
+  if (r.lm_provider === "highlevel") return automated ? "HighLevel" : (firstWord(r.lm_from_name) ?? "Spiral NY");
+  if (r.lm_provider === "gmail" && !automated) return firstWord(r.lm_from_name) ?? "Spiral NY";
+  return "Automated";
+}
+
 /** The card's one line about the conversation. */
-export function lastMessageOf(r: LastMessageRow, timeZone: string, now: Date): LastMessage | null {
+export function lastMessageOf(r: LastMessageRow, timeZone: string, now: Date, viewerId?: string): LastMessage | null {
   if (!r.lm_channel || !r.lm_direction || !r.lm_at) return null;
   const at = new Date(r.lm_at);
   let text: string;
@@ -75,7 +101,7 @@ export function lastMessageOf(r: LastMessageRow, timeZone: string, now: Date): L
   } else {
     text = (r.lm_snippet || r.lm_subject || (r.lm_channel === "sms" ? "A picture" : "An email with no text")).replace(/\s+/g, " ").trim();
   }
-  return { channel: r.lm_channel, direction: r.lm_direction, text, at: at.toISOString(), when: shortMoment(at, timeZone, now) };
+  return { channel: r.lm_channel, direction: r.lm_direction, by: sentBy(r, viewerId), text, at: at.toISOString(), when: shortMoment(at, timeZone, now) };
 }
 
 /**

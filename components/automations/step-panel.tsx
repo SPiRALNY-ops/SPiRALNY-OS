@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { TokenEditor, type TokenField } from "@/components/ui/token-editor";
 import { AUTOMATION_FIELDS, type Step } from "@/lib/automations/definition";
 import { describeStep } from "@/lib/automations/describe";
 import { emailPreviewHtml } from "@/lib/automations/preview";
@@ -68,7 +68,7 @@ export function StepPanel({
       {s.type === "text" && <TextFields s={s} set={set} ctx={ctx} />}
       {s.type === "alert" && (
         <>
-          <Words id={`alert-${s.id}`} label="The text to the team" value={s.text} onChange={(text) => set({ text })} rows={4} ctx={ctx} max={600} />
+          <Words id={`alert-${s.id}`} label="The text to the team" value={s.text} onChange={(text) => set({ text })} rows={4} ctx={ctx} />
           <p className={hint}>It goes to whoever the lead is assigned to (or everyone with alerts on), at once, day or night.</p>
         </>
       )}
@@ -180,42 +180,23 @@ export function StepPanel({
 
 // ---- words with "Insert a field" -------------------------------------------------------------
 
-function Words({ id, label: l, value, onChange, rows, ctx, max }: { id: string; label: string; value: string; onChange: (v: string) => void; rows: number; ctx: Ctx; max: number }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  const fields = [
-    ...MERGE_FIELDS.filter((f) => !f.key.startsWith("my_")).map((f) => ({ key: f.key === "first_name" ? "first_name|there" : f.key, label: f.label })),
-    ...AUTOMATION_FIELDS.filter((f) => (f.key.startsWith("appointment_") ? ctx.meeting : f.key === "form_name" ? ctx.formTrigger : true)),
+/** The fields an automation's words can use here (meeting ones only after a meeting, form ones only after a form). */
+function fieldsFor(ctx: Ctx): TokenField[] {
+  return [
+    ...MERGE_FIELDS.filter((f) => !f.key.startsWith("my_")).map((f) => ({ key: f.key, label: f.label, fallback: f.key === "first_name" ? "there" : undefined })),
+    ...AUTOMATION_FIELDS.filter((f) => (f.key.startsWith("appointment_") ? ctx.meeting : f.key.startsWith("form_") ? ctx.formTrigger : true)).map((f) => ({
+      key: f.key,
+      label: f.label,
+      // Their Welcome form, and (after a sign-up) the page they were on, can be where a link goes.
+      asLink: f.key === "onboarding_link" || f.key === "form_page",
+      fallback: f.key === "form_page" ? "https://spiralny.com/100-commission-brokerage/" : undefined,
+    })),
   ];
-  const insert = (key: string) => {
-    const el = ref.current;
-    const token = `{{${key}}}`;
-    if (!el) return onChange(value + token);
-    const start = el.selectionStart ?? value.length;
-    const end = el.selectionEnd ?? value.length;
-    onChange(value.slice(0, start) + token + value.slice(end));
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(start + token.length, start + token.length);
-    });
-  };
-  return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <label htmlFor={id} className={label}>
-          {l}
-        </label>
-        <select aria-label={`Insert a field into ${l.toLowerCase()}`} value="" onChange={(e) => e.target.value && insert(e.target.value)} className="h-8 rounded-md border border-input bg-card px-2 text-xs">
-          <option value="">Insert a field…</option>
-          {fields.map((f) => (
-            <option key={f.key} value={f.key}>
-              {f.label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <Textarea ref={ref} id={id} value={value} rows={rows} maxLength={max} onChange={(e) => onChange(e.target.value)} className="font-normal" />
-    </div>
-  );
+}
+
+/** Words with fields (and, in an email, links) shown as chips. */
+function Words({ id, label: l, value, onChange, rows, ctx, links = false }: { id: string; label: string; value: string; onChange: (v: string) => void; rows: number; ctx: Ctx; links?: boolean }) {
+  return <TokenEditor id={id} label={l} labelClassName={label} value={value} onChange={onChange} fields={fieldsFor(ctx)} links={links} rows={rows} />;
 }
 
 function Late({ id, value, onChange }: { id: string; value: number; onChange: (m: number) => void }) {
@@ -242,14 +223,9 @@ function EmailFields({ s, set, ctx }: { s: Extract<Step, { type: "email" }>; set
   const [preview, setPreview] = useState(false);
   return (
     <>
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor={`subject-${s.id}`} className={label}>
-          Subject
-        </label>
-        <Input id={`subject-${s.id}`} value={s.subject} maxLength={200} onChange={(e) => set({ subject: e.target.value })} />
-      </div>
-      <Words id={`body-${s.id}`} label="The email" value={s.body} onChange={(body) => set({ body })} rows={12} ctx={ctx} max={20_000} />
-      <p className={hint}>A blank line starts a new paragraph. A line that&apos;s only [Button words](https://…) becomes a button.</p>
+      <TokenEditor id={`subject-${s.id}`} label="Subject" labelClassName={label} value={s.subject} onChange={(subject) => set({ subject })} fields={fieldsFor(ctx)} multiline={false} />
+      <Words id={`body-${s.id}`} label="The email" value={s.body} onChange={(body) => set({ body })} rows={12} ctx={ctx} links />
+      <p className={hint}>A blank line starts a new paragraph. A link alone on its line becomes a button. Click a field or a link to change it.</p>
       <div className="flex flex-col gap-2">
         <button
           type="button"
@@ -296,7 +272,7 @@ function TextFields({ s, set, ctx }: { s: Extract<Step, { type: "text" }>; set: 
   const seg = smsSegments(s.body);
   return (
     <>
-      <Words id={`text-${s.id}`} label="The text" value={s.body} onChange={(body) => set({ body })} rows={5} ctx={ctx} max={1600} />
+      <Words id={`text-${s.id}`} label="The text" value={s.body} onChange={(body) => set({ body })} rows={5} ctx={ctx} />
       <p className={hint}>
         {seg.length} characters, {seg.texts === 1 ? "1 text" : `${seg.texts} texts`}
         {seg.encoding === "UCS-2" ? " (an emoji or special character makes each text shorter)" : ""}. Merge fields count as their usual length.

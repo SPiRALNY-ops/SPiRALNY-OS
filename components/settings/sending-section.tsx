@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { CircleCheck, CircleDashed, Mail, MessageSquareText, Pause, Play, Send } from "lucide-react";
 import { toast } from "sonner";
-import { saveSending, sendTest } from "@/app/(os)/settings/actions";
+import { saveSending, sendTest, setSendingMode, setSendingPaused } from "@/app/(os)/settings/actions";
 import { selectClass } from "@/components/leads/add-lead-dialog";
 import { useLeadAction } from "@/components/leads/use-lead-action";
 import { Button } from "@/components/ui/button";
@@ -44,30 +44,29 @@ export function SendingSection({
   canEdit: boolean;
   production: boolean;
 }) {
-  const [modes, setModes] = useState(settings.modes);
-  const [paused, setPaused] = useState(settings.paused);
   const [quietStart, setQuietStart] = useState(settings.quietHours.start);
   const [quietEnd, setQuietEnd] = useState(settings.quietHours.end);
   const [cap, setCap] = useState(String(settings.emailDailyCap));
   const [address, setAddress] = useState(settings.companyAddress);
   const [tests, setTests] = useState(settings.testAddresses.map((a) => (a.startsWith("+") ? formatE164(a) : a)).join("\n"));
   const { pending, run } = useLeadAction();
+  // The Off/Test/On switches and Pause save at once on their own; the rest waits for "Save changes".
   const saved = JSON.stringify([
-    settings.modes,
     settings.quietHours.start,
     settings.quietHours.end,
     String(settings.emailDailyCap),
     settings.companyAddress,
     settings.testAddresses.map((a) => (a.startsWith("+") ? formatE164(a) : a)).join("\n"),
   ]);
-  const dirty = JSON.stringify([modes, quietStart, quietEnd, cap, address, tests]) !== saved;
+  const dirty = JSON.stringify([quietStart, quietEnd, cap, address, tests]) !== saved;
+  const paused = settings.paused;
 
-  const save = (over: { paused?: boolean } = {}) =>
+  const save = () =>
     run(
       () =>
         saveSending({
-          modes,
-          paused: over.paused ?? paused,
+          modes: settings.modes,
+          paused,
           quietStart,
           quietEnd,
           emailDailyCap: cap,
@@ -90,7 +89,12 @@ export function SendingSection({
       info="Email goes out through Spiral NY's Google Workspace, texts through Twilio. Each can be Off (kept, marked “Not sent”), in Test mode (only the team and the test list get them) or On. Nothing is ever sent to someone who opted out."
       actions={
         canEdit && (
-          <Button type="button" variant="outline" disabled={pending} onClick={() => (setPaused(!paused), save({ paused: !paused }))}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending}
+            onClick={() => run(() => setSendingPaused({ paused: !paused }), { onOk: () => toast.success(paused ? "Sending resumed" : "All sending paused") })}
+          >
             {paused ? <Play aria-hidden /> : <Pause aria-hidden />}
             {paused ? "Resume all sending" : "Pause all sending"}
           </Button>
@@ -116,12 +120,11 @@ export function SendingSection({
               <ChannelRow
                 key={c}
                 channel={c}
-                mode={modes[c]}
+                mode={settings.modes[c]}
                 ceiling={ceiling[c]}
                 status={connections[c]}
                 disabled={!canEdit || pending}
                 production={production}
-                onMode={(m) => setModes((x) => ({ ...x, [c]: m }))}
               />
             ))}
           </Panel>
@@ -179,7 +182,6 @@ function ChannelRow({
   status,
   disabled,
   production,
-  onMode,
 }: {
   channel: Channel;
   mode: SendMode;
@@ -187,7 +189,6 @@ function ChannelRow({
   status: Status;
   disabled: boolean;
   production: boolean;
-  onMode: (m: SendMode) => void;
 }) {
   const Icon = channel === "email" ? Mail : MessageSquareText;
   const { pending, run } = useLeadAction();
@@ -205,6 +206,16 @@ function ChannelRow({
       },
     });
   const current = MODES.find((m) => m.key === mode)!;
+  // Like an automation's switch: applies at once; On (real leads) asks first, in place.
+  const [asking, setAsking] = useState(false);
+  const setMode = (m: SendMode, confirmed = false) => {
+    if (m === mode) return;
+    if (m === "live" && !confirmed) return setAsking(true);
+    setAsking(false);
+    run(() => setSendingMode({ channel, mode: m }), {
+      onOk: () => toast.success(`${name}: ${MODES.find((x) => x.key === m)!.label}`),
+    });
+  };
   return (
     <div className={ROW}>
       <div className="flex min-w-0 items-start gap-3">
@@ -228,8 +239,9 @@ function ChannelRow({
           <Segmented
             label={`${name}: who gets them`}
             value={mode}
-            onChange={onMode}
-            disabled={disabled}
+            onChange={(m) => setMode(m)}
+            disabled={disabled || pending}
+            manual
             options={MODES.map((m) => {
               const above = MODE_RANK[m.key] > MODE_RANK[ceiling];
               return { key: m.key, label: m.short, disabled: above, reason: above ? why : undefined };
@@ -240,6 +252,21 @@ function ChannelRow({
             Send a test to me
           </Button>
         </div>
+        {asking && (
+          <div role="group" aria-label={`Switch ${name.toLowerCase()} on`} className="flex max-w-md flex-col gap-2 rounded-xl border bg-card p-3 text-sm">
+            <p>
+              {channel === "email" ? "Emails" : "Texts"} will go to real leads from now on (never to anyone who opted out). Switch {name.toLowerCase()} on?
+            </p>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" disabled={pending} onClick={() => setMode("live", true)}>
+                Switch on
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => setAsking(false)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
         <p className="text-[13px] leading-snug text-muted-foreground">
           <span className="font-semibold text-foreground">{current.label}:</span> {current.detail}
           {capped && <span className="block">{why}</span>}

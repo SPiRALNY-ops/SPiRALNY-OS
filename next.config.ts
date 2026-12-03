@@ -25,7 +25,11 @@ const nextConfig: NextConfig = {
   // Embedded Postgres for local development ships a WASM build; keep it out of the bundle.
   serverExternalPackages: ["@electric-sql/pglite"],
   async redirects() {
-    return [{ source: "/", destination: "/analytics", permanent: false }];
+    return [
+      { source: "/", destination: "/analytics", permanent: false },
+      // Team alerts sent before the Inbox was folded into Leads link to /inbox/<id>; the lead's page has it all now.
+      { source: "/inbox/:id", destination: "/leads/:id", permanent: false },
+    ];
   },
   // No page of Spiral OS may be shown inside another site's frame (clickjacking), browsers must
   // not guess file types, and links out don't carry the full address of the page they came from.

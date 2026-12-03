@@ -11,7 +11,7 @@ import { suppress } from "./outbox";
 import { unsuppress } from "./inbound";
 import { unknownFields } from "./render";
 import { normalizeAddress } from "./settings";
-import { SUPPRESSION_LABELS, type Channel, type SuppressionReason } from "./types";
+import { liftProblem, SUPPRESSION_LABELS, type Channel, type SuppressionReason } from "./types";
 
 type Tx = Pick<Db, "query">;
 
@@ -120,41 +120,75 @@ export async function deleteTag(db: Db, actorId: string, input: { id: string }):
 
 // ---- Opt-outs ---------------------------------------------------------------------------------
 
-export type OptOutRow = { channel: Channel | "call"; address: string; reason: SuppressionReason; label: string; at: string; person: { id: string; name: string | null } | null };
+export type OptOut = { channel: Channel | "call"; address: string; reason: SuppressionReason; label: string; at: string };
+/** One person (or, when no lead has the address, one address) and everything they're opted out of. */
+export type OptOutGroup = {
+  key: string;
+  person: { id: string; name: string | null; email: string | null; phone: string | null } | null;
+  optOuts: OptOut[];
+  /** The newest of their opt-outs. */
+  at: string;
+};
 
-export async function listOptOuts(db: Tx, opts: { q: string; limit: number }): Promise<{ rows: OptOutRow[]; total: number }> {
+/**
+ * The opt-out list, one row per person: newest first, a page at a time. Searches the address, and the
+ * lead's name, email and phone, so typing a name finds all of that person's opt-outs.
+ */
+export async function listOptOuts(db: Tx, opts: { q: string; limit: number; offset?: number }): Promise<{ groups: OptOutGroup[]; total: number }> {
   const q = opts.q.trim();
   const like = q ? `%${q.replace(/[\\%_]/g, (c) => `\\${c}`).toLowerCase()}%` : null;
   const digits = q.replace(/\D/g, "");
-  const params: unknown[] = [like, digits.length >= 3 ? `%${digits}%` : null, opts.limit];
-  const where = "($1::text is null or s.address like $1 or ($2::text is not null and s.address like $2))";
+  const params: unknown[] = [like, digits.length >= 3 ? `%${digits}%` : null];
+  const rowsCte = `with s as (
+      select s.channel, s.address, s.reason, s.created_at, p.id as person_id, p.full_name, p.email, p.phone,
+             coalesce(p.id::text, s.channel || ':' || s.address) as gkey
+        from spiral.suppressions s
+        left join lateral (
+          select id, full_name, email, phone from spiral.people
+           where (s.channel = 'email' and lower(email) = s.address)
+              or (s.channel <> 'email' and phone = (case when s.address ~ '^\\+1[0-9]{10}$' then substr(s.address, 3) else substr(s.address, 2) end))
+           limit 1
+        ) p on true
+       where $1::text is null
+          or s.address like $1 or lower(p.full_name) like $1 or lower(p.email) like $1
+          or ($2::text is not null and (s.address like $2 or p.phone like $2))
+    )`;
   const [rows, [count]] = await Promise.all([
-    db.query<{ channel: OptOutRow["channel"]; address: string; reason: SuppressionReason; created_at: Date | string; person_id: string | null; full_name: string | null }>(
-      `select s.channel, s.address, s.reason, s.created_at, p.id as person_id, p.full_name
-         from spiral.suppressions s
-         left join lateral (
-           select id, full_name from spiral.people
-            where (s.channel = 'email' and lower(email) = s.address)
-               or (s.channel <> 'email' and phone = (case when s.address ~ '^\\+1[0-9]{10}$' then substr(s.address, 3) else substr(s.address, 2) end))
-            limit 1
-         ) p on true
-        where ${where}
-        order by s.created_at desc, s.address limit $3`,
-      params,
+    db.query<{
+      gkey: string;
+      channel: OptOut["channel"];
+      address: string;
+      reason: SuppressionReason;
+      created_at: Date | string;
+      person_id: string | null;
+      full_name: string | null;
+      email: string | null;
+      phone: string | null;
+      latest: Date | string;
+    }>(
+      `${rowsCte}, g as (
+         select gkey, max(created_at) as latest from s group by gkey order by latest desc, gkey limit $3 offset $4
+       )
+       select s.*, g.latest from s join g using (gkey) order by g.latest desc, g.gkey, s.created_at desc, s.channel`,
+      [...params, opts.limit, opts.offset ?? 0],
     ),
-    db.query<{ n: number }>(`select count(*)::int as n from spiral.suppressions s where ${where}`, params.slice(0, 2)),
+    db.query<{ n: number }>(`${rowsCte} select count(distinct gkey)::int as n from s`, params),
   ]);
-  return {
-    rows: rows.map((r) => ({
-      channel: r.channel,
-      address: r.address,
-      reason: r.reason,
-      label: SUPPRESSION_LABELS[r.reason],
-      at: new Date(r.created_at).toISOString(),
-      person: r.person_id ? { id: r.person_id, name: r.full_name } : null,
-    })),
-    total: count?.n ?? 0,
-  };
+  const groups: OptOutGroup[] = [];
+  for (const r of rows) {
+    let g = groups.at(-1);
+    if (g?.key !== r.gkey) {
+      g = {
+        key: r.gkey,
+        person: r.person_id ? { id: r.person_id, name: r.full_name, email: r.email, phone: r.phone } : null,
+        optOuts: [],
+        at: new Date(r.latest).toISOString(),
+      };
+      groups.push(g);
+    }
+    g.optOuts.push({ channel: r.channel, address: r.address, reason: r.reason, label: SUPPRESSION_LABELS[r.reason], at: new Date(r.created_at).toISOString() });
+  }
+  return { groups, total: count?.n ?? 0 };
 }
 
 async function personFor(tx: Tx, channel: string, address: string): Promise<string | null> {
@@ -165,7 +199,7 @@ async function personFor(tx: Tx, channel: string, address: string): Promise<stri
   return p?.id ?? null;
 }
 
-export async function addOptOut(db: Db, actorId: string, input: { channel: Channel; address: string }): Promise<ActionResult> {
+export async function addOptOut(db: Db, actorId: string, input: { channel: Channel | "call"; address: string }): Promise<ActionResult> {
   const address = normalizeAddress(input.address);
   if (!address || (input.channel === "email") !== address.includes("@")) {
     return { ok: false, error: input.channel === "email" ? "That email doesn't look right." : "That phone number doesn't look right." };
@@ -176,11 +210,16 @@ export async function addOptOut(db: Db, actorId: string, input: { channel: Chann
   });
 }
 
-export async function removeOptOut(db: Db, actorId: string, input: { channel: Channel; address: string }): Promise<ActionResult> {
+export async function removeOptOut(
+  db: Db,
+  actorId: string,
+  input: { channel: Channel | "call"; address: string; theyAsked?: boolean },
+): Promise<ActionResult> {
   return db.transaction(async (tx) => {
     const [s] = await tx.query<{ reason: SuppressionReason }>("select reason from spiral.suppressions where channel = $1 and address = $2", [input.channel, input.address]);
     if (!s) return { ok: true };
-    if (s.reason === "stop") return { ok: false, error: "They replied STOP. Texts start again only when they text START to Spiral NY's number." };
+    const problem = liftProblem(s.reason, input.theyAsked);
+    if (problem) return { ok: false, ...problem };
     await unsuppress(tx, { channel: input.channel, address: input.address, actorId, personId: await personFor(tx, input.channel, input.address), via: "by_hand" });
     return { ok: true };
   });

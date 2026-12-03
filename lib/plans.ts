@@ -8,8 +8,8 @@ export type Plan = (typeof PLANS)[number];
 const norm = (s: unknown) => String(s ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 
 /**
- * "Platinum 100% Commission Package - $498.16" -> "100%", "Park your License Agent Package" ->
- * "Park Your License". A percentage written with "%" wins over other numbers in the text (a price
+ * "Platinum 100% Commission Package - $498.16" -> "100%", "Platinum No Commission Splits - $498.16" ->
+ * "100%", "Park your License Agent Package" -> "Park Your License". A percentage written with "%" wins over other numbers in the text (a price
  * like "$100" never makes a 90% plan look like 100%).
  */
 export function normalizePlan(value: unknown): Plan | null {
@@ -20,6 +20,9 @@ export function normalizePlan(value: unknown): Plan | null {
   const s = norm(value);
   if (/100\s*%/.test(s)) return "100%";
   if (/(^|[^0-9])90\s*%/.test(s)) return "90%";
+  // The package names alone: the no-splits page sells "Platinum No Commission Splits - $498.16".
+  if (/platinum|no (commission )?splits?/.test(s)) return "100%";
+  if (s.includes("premium")) return "90%";
   if (s.includes("100")) return "100%";
   if (s.includes("90")) return "90%";
   if (s.includes("referral")) return "Referral";
@@ -40,6 +43,8 @@ export function planCaseSql(column: string): string {
     when ${c} ~ '^0*\\.90*$' then '90%'
     when ${c} ~ '100\\s*%' then '100%'
     when ${c} ~ '(^|[^0-9])90\\s*%' then '90%'
+    when ${c} ~ 'platinum|no (commission )?splits?' then '100%'
+    when strpos(${c}, 'premium') > 0 then '90%'
     when strpos(${c}, '100') > 0 then '100%'
     when strpos(${c}, '90') > 0 then '90%'
     when strpos(${c}, 'referral') > 0 then 'Referral'

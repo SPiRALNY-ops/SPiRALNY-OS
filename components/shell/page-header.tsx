@@ -37,7 +37,7 @@ export function PageHeader({
         {description && <p className="mt-2.5 max-w-2xl text-sm text-muted-foreground">{description}</p>}
       </div>
       {toolbar && <div className="flex min-w-0 flex-1 basis-full items-center gap-3 max-xl:order-last xl:basis-0 [&>*]:shrink-0 [&>ul]:shrink">{toolbar}</div>}
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }

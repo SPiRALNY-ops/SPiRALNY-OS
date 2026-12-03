@@ -4,6 +4,7 @@ import { allowTry, checkStamp, clientAddress, HONEYPOT, readWelcomeToken } from 
 import { ensureForms, formKey } from "@/lib/forms/server";
 import { formBySlug, submitEntry, type Upload } from "@/lib/forms/store";
 import { env } from "@/lib/env";
+import { readForm } from "@/lib/request-body";
 import { storageFromEnv } from "@/lib/storage";
 
 /**
@@ -27,14 +28,10 @@ export async function POST(request: Request, ctx: RouteContext<"/api/forms/[slug
   const key = formKey();
   if (!key) return json({ error: "This form isn't set up yet." }, 503);
 
-  const length = Number(request.headers.get("content-length") ?? 0);
-  if (length > MAX_BODY) return json({ error: "That's too large to send. Use a photo under 10 MB." }, 413);
-  let data: FormData;
-  try {
-    data = await request.formData();
-  } catch {
-    return json({ error: "The form couldn't be read. Reload the page and try again." }, 400);
-  }
+  // Counted as it arrives, so a chunked upload (no Content-Length) can't run past the limit either.
+  const data = await readForm(request, MAX_BODY);
+  if (data === "too-large") return json({ error: "That's too large to send. Use a photo under 10 MB." }, 413);
+  if (data === "unreadable") return json({ error: "The form couldn't be read. Reload the page and try again." }, 400);
 
   // A bot: thanked, and nothing kept.
   const honey = data.get(HONEYPOT);

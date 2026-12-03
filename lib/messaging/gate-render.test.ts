@@ -203,14 +203,24 @@ describe("merge fields", () => {
     const noName = { ...ctx, lead: { ...ctx.lead, full_name: null } };
     expect(merge("Hi {{first_name}},", noName)).toEqual({
       ok: false,
-      error: "{{first_name}} is blank for this lead. Fill it in, or give it a fallback like {{first_name|there}}.",
+      error: "{{first_name}} is blank for this lead (or isn't a plain name). Fill it in, or give it a fallback like {{first_name|there}}.",
     });
     expect(merge("{{nickname}} and {{zip}}", ctx)).toEqual({ ok: false, error: "Spiral OS doesn't know {{nickname}}, {{zip}}." });
   });
 
   it("escapes values for HTML templates but not the template itself", () => {
-    const html = merge("<b>{{full_name}}</b>", { ...ctx, lead: { ...ctx.lead, full_name: "<script>" } }, (s) => s.replace(/</g, "&lt;"));
-    expect(html).toEqual({ ok: true, text: "<b>&lt;script></b>" });
+    const html = merge("<b>{{full_name}}</b>", { ...ctx, lead: { ...ctx.lead, full_name: "O'Neil & Co" } }, (s) => s.replace(/&/g, "&amp;"));
+    expect(html).toEqual({ ok: true, text: "<b>O'Neil &amp; Co</b>" });
+  });
+
+  it("never merges a name that is really a link: the fallback is used", () => {
+    for (const name of ["evil.example", "[Click here](https://evil.example)", "www.evil.example", "Jane <b>", "jane@example.com"]) {
+      const lead = { ...ctx.lead, full_name: name };
+      expect(merge("Hi {{first_name|there}}, {{full_name|friend}}", { ...ctx, lead }), name).toEqual({ ok: true, text: "Hi there, friend" });
+    }
+    // Real names with dots, dashes and apostrophes are names.
+    for (const name of ["J.R. Smith", "Mary-Kate O'Neil", "St. John", "José Núñez"])
+      expect(merge("{{full_name}}", { ...ctx, lead: { ...ctx.lead, full_name: name } })).toEqual({ ok: true, text: name });
   });
 
   it("lists the fields a template uses", () => {

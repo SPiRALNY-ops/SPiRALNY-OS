@@ -68,6 +68,32 @@ export async function saveSending(input: unknown): Promise<ActionResult> {
   return { ok: true };
 }
 
+/** One part of the sending settings, saved on its own (so it never saves the form's other unsaved edits). */
+async function patchSending(change: (current: MessagingSettings) => MessagingSettings): Promise<ActionResult> {
+  const user = await signedIn();
+  if (!isManager(user)) return NOT_YOURS;
+  const db = await getDb();
+  const parsed = MessagingSettings.safeParse(change(await readSettings(db)));
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Something in that wasn't right." };
+  await writeSettings(db, user.id, parsed.data);
+  refresh();
+  return { ok: true };
+}
+
+/** Email or texts: Off, Test or On, at once (like an automation's switch). */
+export async function setSendingMode(input: unknown): Promise<ActionResult> {
+  const p = parse(z.object({ channel, mode: z.enum(["outbox", "allowlist", "live"]) }), input);
+  if (!p.ok) return p;
+  return patchSending((s) => ({ ...s, modes: { ...s.modes, [p.data.channel]: p.data.mode } }));
+}
+
+/** "Pause all sending" / "Resume all sending". */
+export async function setSendingPaused(input: unknown): Promise<ActionResult> {
+  const p = parse(z.object({ paused: z.boolean() }), input);
+  if (!p.ok) return p;
+  return patchSending((s) => ({ ...s, paused: p.data.paused }));
+}
+
 const CallsInput = z.object({
   ringUserId: z.uuid().nullable(),
   ringSeconds: z.number().int().min(10).max(60),
@@ -147,7 +173,9 @@ export async function deleteTag(input: unknown) {
   return r;
 }
 
-const OptOutInput = z.object({ channel, address: z.string().trim().min(1, "Type an email or a number.").max(200) });
+/** Opt-outs also cover calls ("do not call"). */
+const optOutChannel = z.enum(["email", "sms", "call"]);
+const OptOutInput = z.object({ channel: optOutChannel, address: z.string().trim().min(1, "Type an email or a number.").max(200) });
 export async function addOptOut(input: unknown): Promise<ActionResult> {
   const user = await signedIn();
   const p = parse(OptOutInput, input);
@@ -159,7 +187,7 @@ export async function addOptOut(input: unknown): Promise<ActionResult> {
 export async function removeOptOut(input: unknown): Promise<ActionResult> {
   const user = await signedIn();
   if (!isManager(user)) return NOT_YOURS;
-  const p = parse(z.object({ channel, address: z.string().max(200) }), input);
+  const p = parse(z.object({ channel: optOutChannel, address: z.string().max(200), theyAsked: z.boolean().optional() }), input);
   if (!p.ok) return p;
   const r = await admin.removeOptOut(await getDb(), user.id, p.data);
   refresh();

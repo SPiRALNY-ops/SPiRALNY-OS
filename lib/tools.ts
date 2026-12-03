@@ -127,7 +127,8 @@ export const TOOLS: Tool[] = [
   },
   {
     slug: "calls",
-    name: "Calls",
+    // "AI calls": the team's own calls already live in Leads; this is the plan's AI phone assistant.
+    name: "AI calls",
     icon: "calls",
     step: 3,
     live: false,

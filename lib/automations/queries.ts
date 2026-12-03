@@ -210,3 +210,23 @@ export async function personRuns(db: Tx, personId: string): Promise<{ active: Pe
     earlier: n,
   };
 }
+
+/** The automations a tag starts (their published version: "tag.added" with that tag), by tag name in lower case. */
+export async function automationsByTag(db: Tx): Promise<Map<string, { key: string; name: string; mode: Mode }[]>> {
+  const rows = await db.query<{ key: string; name: string; mode: Mode; definition: Definition }>(
+    `select a.key, a.name, a.mode, v.definition
+       from spiral.automations a
+       join lateral (select definition from spiral.automation_versions where automation_id = a.id order by number desc limit 1) v on true
+      where a.archived_at is null and v.definition->'trigger'->>'event' = 'tag.added'
+      order by lower(a.name)`,
+  );
+  const out = new Map<string, { key: string; name: string; mode: Mode }[]>();
+  for (const r of rows) {
+    const want = r.definition.trigger.match?.tag;
+    for (const tag of want === undefined ? [] : Array.isArray(want) ? want : [want]) {
+      const k = tag.trim().toLowerCase();
+      out.set(k, [...(out.get(k) ?? []), { key: r.key, name: r.name, mode: r.mode }]);
+    }
+  }
+  return out;
+}

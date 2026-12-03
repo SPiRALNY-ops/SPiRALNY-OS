@@ -24,6 +24,24 @@ export function onboardingLink(appUrl: string | null, plan: string | null, sign?
   return `${appUrl.replace(/\/$/, "")}/f/${slug}?t=${sign(slug)}`;
 }
 
+/**
+ * The website page a form was filled on, only when it's an https page of spiralny.com: the address
+ * comes from the form itself (a hidden field anyone could change), so nothing else ever becomes a link.
+ */
+export function sitePage(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== "https:" || !(u.hostname === "spiralny.com" || u.hostname.endsWith(".spiralny.com")) || u.username || u.password) return null;
+    u.search = "";
+    u.hash = "";
+    const s = u.toString();
+    return /[\s()<>"'\]\[]/.test(s) ? null : s;
+  } catch {
+    return null;
+  }
+}
+
 export function automationValues(
   context: RunContext,
   timeZone: string,
@@ -38,6 +56,7 @@ export function automationValues(
       : null,
     appointment_place: typeof context.place === "string" && context.place.trim() ? context.place.trim() : null,
     form_name: typeof context.formName === "string" && context.formName.trim() ? context.formName.trim() : null,
+    form_page: sitePage(context.pageUrl),
     onboarding_link: onboardingLink(extra.appUrl ?? null, extra.plan ?? (typeof context.plan === "string" ? context.plan : null), extra.sign),
   };
 }
@@ -45,6 +64,7 @@ export function automationValues(
 type Filled = { ok: true; text: string } | { ok: false; error: string };
 
 /** Fills the automation-only fields, then the lead's (R1's merge: unknown or blank fields are errors). */
+/** Exported for "Try it": the email's own words, links and all, before they become text or HTML. */
 export function fill(template: string, lead: LeadState, values: Record<string, string | null>, escape: (s: string) => string = (s) => s): Filled {
   let blank: string | null = null;
   const withRun = template.replace(FIELD, (whole, raw: string, fallback: string | undefined) => {

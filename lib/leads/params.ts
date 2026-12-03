@@ -1,7 +1,7 @@
 /**
  * The Leads page's state lives in its address (?view=list&plan=90%25…), so a view can be shared and
  * survives a refresh. Read on the server (the page) and built in the browser (the toolbar), always
- * from /leads itself: while a lead is open over the board the address is /leads/<id>.
+ * for /leads itself (a lead's own page, /leads/<id>, has none of it).
  */
 import { ATTENTION } from "./attention";
 import { LEAD_SOURCES, LIST_SORTS, ORIGINS, PLANS, STAGE_KEYS, STATES, type Filters, type ListSort } from "./types";
@@ -33,6 +33,7 @@ export function parseLeadsParams(sp: Record<string, string | string[] | undefine
       source: pick(one(sp.source), LEAD_SOURCES.map((s) => s.key)),
       state: pick(one(sp.state), STATES),
       origin: pick(one(sp.from), ORIGINS.map((o) => o.key)),
+      tag: one(sp.tag)?.trim().slice(0, 60) || null,
       assigned: assigned === "me" || assigned === "none" || (assigned && UUID.test(assigned)) ? assigned : null,
       show: pick(one(sp.show), ATTENTION),
     },
@@ -53,6 +54,7 @@ export function leadsHref(v: LeadsView, change: Partial<Omit<LeadsView, "filters
   if (f.source) p.set("source", f.source);
   if (f.state) p.set("state", f.state);
   if (f.origin) p.set("from", f.origin);
+  if (f.tag) p.set("tag", f.tag);
   if (f.assigned) p.set("assigned", f.assigned);
   if (f.show) p.set("show", f.show);
   if (next.view === "list" && next.sort !== "newest") p.set("sort", next.sort);
@@ -61,7 +63,7 @@ export function leadsHref(v: LeadsView, change: Partial<Omit<LeadsView, "filters
   return qs ? `/leads?${qs}` : "/leads";
 }
 
-export const hasFilters = (f: Filters) => Boolean(f.q.trim() || f.plan || f.source || f.state || f.origin || f.assigned || f.show);
+export const hasFilters = (f: Filters) => Boolean(f.q.trim() || f.plan || f.source || f.state || f.origin || f.tag || f.assigned || f.show);
 
 /**
  * A lead's id from the /leads/<id> segment, or null if it isn't one (a typed or mangled

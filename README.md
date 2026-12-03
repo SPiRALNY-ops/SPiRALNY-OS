@@ -75,7 +75,7 @@ no GA4 visits) stays on labelled sample data rather than showing real zeros.
 
 | Source | Needs | What is read |
 |---|---|---|
-| Form entries | Google connected (Gmail) | WPForms "Spiral OS entry" emails in admin@outreachify.io |
+| Form entries | Google connected (Gmail) | WPForms "Spiral OS entry" emails in the connected Google account (`GOOGLE_ACCOUNT_EMAIL`); only those Gmail confirms came from `FORM_EMAIL_SENDERS` (default spiralny.com) add or move a lead |
 | Instantly | `INSTANTLY_API_KEY` | campaigns, daily numbers (trend lines), Instantly's own totals for each date range (so the page matches Instantly's screens), and a one-time lookup of each form email |
 | Search Console | Google connected | 16-month backfill, then the last 5 days each run |
 | Google Analytics | Google connected + `GA4_PROPERTY_ID` | sessions by day, landing page, channel and device |
@@ -86,7 +86,7 @@ about Spiral NY.
 
 ### WPForms notification (added to forms 23785, 24913, 23741, 25662)
 
-Two notifications per form, both sent to admin@outreachify.io with the same message. The second has
+Two notifications per form, both sent to that account with the same message. The second has
 **Enable for abandoned forms entries** switched on.
 
 - Subject `Spiral OS entry: complete`, message starting `Type: complete`

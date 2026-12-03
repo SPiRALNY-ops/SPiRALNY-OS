@@ -113,5 +113,5 @@ export const MessageRef = z.object({ messageId: id });
 export const SetDone = z.object({ id, done: z.boolean() });
 export const AddTag = z.object({ id, name: z.string().trim().min(1, "Name the tag.").max(60, "Keep a tag under 60 characters.") });
 export const RemoveTag = z.object({ id, tagId: id });
-export const SetOptOut = z.object({ id, channel, optedOut: z.boolean() });
+export const SetOptOut = z.object({ id, channel, optedOut: z.boolean(), theyAsked: z.boolean().optional() });
 export const SetCustomField = z.object({ id, key: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), value: z.string().max(5000).nullable() });

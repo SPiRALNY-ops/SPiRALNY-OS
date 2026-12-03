@@ -118,7 +118,8 @@ function eventText(e: EventRow): { text: string; kind: HistoryItem["kind"] } | n
       const from = fieldValue(field, d.from);
       const to = fieldValue(field, d.to);
       if (!to) return { text: `cleared the ${label}`, kind: "edit" };
-      return { text: from ? `changed the ${label} from ${from} to ${to}` : `set the ${label} to ${to}`, kind: "edit" };
+      const via = str(d.via) ? ` from ${str(d.via)}` : "";
+      return { text: from ? `changed the ${label} from ${from} to ${to}${via}` : `set the ${label} to ${to}${via}`, kind: "edit" };
     }
     case "contact": {
       const channel = CONTACT_CHANNELS.find((c) => c.key === (d.channel as ContactChannel));

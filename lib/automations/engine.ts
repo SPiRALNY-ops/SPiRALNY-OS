@@ -24,7 +24,7 @@ import { queueMessage } from "@/lib/messaging/outbox";
 import { readSettings } from "@/lib/messaging/settings";
 import { unsubscribeToken, unsubscribeUrls } from "@/lib/messaging/unsubscribe";
 import { stageLabel } from "@/lib/leads/types";
-import { toE164 } from "@/lib/phone";
+import { cantText, toE164 } from "@/lib/phone";
 import { acquireLease, readMarker, releaseLease, renewLease } from "@/lib/sync/lease";
 import { welcomeToken } from "@/lib/forms/security";
 import { addDaysTo, addWallDays, clockLabel, wallTime, zonedInstant } from "@/lib/time";
@@ -32,7 +32,7 @@ import { automationValues, composeEmail, composeText } from "./compose";
 import { compile, DefinitionSchema, type Definition, type Exit, type Instruction, type Step } from "./definition";
 import { emit, matches, MAX_DEPTH, type EventRow } from "./events";
 import { definitionProblems } from "./validate";
-import { evaluate, eventExit, leadState, stateExit, type LeadState, type RunContext } from "./state";
+import { evaluate, eventExit, leadState, stateExit, withEventPlan, type LeadState, type RunContext } from "./state";
 
 type Tx = Pick<Db, "query">;
 
@@ -143,9 +143,11 @@ export type Mode = "off" | "test" | "on";
  */
 export async function setMode(db: Db, key: string, mode: Mode, actorId: string | null): Promise<{ ok: true; canceled: number } | { ok: false; error: string }> {
   return db.transaction(async (tx) => {
-    const [a] = await tx.query<{ id: string; mode: Mode }>("select id, mode from spiral.automations where key = $1 for update", [key]);
+    const [a] = await tx.query<{ id: string; mode: Mode; archived: boolean }>("select id, mode, archived_at is not null as archived from spiral.automations where key = $1 for update", [key]);
     if (!a) return { ok: false, error: "That automation doesn't exist." };
     if (a.mode === mode) return { ok: true, canceled: 0 };
+    // An archived automation is listed nowhere, so nobody could switch it off again: it stays Off.
+    if (a.archived && mode !== "off") return { ok: false, error: "That automation was archived, so it can't be switched on." };
     await tx.query("update spiral.automations set mode = $2, mode_changed_at = now(), mode_changed_by = $3, updated_at = now() where id = $1", [a.id, mode, actorId]);
     const keepTest = mode === "test";
     const ended = await tx.query<{ id: string }>(
@@ -169,7 +171,7 @@ async function liveAutomations(tx: Tx): Promise<LiveAutomation[]> {
     `select a.id, a.key, a.name, a.mode, a.mode_changed_at, v.id as version_id, v.definition
        from spiral.automations a
        join lateral (select id, definition from spiral.automation_versions where automation_id = a.id order by number desc limit 1) v on true
-      where a.mode in ('test', 'on')`,
+      where a.mode in ('test', 'on') and a.archived_at is null`,
   );
 }
 
@@ -337,7 +339,7 @@ async function handleEvent(tx: Tx, deps: EngineDeps, e: EventRow, autos: LiveAut
   if (!state || state.removed_at || state.origin === "lead_sheet") return { started, stopped };
   for (const a of candidates) {
     if (cause?.automation_id === a.id) continue; // never from its own steps
-    if (a.definition.trigger.when && !evaluate(a.definition.trigger.when, state, e.data)) continue;
+    if (a.definition.trigger.when && !evaluate(a.definition.trigger.when, withEventPlan(state, e.data), e.data)) continue;
     if (a.definition.oncePerPerson) {
       const [before] = await tx.query("select 1 from spiral.automation_runs where automation_id = $1 and person_id = $2 and test = $3 limit 1", [
         a.id,
@@ -356,8 +358,9 @@ async function handleEvent(tx: Tx, deps: EngineDeps, e: EventRow, autos: LiveAut
     // back) stops it before it starts.
     if (await alreadyExited(tx, e, a.definition.exits ?? [], context)) continue;
     const [run] = await tx.query<{ id: string }>(
+      // started_at is the event's own time, to the microsecond (a JS date would cut it to milliseconds).
       `insert into spiral.automation_runs (automation_id, version_id, person_id, subject_key, test, context, depth, event_id, next_run_at, started_at)
-       values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)
+       values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, coalesce((select at from spiral.automation_events where id = $8), $10::timestamptz))
        on conflict (automation_id, person_id, subject_key) where status = 'active' do nothing
        returning id`,
       [
@@ -405,8 +408,11 @@ async function alreadyExited(tx: Tx, e: EventRow, exits: Exit[], context: RunCon
  * ends it with the others; a switch that went first is seen here.
  */
 async function stillLive(tx: Tx, a: LiveAutomation, at: Date | string): Promise<boolean> {
-  const [now] = await tx.query<{ mode: Mode; mode_changed_at: Date | string }>("select mode, mode_changed_at from spiral.automations where id = $1 for share", [a.id]);
-  return Boolean(now) && now.mode === a.mode && new Date(at) >= new Date(now.mode_changed_at);
+  const [now] = await tx.query<{ mode: Mode; mode_changed_at: Date | string; archived: boolean }>(
+    "select mode, mode_changed_at, archived_at is not null as archived from spiral.automations where id = $1 for share",
+    [a.id],
+  );
+  return Boolean(now) && !now.archived && now.mode === a.mode && new Date(at) >= new Date(now.mode_changed_at);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -542,7 +548,12 @@ async function advanceRun(deps: EngineDeps, run: ClaimedRun, out: RunDueResult, 
       });
       return;
     }
-    if (!outcome) return; // someone else moved it on
+    if (!outcome) {
+      // Someone else moved it on (a meeting moved re-timed it): let go of the claim, so it runs when
+      // it's due, not after this claim's 2 minutes.
+      await deps.db.query("update spiral.automation_runs set locked_until = null where id = $1 and status = 'active'", [run.id]);
+      return;
+    }
     out.steps++;
     attemptsSoFar = 0;
     if (outcome.kind === "next") {
@@ -563,8 +574,9 @@ async function doInstruction(tx: Tx, deps: EngineDeps, run: ClaimedRun, dueAt: D
   if (ins.op === "jump") return { kind: "next", pc: ins.to };
   if (ins.op === "end") return { kind: "end", status: "done", reason: null };
 
-  const state = await leadState(tx, run.person_id);
-  if (!state) return { kind: "end", status: "exited", reason: "the lead no longer exists" };
+  const found = await leadState(tx, run.person_id);
+  if (!found) return { kind: "end", status: "exited", reason: "the lead no longer exists" };
+  const state = withEventPlan(found, run.context);
   if (state.removed_at) return { kind: "end", status: "exited", reason: EXIT_WORDS.removed };
 
   if (ins.op === "branch") {
@@ -664,7 +676,7 @@ async function doInstruction(tx: Tx, deps: EngineDeps, run: ClaimedRun, dueAt: D
     }
     const to = toE164(state.phone);
     if (!to) {
-      await log(tx, run.id, step.id, "skipped", "Not sent: they have no mobile number.");
+      await log(tx, run.id, step.id, "skipped", `Not sent: ${cantText(state.phone)}.`);
       return { kind: "next", pc: next };
     }
     const composed = composeText(step, state, values);

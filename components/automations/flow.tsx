@@ -46,12 +46,13 @@ export function Flow({
         onClick={() => onSelect("trigger")}
         aria-pressed={selected === "trigger"}
         className={cn(
-          // A calm tinted card (not a charcoal block, which read as a pressed button), the orange mark its accent.
-          "flex items-start gap-3 rounded-2xl border border-brand/30 bg-brand-soft p-4 text-left text-foreground transition-shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+          // A calm muted card with a hairline (not a charcoal block, which read as a pressed button);
+          // orange is only the chosen step's ring.
+          "flex items-start gap-3 rounded-2xl border bg-muted p-4 text-left text-foreground transition-shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
           selected === "trigger" && "ring-2 ring-brand ring-offset-2 ring-offset-background",
         )}
       >
-        <Zap aria-hidden className="mt-0.5 size-5 shrink-0 text-brand" />
+        <Zap aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
         <span className="min-w-0">
           <span className="block text-xs font-semibold tracking-wide text-muted-foreground">Starts</span>
           <span className="block font-semibold break-words">{describeTrigger(d)}</span>
@@ -205,7 +206,7 @@ const StepCard = memo(function StepCard({ step: s, label, selected, problem, onS
         s.type === "end" && "bg-muted",
       )}
     >
-      <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-full", s.type === "email" || s.type === "text" || s.type === "alert" ? "bg-sidebar text-brand" : "bg-muted text-foreground")}>
+      <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-full", s.type === "email" || s.type === "text" || s.type === "alert" ? "bg-foreground text-background" : "bg-muted text-foreground")}>
         <Icon aria-hidden className="size-4" />
       </span>
       <span className="min-w-0 flex-1">

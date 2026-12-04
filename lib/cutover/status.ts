@@ -6,6 +6,7 @@
  */
 import type { Db } from "@/lib/db/types";
 import { readMarker } from "@/lib/sync/lease";
+import { displayName } from "@/lib/leads/format";
 
 type Tx = Pick<Db, "query">;
 
@@ -227,7 +228,7 @@ export type SideBySide = { since: string; rows: { personId: string; name: string
 /** The last 7 days: what HighLevel's workflows sent each lead, beside what Spiral OS's Test runs would have. */
 export async function sideBySide(db: Tx): Promise<SideBySide> {
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
-  const rows = await db.query<{ person_id: string; name: string; hl: string[] | null; spiral: string[] | null }>(
+  const rows = await db.query<{ person_id: string; full_name: string | null; email: string | null; phone: string | null; hl: string[] | null; spiral: string[] | null }>(
     `with hl as (
        select person_id, array_agg(coalesce(subject, left(body_text, 80)) order by coalesce(sent_at, created_at)) as items
          from spiral.messages where provider = 'highlevel' and direction = 'out' and purpose = 'automated' and coalesce(sent_at, created_at) > $1 group by person_id),
@@ -235,13 +236,14 @@ export async function sideBySide(db: Tx): Promise<SideBySide> {
        select r.person_id, array_agg(l.detail order by l.at) as items
          from spiral.automation_run_log l join spiral.automation_runs r on r.id = l.run_id
         where l.kind = 'would_send' and l.at > $1 group by r.person_id)
-     select p.id as person_id, coalesce(p.full_name, p.email, p.phone, 'Someone') as name, hl.items as hl, so.items as spiral
+     select p.id as person_id, p.full_name, p.email, p.phone, hl.items as hl, so.items as spiral
        from spiral.people p left join hl on hl.person_id = p.id left join so on so.person_id = p.id
       where hl.person_id is not null or so.person_id is not null
       order by greatest(coalesce(array_length(hl.items, 1), 0), coalesce(array_length(so.items, 1), 0)) desc, p.full_name
       limit 50`,
     [since],
   );
-  const out = rows.map((r) => ({ personId: r.person_id, name: r.name, highLevel: r.hl ?? [], spiral: r.spiral ?? [] }));
+  // Names typed in capitals in HighLevel read as names (`displayName`), as on the board.
+  const out = rows.map((r) => ({ personId: r.person_id, name: displayName(r), highLevel: r.hl ?? [], spiral: r.spiral ?? [] }));
   return { since, rows: out, highLevelTotal: out.reduce((n, r) => n + r.highLevel.length, 0), spiralTotal: out.reduce((n, r) => n + r.spiral.length, 0) };
 }

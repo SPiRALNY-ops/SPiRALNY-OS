@@ -87,6 +87,7 @@ export async function LeadRecordView({ id, viewerId, manager = false }: { id: st
       }
       conversation={conversation ? <ConversationPanel personId={pid} conversation={conversation} /> : <NoConversation />}
       activity={<ActivityStack sections={sections} />}
+      tasks={{ open: rec.tasks.filter((t) => !t.done).length, overdue: rec.tasks.filter((t) => !t.done && t.due === "overdue").length }}
     />
   );
 }

@@ -8,7 +8,7 @@ import { LeadsFrame } from "@/components/leads/leads-frame";
 import { Skeleton } from "@/components/ui/skeleton";
 import { canSee, requireUser } from "@/lib/auth/session";
 import { parseLeadsParams } from "@/lib/leads/params";
-import { boardData, headline, listData, stageCounts, teamMembers } from "@/lib/leads/queries";
+import { boardData, boardTags, headline, listData, stageCounts, teamMembers } from "@/lib/leads/queries";
 
 export const metadata: Metadata = { title: "Leads" };
 
@@ -37,9 +37,10 @@ async function LeadsContent({ searchParams }: { searchParams: Promise<Record<str
   }
   const view = parseLeadsParams(await searchParams);
   const teamP = teamMembers();
-  const [head, team, body] = await Promise.all([
+  const [head, team, tags, body] = await Promise.all([
     headline(),
     teamP,
+    boardTags(),
     view.view === "list"
       ? Promise.all([listData(view.filters, user.id, view.sort, view.limit), stageCounts(view.filters, user.id), teamP]).then(([data, counts, team]) => (
           <LeadList data={data} view={view} stageCounts={counts} team={team} />
@@ -48,7 +49,7 @@ async function LeadsContent({ searchParams }: { searchParams: Promise<Record<str
   ]);
 
   return (
-    <LeadsFrame view={view} head={head} team={team} viewerId={user.id}>
+    <LeadsFrame view={view} head={head} team={team} tags={tags} viewerId={user.id}>
       {body}
     </LeadsFrame>
   );

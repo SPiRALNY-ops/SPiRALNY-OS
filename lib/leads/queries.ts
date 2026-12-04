@@ -6,6 +6,7 @@ import type { Db } from "@/lib/db/types";
 import { env } from "@/lib/env";
 import { readMarker } from "@/lib/sync/lease";
 import { wallTime } from "@/lib/time";
+import { searchDigits } from "@/lib/phone";
 import { automationsByTag, personRuns, type PersonRun } from "@/lib/automations/queries";
 import { momentIn } from "./moment";
 import { connections } from "@/lib/messaging/server";
@@ -103,7 +104,7 @@ function toCard(r: CardRow, { today, tz, now, viewerId }: Clock): LeadCard {
     stageChangedLabel: dayLabel(day(r.stage_changed_at), today),
     stageKnown: r.stage_known ?? true,
     firstSeenAt: iso(r.first_seen_at)!,
-    firstSeenLabel: dayLabel(day(r.first_seen_at), today),
+    firstSeenLabel: dayLabel(day(r.first_seen_at), today, { weekday: false }),
     lastContactedAt: iso(r.last_contacted_at),
     lastContactedLabel: r.last_contacted_at ? dayLabel(day(r.last_contacted_at), today) : null,
     nextTask: r.task_title
@@ -148,10 +149,10 @@ function filterSql(f: Filters, viewerId: string, ctx: Context, start = 1): { whe
   };
   const q = f.q.trim();
   if (q) {
-    const digits = q.replace(/\D/g, "");
+    const digits = searchDigits(q);
     params.push(`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
     const like = `$${start + params.length - 1}`;
-    if (digits.length >= 3) {
+    if (digits) {
       params.push(`%${digits}%`);
       parts.push(`(p.full_name ilike ${like} or p.email ilike ${like} or p.phone like $${start + params.length - 1})`);
     } else {
@@ -315,20 +316,21 @@ export async function headline(): Promise<Headline> {
   const monthStart = `${today.slice(0, 7)}-01`;
   const liveAt = (await readMarker(db, "leads_live_at")) ?? new Date().toISOString();
   const [[n], stages] = await Promise.all([
-    db.query<{ waiting: number; due_today: number; overdue: number; unread: number; needs_reply: number; signed_month: number }>(
+    db.query<{ waiting: number; due: number; overdue: number; unread: number; needs_reply: number; signed_month: number }>(
       `select
          (select count(*)::int from spiral.people p
            where ${ON_BOARD} and p.stage = 'new' and p.first_contacted_at is null and p.first_seen_at >= $1::timestamptz) as waiting,
-         (select count(*)::int from spiral.lead_tasks t join spiral.people p on p.id = t.person_id
-           where ${ON_BOARD} and t.done_at is null and t.due_on = $2::date) as due_today,
-         (select count(*)::int from spiral.lead_tasks t join spiral.people p on p.id = t.person_id
-           where ${ON_BOARD} and t.done_at is null and t.due_on < $2::date) as overdue,
+         (select count(*)::int from spiral.people p
+           where ${ON_BOARD} and exists (select 1 from spiral.lead_tasks t where t.person_id = p.id and t.done_at is null and t.due_on <= $2::date)) as due,
+         (select count(*)::int from spiral.people p
+           where ${ON_BOARD} and exists (select 1 from spiral.lead_tasks t where t.person_id = p.id and t.done_at is null
+             and (t.due_on < $2::date or (t.due_on = $2::date and t.due_time is not null and t.due_time <= $5::time)))) as overdue,
          (select count(*)::int from spiral.people p
            where ${ON_BOARD} and exists (select 1 from spiral.messages u where u.person_id = p.id and u.direction = 'in' and u.read_at is null)) as unread,
          (select count(*)::int from spiral.people p where ${ON_BOARD} and ${NEEDS_REPLY_SQL}) as needs_reply,
          (select count(*)::int from spiral.people p
            where ${ON_BOARD} and p.stage = 'signed' and (p.stage_changed_at at time zone $4)::date >= $3::date) as signed_month`,
-      [liveAt, today, monthStart, tz],
+      [liveAt, today, monthStart, tz, nowTimeIn(tz, new Date())],
     ),
     db.query<{ stage: Stage; n: number }>(`select p.stage, count(*)::int as n from spiral.people p where ${ON_BOARD} group by p.stage`),
   ]);
@@ -338,7 +340,7 @@ export async function headline(): Promise<Headline> {
     waiting: n.waiting,
     since: todayIn(tz, new Date(liveAt)),
     open,
-    dueToday: n.due_today,
+    due: n.due,
     overdue: n.overdue,
     unread: n.unread,
     needsReply: n.needs_reply,
@@ -346,6 +348,17 @@ export async function headline(): Promise<Headline> {
     monthStart,
     today,
   };
+}
+
+/** The tags someone on the board has (the board's Filters → Tag), A to Z. */
+export async function boardTags(): Promise<string[]> {
+  await connection();
+  const rows = await (await getDb()).query<{ name: string }>(
+    `select t.name from spiral.tags t
+      where exists (select 1 from spiral.person_tags pt join spiral.people p on p.id = pt.person_id where pt.tag_id = t.id and ${ON_BOARD})
+      order by lower(t.name)`,
+  );
+  return rows.map((r) => r.name);
 }
 
 /** People leads can be assigned to: Spiral NY's logins (Marcel and the team). */
@@ -533,6 +546,7 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
   return {
     status: person.removed_at ? "removed" : "ok",
     card: toCard(person, { ...c, viewerId }),
+    fullName: person.full_name,
     licenseNumber: person.license_number,
     // "Lead sheet: …" is how the old sheet marked its rows; Leads doesn't use the sheet.
     sourceDetail: person.source_detail && !person.source_detail.startsWith("Lead sheet:") ? person.source_detail : null,
@@ -572,7 +586,7 @@ export async function tagChoices(): Promise<TagChoice[]> {
 /** Every tag, how many leads have it, and the automations it starts. */
 export async function tagChoicesFrom(db: Db): Promise<TagChoice[]> {
   const [tags, starts] = await Promise.all([allTags(db), automationsByTag(db)]);
-  return tags.map((t) => ({ ...t, starts: (starts.get(t.name.trim().toLowerCase()) ?? []).map((a) => ({ name: a.name, mode: a.mode })) }));
+  return tags.map((t) => ({ ...t, starts: starts.get(t.name).map((a) => ({ name: a.name, mode: a.mode })) }));
 }
 
 /** Leads with a reply nobody has opened (the count beside Leads in the sidebar). */

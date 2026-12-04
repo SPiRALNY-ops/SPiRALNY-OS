@@ -106,7 +106,7 @@ function Note({ note }: { note: NoteItem }) {
   const [deleting, setDeleting] = useState(false);
   const { pending, run } = useLeadAction();
   useHoldWhile(editing);
-  const saving = note.id === "pending";
+  const saving = note.id.startsWith("pending-");
   const long = LONG(note.body);
   const cancel = () => {
     setText(note.body);
@@ -173,18 +173,21 @@ function Note({ note }: { note: NoteItem }) {
       {deleting && (
         <div role="group" aria-label="Delete this note" className="mt-2 flex flex-wrap items-center gap-2 text-sm">
           <span>Delete this note?</span>
-          <Button
-            type="button"
-            size="sm"
-            variant="destructive"
-            disabled={pending}
-            onClick={() => run(() => deleteNote({ noteId: note.id }), { onOk: () => toast("Note deleted") })}
-          >
-            Delete
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => setDeleting(false)}>
-            Keep it
-          </Button>
+          {/* The two answers stay side by side when the question wraps. */}
+          <span className="flex shrink-0 gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={pending}
+              onClick={() => run(() => deleteNote({ noteId: note.id }), { onOk: () => toast("Note deleted") })}
+            >
+              Delete
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => setDeleting(false)}>
+              Keep it
+            </Button>
+          </span>
         </div>
       )}
     </li>

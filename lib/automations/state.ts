@@ -39,6 +39,13 @@ export async function leadState(tx: Tx, personId: string): Promise<LeadState | n
 /** What the run knew when it started (for "they move out of the stage they were in"). */
 export type RunContext = Record<string, unknown> & { stageAtStart?: string; kindAtStart?: string };
 
+/**
+ * The lead as the run sees them: a sign-up's own plan (the one just paid for, in the event) over the
+ * plan on file, which may be one the team noted earlier by hand and that a sign-up never overwrites.
+ */
+export const withEventPlan = (s: LeadState, context: RunContext): LeadState =>
+  typeof context.plan === "string" && context.plan.trim() ? { ...s, plan: context.plan } : s;
+
 export function evaluate(c: Condition, s: LeadState, context: RunContext): boolean {
   if ("hasTag" in c) return s.tags.has(c.hasTag.trim().toLowerCase());
   if ("stageIs" in c) return (c.stageIs as string[]).includes(s.stage);
@@ -97,6 +104,11 @@ export function eventExit(e: EventRow, run: RunForExit, exits: Exit[]): Exit | n
  */
 export async function stateExit(tx: Tx, run: RunForExit, exits: Exit[], s: LeadState): Promise<Exit | null> {
   const since = new Date(run.started_at).toISOString();
+  // "Since the run started" is read from the run itself, in SQL: a JS date has only milliseconds,
+  // and the message, meeting or opt-out that started the run (written by now() in the same
+  // transaction as its event) would otherwise look like it came after it.
+  const runId = run.id || null;
+  const after = "coalesce((select started_at from spiral.automation_runs where id = $3::uuid), $2::timestamptz)";
   for (const x of exits) {
     switch (x) {
       case "removed":
@@ -116,16 +128,17 @@ export async function stateExit(tx: Tx, run: RunForExit, exits: Exit[], s: LeadS
         break;
       case "replied": {
         const [r] = await tx.query(
-          "select 1 from spiral.messages where person_id = $1 and direction = 'in' and not is_auto_reply and created_at > $2 limit 1",
-          [s.id, since],
+          `select 1 from spiral.messages where person_id = $1 and direction = 'in' and not is_auto_reply and created_at > ${after} limit 1`,
+          [s.id, since, runId],
         );
         if (r) return x;
         break;
       }
       case "booked": {
-        const [r] = await tx.query("select 1 from spiral.appointments where person_id = $1 and created_at > $2 and status in ('booked', 'confirmed') limit 1", [
+        const [r] = await tx.query(`select 1 from spiral.appointments where person_id = $1 and created_at > ${after} and status in ('booked', 'confirmed') limit 1`, [
           s.id,
           since,
+          runId,
         ]);
         if (r) return x;
         break;
@@ -134,8 +147,8 @@ export async function stateExit(tx: Tx, run: RunForExit, exits: Exit[], s: LeadS
         const addresses = [s.email?.toLowerCase(), toE164(s.phone)].filter(Boolean);
         if (!addresses.length) break;
         const [r] = await tx.query(
-          "select 1 from spiral.suppressions where address = any($1::text[]) and channel in ('email', 'sms') and created_at > $2 limit 1",
-          [addresses, since],
+          `select 1 from spiral.suppressions where address = any($1::text[]) and channel in ('email', 'sms') and created_at > ${after} limit 1`,
+          [addresses, since, runId],
         );
         if (r) return x;
         break;

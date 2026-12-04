@@ -82,9 +82,10 @@ export async function upsertPerson(tx: Tx, p: PersonInput): Promise<string | nul
   const phone = p.phone || null;
   if (!email && !phone) return null; // e.g. an abandoned form with no contact details
   const setStage = p.setStage ?? true;
-  // With no email, nothing unique stops two deliveries at once each adding the same number: take the
-  // same lock a text or call from that number takes (personForPhone), until this transaction ends.
-  const e164 = !email && phone ? toE164(phone) : null;
+  // Nothing unique stops a text from this number (which makes a phone-only person under this lock,
+  // personForPhone) and this delivery each adding the same number at once, with an email or without:
+  // take the same lock, until this transaction ends, so the second one finds the first.
+  const e164 = phone ? toE164(phone) : null;
   if (e164) await tx.query("select pg_advisory_xact_lock(hashtext($1))", [`phone:${e164}`]);
 
   let existing = await findPerson(tx, { email, phone });

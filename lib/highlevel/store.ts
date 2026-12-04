@@ -53,8 +53,8 @@ export async function saveContacts(tx: Tx, contacts: HlContact[], ref: Ref): Pro
   if (!contacts.length) return { added: 0, removed: 0 };
   const prev = new Map(
     (
-      await tx.query<{ contact_id: string; opted_out: OptOutChannel[]; person_id: string | null }>(
-        "select contact_id, opted_out, person_id from spiral.highlevel_contacts where contact_id = any($1::text[])",
+      await tx.query<{ contact_id: string; opted_out: OptOutChannel[]; person_id: string | null; email: string | null; phone: string | null }>(
+        "select contact_id, opted_out, person_id, email, phone from spiral.highlevel_contacts where contact_id = any($1::text[])",
         [contacts.map((c) => c.id)],
       )
     ).map((r) => [r.contact_id, r]),
@@ -86,7 +86,7 @@ export async function saveContacts(tx: Tx, contacts: HlContact[], ref: Ref): Pro
        full_name = excluded.full_name, email = excluded.email, phone = excluded.phone, tags = excluded.tags,
        source = excluded.source, state = excluded.state, assigned_user = excluded.assigned_user, opted_out = excluded.opted_out,
        date_added = excluded.date_added, date_updated = excluded.date_updated, last_activity = excluded.last_activity,
-       fields = excluded.fields, read_at = now()`,
+       fields = excluded.fields, read_at = now(), gone_at = null`,
     [JSON.stringify(rows)],
   );
 
@@ -97,11 +97,16 @@ export async function saveContacts(tx: Tx, contacts: HlContact[], ref: Ref): Pro
     const old = new Set(before?.opted_out ?? []);
     const now = new Set(r.opted_out);
     const address = (ch: OptOutChannel) => (ch === "email" ? r.email : r.phone);
-    // Every channel they're opted out of, at the address they have now (a new email or number while
-    // opted out is blocked too; one already on the list is left as it is).
+    const addressBefore = (ch: OptOutChannel) => (ch === "email" ? before?.email : before?.phone) ?? null;
+    // A channel newly blocked in HighLevel, or a blocked one at a new address (a new email or number
+    // while opted out is blocked too). One HighLevel already blocked at this address isn't added
+    // again: an opt-out Marcel lifted (or a START) stays lifted until HighLevel blocks it anew.
     for (const ch of now) {
       const a = address(ch);
-      if (a && (await suppress(tx, { channel: ch, address: a, reason: "imported", detail: "Do not disturb in HighLevel", personId: before?.person_id ?? null }))) added++;
+      if (!a) continue;
+      const same = old.has(ch) && (ch === "email" ? addressBefore(ch)?.toLowerCase() === a.toLowerCase() : addressBefore(ch) === a);
+      if (same) continue;
+      if (await suppress(tx, { channel: ch, address: a, reason: "imported", detail: "Do not disturb in HighLevel", personId: before?.person_id ?? null })) added++;
     }
     for (const ch of old) {
       if (now.has(ch)) continue;
@@ -128,33 +133,41 @@ export async function saveContacts(tx: Tx, contacts: HlContact[], ref: Ref): Pro
   return { added, removed };
 }
 
-/** Adds what a step learned about each contact to what was known (contacts not in the archive are ignored). */
 /**
  * Adds what a step learned about each contact to what was known (contacts not in the archive are
  * ignored). `staged` (a full read): into `facts_next`, swapped in by `swapStagedFacts` once every
- * signal is read; otherwise (a change check) straight into `facts`.
+ * signal is read; otherwise (a change check) straight into `facts`. A contact with nothing staged
+ * (the swap already happened, and a replayed last page arrives after it) gets them in `facts`:
+ * adding is idempotent, so a replay changes nothing.
  */
 export async function addFacts(tx: Tx, updates: Map<string, Facts>, staged = false): Promise<number> {
   if (!updates.size) return 0;
-  const col = staged ? "facts_next" : "facts";
-  const current = await tx.query<{ contact_id: string; facts: Facts | null }>(
-    `select contact_id, ${col} as facts from spiral.highlevel_contacts where contact_id = any($1::text[])`,
+  const current = await tx.query<{ contact_id: string; facts: Facts | null; into_next: boolean }>(
+    staged
+      ? "select contact_id, coalesce(facts_next, facts) as facts, facts_next is not null as into_next from spiral.highlevel_contacts where contact_id = any($1::text[])"
+      : "select contact_id, facts, false as into_next from spiral.highlevel_contacts where contact_id = any($1::text[])",
     [[...updates.keys()]],
   );
-  const rows = current.map((r) => ({ contact_id: r.contact_id, facts: mergeFacts(r.facts ?? {}, updates.get(r.contact_id)!) }));
+  const rows = current.map((r) => ({ contact_id: r.contact_id, into_next: r.into_next, facts: mergeFacts(r.facts ?? {}, updates.get(r.contact_id)!) }));
   if (!rows.length) return 0;
   await tx.query(
-    `update spiral.highlevel_contacts h set ${col} = r.facts, read_at = now()
-       from jsonb_to_recordset($1::jsonb) as r(contact_id text, facts jsonb)
-      where h.contact_id = r.contact_id and h.${col} is distinct from r.facts`,
+    `update spiral.highlevel_contacts h
+        set facts_next = case when r.into_next then r.facts else h.facts_next end,
+            facts = case when r.into_next then h.facts else r.facts end,
+            read_at = now()
+       from jsonb_to_recordset($1::jsonb) as r(contact_id text, into_next boolean, facts jsonb)
+      where h.contact_id = r.contact_id and (case when r.into_next then h.facts_next else h.facts end) is distinct from r.facts`,
     [JSON.stringify(rows)],
   );
   return rows.length;
 }
 
-/** A full read's facts, all gathered: they become the facts (in one statement). */
+/**
+ * A full read's facts, all gathered: they become the facts (in one statement). Only rows with
+ * something staged: a replay after the swap (nothing staged any more) leaves every fact as it is.
+ */
 export async function swapStagedFacts(tx: Tx): Promise<void> {
-  await tx.query("update spiral.highlevel_contacts set facts = coalesce(facts_next, '{}'::jsonb), facts_next = null where facts_next is not null or facts <> '{}'::jsonb");
+  await tx.query("update spiral.highlevel_contacts set facts = facts_next, facts_next = null where facts_next is not null");
 }
 
 export const collect = (map: Map<string, Facts>, id: string | null | undefined, f: Facts) => {
@@ -255,9 +268,9 @@ export async function upsertImportedPerson(
   let created = false;
   let matched = false;
   if (!person) {
-    // With no email, nothing unique stops a text from this number (which takes this lock in
-    // personForPhone) from adding the same person at the same moment.
-    const e164 = !email && phone ? toE164(phone) : null;
+    // Nothing unique stops a text from this number (which takes this lock in personForPhone) from
+    // adding the same person at the same moment, whether this contact has an email or not.
+    const e164 = phone ? toE164(phone) : null;
     if (e164) await tx.query("select pg_advisory_xact_lock(hashtext($1))", [`phone:${e164}`]);
     const found = await findPerson(tx, { email, phone });
     if (found) {
@@ -368,8 +381,14 @@ export async function upsertImportedPerson(
     if (Object.keys(patch).length) await tx.query("update spiral.people set fields = fields || $2::jsonb where id = $1", [id, JSON.stringify(patch)]);
   }
 
-  // Tags, as HighLevel has them (adding only: a tag removed here stays removed until HighLevel adds it again).
-  const tags = [...new Set(row.tags.map((t) => t.trim().slice(0, 60).trim()).filter(Boolean))];
+  // Tags, as HighLevel has them, adding only the ones HighLevel added since the last read
+  // (`tags_applied`): a tag the team took off here stays off until HighLevel adds it again.
+  const all = [...new Set(row.tags.map((t) => t.trim().slice(0, 60).trim()).filter(Boolean))];
+  const before = row.tags_applied ? new Set(row.tags_applied) : null;
+  const tags = before ? all.filter((t) => !before.has(t.toLowerCase())) : all;
+  const now = [...new Set(all.map((t) => t.toLowerCase()))].sort();
+  if (!before || now.length !== before.size || now.some((t) => !before.has(t)))
+    await tx.query("update spiral.highlevel_contacts set tags_applied = $2::text[] where contact_id = $1", [row.contact_id, now]);
   if (tags.length) {
     await tx.query(
       `insert into spiral.tags (name) select t from unnest($1::text[]) as t
@@ -483,13 +502,50 @@ export async function saveMessages(tx: Tx, personId: string, msgs: ImportedMessa
   return inserted.filter((r) => r.inserted).map((r) => ({ id: r.id, m: byProvider.get(r.provider_id)! }));
 }
 
-/** Files a message or form points at, queued to be copied (once each). */
+export type CopiedFile = { id: string; storage_path: string; filename: string; content_type: string | null; size_bytes: number | null };
+
+/** Puts a copied file where a form answer or a message points at it (doing it again changes nothing). */
+export async function attachCopied(tx: Tx, url: string, file: CopiedFile, target: { type: string; id: string }) {
+  if (target.type === "submission") {
+    await tx.query(
+      `update spiral.highlevel_submissions set answers = (
+         select coalesce(jsonb_agg(case when a->'file'->>'url' = $2
+                then jsonb_build_object('label', a->>'label', 'file', jsonb_build_object('id', $3::text, 'name', a->'file'->>'name')) else a end), '[]'::jsonb)
+           from jsonb_array_elements(answers) as a)
+        where id = $1 and exists (select 1 from jsonb_array_elements(answers) as a where a->'file'->>'url' = $2)`,
+      [target.id, url, file.id],
+    );
+  } else {
+    await tx.query(
+      `insert into spiral.message_attachments (message_id, filename, content_type, size_bytes, storage_path)
+       select $1, $2, $3, $4, $5 where exists (select 1 from spiral.messages where id = $1)
+          and not exists (select 1 from spiral.message_attachments where message_id = $1 and storage_path = $5)`,
+      [target.id, file.filename, file.content_type, file.size_bytes, file.storage_path],
+    );
+  }
+}
+
+/**
+ * Files a message or form points at, queued to be copied (once each address), and every place that
+ * carries it (`highlevel_file_targets`: one flyer texted to many leads goes on each of their
+ * messages). A file already copied is attached here and now.
+ */
 export async function queueFiles(tx: Tx, personId: string | null, items: { url: string; target: { type: "submission" | "message"; id: string; label: string } }[]) {
   for (const it of items) {
     await tx.query(
       "insert into spiral.highlevel_file_queue (url, person_id, target) values ($1, $2, $3::jsonb) on conflict (url) do nothing",
       [it.url, personId, JSON.stringify(it.target)],
     );
+    await tx.query(
+      "insert into spiral.highlevel_file_targets (url, target_type, target_id, label, person_id) values ($1, $2, $3, $4, $5) on conflict do nothing",
+      [it.url, it.target.type, it.target.id, it.target.label, personId],
+    );
+    const [copied] = await tx.query<CopiedFile>(
+      `select f.id, f.storage_path, f.filename, f.content_type, f.size_bytes
+         from spiral.highlevel_file_queue q join spiral.files f on f.id = q.file_id where q.url = $1`,
+      [it.url],
+    );
+    if (copied) await attachCopied(tx, it.url, copied, it.target);
   }
 }
 

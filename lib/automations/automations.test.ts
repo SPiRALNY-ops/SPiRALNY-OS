@@ -277,7 +277,10 @@ describe("the runner", () => {
     const park = await person({ plan: "Park Your License" });
     const licensed = await person({ plan: "100%", license_number: "10401234567" });
     const newbie = await person({ plan: "90%" });
-    for (const id of [park, licensed, newbie]) await signup(id, "complete");
+    // Each sign-up carries the plan its form sent (lib/sync/forms.ts stores the same plan on the person).
+    await signup(park, "complete", "Park Your License");
+    await signup(licensed, "complete", "100%");
+    await signup(newbie, "complete", "90%");
     await tickAll();
     expect((await sent(park)).map((m) => m.automation_step)).toEqual(["park"]);
     // HighLevel sends the 90% and 100% plans one text, licensed or not (the eAccess steps, then "we will associate you").
@@ -312,7 +315,7 @@ describe("the runner", () => {
   it("Test mode records what it would send and sends nothing", async () => {
     await mode("signup_welcome", "test");
     const id = await person({ plan: "Referral" });
-    await signup(id, "complete");
+    await signup(id, "complete", "Referral");
     await tickAll();
     expect(await sent(id)).toEqual([]);
     expect(await logOf(id)).toEqual(["started: Started (Test: nothing will be sent).", "step: Checked: no.", "step: Checked: yes.", "would_send: Would email “✅ Welcome to SPiRALNY”.", "done: Finished."]);

@@ -38,6 +38,7 @@ import {
   type ImportedMessage,
 } from "./map";
 import {
+  attachCopied,
   addFacts,
   collect,
   countImportedContact,
@@ -368,10 +369,12 @@ async function signals(ctx: Ctx): Promise<boolean> {
     const page = run.cursor.page ?? 1;
     const r = await hl.opportunities({ page, limit: 100 });
     for (const o of r.opportunities) {
-      // The newest of its stage moving, its status changing (won or lost moves no stage) and any edit.
-      const at = [o.lastStatusChangeAt, o.lastStageChangeAt, o.updatedAt, o.createdAt]
-        .filter((v): v is string => Boolean(v) && !Number.isNaN(Date.parse(v!)))
-        .sort((x, y) => Date.parse(y) - Date.parse(x))[0];
+      // The newest of its stage moving, its status changing (won or lost moves no stage) and its
+      // making. Any edit (updatedAt: a bulk reassignment, a value filled in) is no sign of the lead,
+      // so it stands in only when HighLevel gives neither change time.
+      const valid = (v: string | null | undefined): v is string => Boolean(v) && !Number.isNaN(Date.parse(v!));
+      const moves = [o.lastStatusChangeAt, o.lastStageChangeAt].filter(valid);
+      const at = [...moves, ...(moves.length ? [] : [o.updatedAt]), o.createdAt].filter(valid).sort((x, y) => Date.parse(y) - Date.parse(x))[0];
       if (at) collect(facts, o.contactId, { opp: { stage: (o.pipelineStageId && ref.stages[o.pipelineStageId]) || "Unknown stage", status: o.status ?? "open", at: new Date(at).toISOString() } });
     }
     await addFacts(db, facts, staged);
@@ -417,12 +420,15 @@ async function signals(ctx: Ctx): Promise<boolean> {
       touched.add(raw.contactId);
       collect(facts, raw.contactId, factsFromMessage(m, false));
     }
-    await addFacts(db, facts, staged);
+    const finished = !r.nextCursor || r.messages.length === 0;
+    // The last page's facts and the swap together: never one without the other.
+    await db.transaction(async (tx) => {
+      await addFacts(tx, facts, staged);
+      if (finished && staged) await swapStagedFacts(tx);
+    });
     if (since && touched.size) await db.query("update spiral.highlevel_contacts set read_at = now() where contact_id = any($1::text[])", [[...touched]]);
     run.progress = { done: (run.progress.done ?? 0) + r.messages.length, total: r.total };
     run.cursor.next = r.nextCursor;
-    const finished = !r.nextCursor || r.messages.length === 0;
-    if (finished && staged) await swapStagedFacts(db);
     return finished;
   }
   // Texts and calls (and the kinds left behind, counted).
@@ -525,22 +531,38 @@ async function reasons(ctx: Ctx): Promise<boolean> {
 const PEOPLE_BATCH = 6;
 
 /** One contact's notes and emails from HighLevel (notes and the first page of emails side by side). */
-async function readPerson(hl: Ctx["hl"], row: ArchiveRow) {
+/**
+ * A contact's notes and emails (in full the first time, else since a day before the last sync).
+ * `texts`: their texts and calls in full too, for someone a change check brings over for the first
+ * time: the messages step of a change check reads only what's new, and their conversation would
+ * start with a reply to nothing.
+ */
+async function readPerson(hl: Ctx["hl"], row: ArchiveRow, opts: { texts: boolean }) {
   const startDate = row.synced_at ? new Date(Date.parse(String(row.synced_at)) - 86_400_000).toISOString() : undefined;
-  const page = (cursor: string | null) =>
-    hl.exportMessages({ contactId: row.contact_id, channel: "Email", cursor, limit: 100, sortBy: "createdAt", sortOrder: "asc", startDate });
-  const [notes, first] = await Promise.all([hl.notes(row.contact_id), page(null)]);
-  const emails: ImportedMessage[] = [];
-  let current = first;
-  for (;;) {
-    for (const raw of current.messages) {
-      const m = messageFrom(raw);
-      if (m) emails.push(m);
+  const all = async (channel: "Email" | "SMS" | "Call") => {
+    const out: ImportedMessage[] = [];
+    let cursor: string | null = null;
+    for (;;) {
+      const current = await hl.exportMessages({ contactId: row.contact_id, channel, cursor, limit: 100, sortBy: "createdAt", sortOrder: "asc", startDate });
+      for (const raw of current.messages) {
+        const m = messageFrom(raw);
+        if (m) out.push(m);
+      }
+      if (!current.messages.length || !current.nextCursor) break;
+      cursor = current.nextCursor;
     }
-    if (!current.messages.length || !current.nextCursor) break;
-    current = await page(current.nextCursor);
-  }
-  return { notes, emails };
+    return out;
+  };
+  const [notes, emails, texts, calls] = await Promise.all([
+    hl.notes(row.contact_id),
+    all("Email"),
+    opts.texts ? all("SMS") : Promise.resolve([]),
+    opts.texts ? all("Call") : Promise.resolve([]),
+  ]);
+  // Once each (one message in two answers would be two rows for one id).
+  const byId = new Map<string, ImportedMessage>();
+  for (const m of [...texts, ...calls]) if (!emails.some((e) => e.providerId === m.providerId)) byId.set(m.providerId, m);
+  return { notes, emails, others: [...byId.values()].sort((a, b) => a.at.getTime() - b.at.getTime()) };
 }
 
 /**
@@ -553,9 +575,10 @@ async function people(ctx: Ctx): Promise<boolean> {
   const { run, db, hl, now } = ctx;
   const ref = refOf(ctx);
   const since = run.cursor.since;
+  // Never one HighLevel said it no longer has (`gone_at`), until its contact list shows it again.
   const where = since
-    ? "cardinality(reasons) > 0 and (person_id is null or read_at >= $2 or synced_at is null)"
-    : "cardinality(reasons) > 0 and (person_id is null or synced_at is null or synced_at < $2)";
+    ? "cardinality(reasons) > 0 and gone_at is null and (person_id is null or read_at >= $2 or synced_at is null)"
+    : "cardinality(reasons) > 0 and gone_at is null and (person_id is null or synced_at is null or synced_at < $2)";
   const args = [run.cursor.last ?? "", new Date(run.started_at).toISOString()];
   if (!run.progress.total) {
     const [{ n }] = await db.query<{ n: number }>(`select count(*)::int as n from spiral.highlevel_contacts where ${where} and contact_id > $1`, args);
@@ -569,7 +592,7 @@ async function people(ctx: Ctx): Promise<boolean> {
   // still stop the step as before.
   const read = await Promise.all(
     rows.map((row) =>
-      readPerson(hl, row).catch((e) => {
+      readPerson(hl, row, { texts: Boolean(since) && !row.synced_at }).catch((e) => {
         if (e instanceof HttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429) return e;
         throw e;
       }),
@@ -582,11 +605,12 @@ async function people(ctx: Ctx): Promise<boolean> {
     if (got instanceof Error) {
       add(run.counts, "failed");
       console.error(`HighLevel import: contact ${row.contact_id} couldn't be read (${got.message}); skipped.`);
+      await db.query("update spiral.highlevel_contacts set gone_at = now() where contact_id = $1", [row.contact_id]);
       run.cursor.last = row.contact_id;
       run.progress = { done: (run.progress.done ?? 0) + 1, total: run.progress.total };
       continue;
     }
-    const { notes, emails } = got;
+    const { notes, emails, others } = got;
     let facts: Facts = row.facts ?? {};
     for (const m of emails) facts = { ...facts, ...mergeEmailFacts(facts, m) };
     const p = placement({ tags: row.tags, lastActivity: row.last_activity ? new Date(row.last_activity).toISOString() : null }, facts, row.opted_out, now, ctx.dayLabel);
@@ -604,10 +628,10 @@ async function people(ctx: Ctx): Promise<boolean> {
       } else if (r.matched || r.joinedBoard) add(run.counts, "peopleMatched");
       else add(run.counts, "peopleUpdated");
       add(run.counts, "notes", await saveNotes(tx, r.personId, notes, team));
-      const saved = await saveMessages(tx, r.personId, emails, team);
-      add(run.counts, "emails", saved.length);
+      const saved = await saveMessages(tx, r.personId, [...emails, ...others], team);
+      for (const { m } of saved) add(run.counts, m.channel === "email" ? "emails" : m.channel === "call" ? "calls" : "texts");
       if (since) await repliesSeen(tx, r.personId, saved);
-      await queueMessageFiles(tx, r.personId, emails, ref.locationId);
+      await queueMessageFiles(tx, r.personId, [...emails, ...others], ref.locationId);
       if (existedBefore) for (const { m } of saved) if (reachedThem(m)) await countImportedContact(tx, r.personId, m.at);
       await settleConversations(tx, [r.personId]);
     });
@@ -812,23 +836,11 @@ async function files(ctx: Ctx): Promise<boolean> {
       );
       // Copied before (a slice cut short after the copy): point at that copy instead.
       const file = ins ?? (await tx.query<{ id: string; storage_path: string }>("select id, storage_path from spiral.files where source = 'highlevel' and source_ref = $1", [q.url]))[0];
-      if (q.target.type === "submission") {
-        await tx.query(
-          `update spiral.highlevel_submissions set answers = (
-             select coalesce(jsonb_agg(case when a->'file'->>'url' = $2
-                    then jsonb_build_object('label', a->>'label', 'file', jsonb_build_object('id', $3::text, 'name', a->'file'->>'name')) else a end), '[]'::jsonb)
-               from jsonb_array_elements(answers) as a)
-            where id = $1`,
-          [q.target.id, q.url, file.id],
-        );
-      } else {
-        await tx.query(
-          `insert into spiral.message_attachments (message_id, filename, content_type, size_bytes, storage_path)
-           select $1, $2, $3, $4, $5 where exists (select 1 from spiral.messages where id = $1)
-              and not exists (select 1 from spiral.message_attachments where message_id = $1 and storage_path = $5)`,
-          [q.target.id, name, f.contentType, f.bytes.byteLength, file.storage_path],
-        );
-      }
+      // Every message and form answer that carries this address (a flyer texted to many leads).
+      const copied = { id: file.id, storage_path: file.storage_path, filename: name, content_type: f.contentType, size_bytes: f.bytes.byteLength };
+      const targets = await tx.query<{ type: string; id: string }>("select target_type as type, target_id as id from spiral.highlevel_file_targets where url = $1", [q.url]);
+      if (!targets.some((t) => t.type === q.target.type && t.id === q.target.id)) targets.push(q.target);
+      for (const t of targets) await attachCopied(tx, q.url, copied, t);
       await tx.query("update spiral.highlevel_file_queue set copied_at = now(), file_id = $2, error = null where url = $1", [q.url, file.id]);
       return Boolean(ins);
     });

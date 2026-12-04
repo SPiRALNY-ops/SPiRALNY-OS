@@ -66,9 +66,16 @@ export function SettingsNav({ className }: { className?: string }) {
   const items = SETTINGS_GROUPS.flatMap((g) => g.items);
   const [rowRef, fade] = useEdgeFade<HTMLUListElement>();
   const current = useRef<HTMLAnchorElement>(null);
+  // The chosen link in view with the one before it whole beside it (centring it cut its neighbour
+  // mid-word at the edge); the fade then shows there's more on the right.
   useEffect(() => {
-    current.current?.scrollIntoView({ block: "nearest", inline: "center" });
-  }, [pathname]);
+    const row = rowRef.current;
+    const li = current.current?.parentElement;
+    if (!row || !li) return;
+    const prev = li.previousElementSibling;
+    const from = (prev ?? li).getBoundingClientRect().left - row.getBoundingClientRect().left - parseFloat(getComputedStyle(row).paddingLeft);
+    row.scrollLeft = prev ? row.scrollLeft + from : 0;
+  }, [pathname, rowRef]);
 
   return (
     <nav aria-label="Settings" className={className}>

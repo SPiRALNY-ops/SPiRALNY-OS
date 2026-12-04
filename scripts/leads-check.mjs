@@ -9,7 +9,7 @@
  *  1. The board, the list, a lead's page and Settings pages at 360, 390, 768, 1024, 1280 and 1440
  *     wide, in light and dark: nothing scrolls sideways, no broken values, the current view is marked.
  *  2. The team's day, start to finish (only against localhost: it writes): add a lead (it opens as a
- *     page in three columns), see the duplicate warning, log a call, add and finish a task, add a note,
+ *     page in three columns), see the duplicate warning, log a call, add, change, move and finish a task, add a note,
  *     change the plan, History, "← Leads" back to the board, the arrow keys on the board, move the card
  *     with "Move to…" by keyboard (it keeps the focus), drag it on the board, remove it, Undo, and
  *     remove it again (test leads are named "UI check …").
@@ -220,14 +220,30 @@ try {
     const contacted = await p.waitFor(`${stageIs("Contacted")} && ${has("called: no answer")}`);
     check("logging a call moves a new lead to Contacted and adds it to the history", contacted);
 
-    // A task, due today, then ticked off.
+    // A task, due today: changed, moved to tomorrow, asked about before deleting, then ticked off.
     await click("main button", "Add a task");
-    await type(`#new-task-${id}`, "Call back about the 100% plan");
+    await type(`#new-${id}-title`, "Call back about the 100% plan");
     const today = await p.eval(`new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date())`);
     await p.eval(`(() => { const el = document.querySelector('main input[name="dueOn"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "${today}"); el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
     await click("main button[type=submit]", "Add task");
     check("a task is added with its due day", await waitText("Due today"));
-    await click(`section[aria-labelledby="tasks-${id}"] input[type=checkbox]`);
+    const tasks = `section[aria-labelledby="tasks-${id}"]`;
+    await click(`${tasks} button`, "Call back about the 100% plan");
+    const prefilled = await p.waitFor(`document.querySelector('${tasks} form input[name=title]')?.value === "Call back about the 100% plan" && document.querySelector('${tasks} form input[name=dueOn]')?.value === "${today}"`);
+    check("a task's words open it to change, filled in", prefilled);
+    await type(`${tasks} form input[name=title]`, "Call back about the 100% plan, after 5");
+    await click(`${tasks} form button[type=submit]`, "Save");
+    check("a changed task says so in the history", await p.waitFor(has("changed a task from “Call back about the 100% plan” to “Call back about the 100% plan, after 5”")));
+    await click(`${tasks} button`, "More for the task");
+    await click('[role="menuitem"]', "Move to tomorrow");
+    check("⋯ → Move to tomorrow moves it, with a history line", await p.waitFor(`${has("Due tomorrow")} && ${has("moved a task to")}`));
+    await click(`${tasks} button`, "More for the task");
+    await click('[role="menuitem"]', "Delete");
+    const asked = await p.waitFor(`!!document.querySelector('${tasks} [aria-label="Delete this task"]') && document.activeElement?.innerText === "Keep it"`);
+    check("deleting a task asks first (Keep it has the focus)", asked);
+    await click(`${tasks} [aria-label="Delete this task"] button`, "Keep it");
+    check("Keep it keeps the task", await p.eval(`document.querySelectorAll('${tasks} li').length === 1 && !document.querySelector('${tasks} [aria-label="Delete this task"]')`));
+    await click(`${tasks} input[type=checkbox]`);
     check("ticking a task finishes it", await p.waitFor(has("finished a task: Call back")));
 
     // A note (Tasks, Notes and History are one column, one under another).

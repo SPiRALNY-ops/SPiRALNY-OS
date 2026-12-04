@@ -128,7 +128,10 @@ async function setUp(deps: OnboardingDeps, o: Row, claim: string): Promise<boole
     // Only an account Spiral OS was making at this very address can be theirs.
     const wasCreating = steps.google?.state === "creating" && steps.google.note === o.google_email;
     const existing = await deps.directory.getUser(o.google_email);
-    if (existing && !wasCreating) throw new NeedsPerson(`${o.google_email} is already taken in Google Workspace. Choose another address and try again.`);
+    // Google answers for an alias with the user it belongs to: only one whose own address this is
+    // can be the account Spiral OS was making.
+    const same = existing?.primaryEmail?.toLowerCase() === o.google_email.toLowerCase();
+    if (existing && !(wasCreating && same)) throw new NeedsPerson(`${o.google_email} is already taken in Google Workspace. Choose another address and try again.`);
     if (!existing) {
       if (!o.password_crypt || !deps.key) throw new NeedsPerson("Their password is no longer kept. Send them a new Welcome link.");
       await mark(db, o.id, claim, "google", stamp("creating", o.google_email));

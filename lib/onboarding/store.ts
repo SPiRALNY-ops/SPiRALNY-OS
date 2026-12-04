@@ -7,6 +7,7 @@ import { decrypt, encrypt } from "@/lib/crypto";
 import type { Db } from "@/lib/db/types";
 import { alertTeam } from "@/lib/messaging/inbound";
 import { hashPassword } from "./crypt";
+import { unshout } from "@/lib/leads/format";
 
 type Tx = Pick<Db, "query">;
 
@@ -241,7 +242,7 @@ export async function listOnboardings(db: Tx): Promise<OnboardingView[]> {
   return rows.map((r) => ({
     id: r.id,
     personId: r.person_id,
-    name: `${r.first_name} ${r.last_name}`.trim(),
+    name: unshout(`${r.first_name} ${r.last_name}`.trim()),
     formName: r.form_name,
     accounts: r.accounts,
     personalEmail: r.personal_email,

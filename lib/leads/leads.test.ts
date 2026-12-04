@@ -245,7 +245,7 @@ describe("changes in Leads", () => {
 
     const rec = (await readRecord(db, id, ME, CLOCK))!;
     expect(rec.card.assigned).toEqual({ id: SAM, name: "Sam" });
-    expect(rec.card.nextTask).toMatchObject({ title: "Call back", due: "overdue", label: "Overdue since Yesterday" });
+    expect(rec.card.nextTask).toMatchObject({ title: "Call back", due: "overdue", label: "Overdue since yesterday" });
     expect(rec.notes).toEqual([expect.objectContaining({ body: "Asked about the 90% plan", author: "You", mine: true })]);
 
     const [task] = rec.tasks;

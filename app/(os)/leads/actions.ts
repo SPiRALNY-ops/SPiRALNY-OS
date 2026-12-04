@@ -42,6 +42,12 @@ export async function deleteNote(input: unknown) {
 export async function addTask(input: unknown) {
   return run(S.AddTask, input, change.addTask);
 }
+export async function editTask(input: unknown) {
+  return run(S.EditTask, input, change.editTask);
+}
+export async function moveTask(input: unknown) {
+  return run(S.MoveTask, input, change.editTask);
+}
 export async function completeTask(input: unknown) {
   return run(S.TaskRef, input, change.completeTask);
 }

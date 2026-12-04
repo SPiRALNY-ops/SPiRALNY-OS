@@ -52,13 +52,21 @@ function clip(s: string, max: number): string {
   for (const p of parts) {
     const words = p.type === "field" ? fieldName(p.key) : s.slice(p.start, p.end);
     if (shown + words.length > max) {
-      if (p.type !== "field") out += words.slice(0, max - shown);
+      // Whole characters only: never half an emoji (a lone surrogate draws as a broken box).
+      if (p.type !== "field") out += wholeChars(words, max - shown);
       break;
     }
     out += s.slice(p.start, p.end);
     shown += words.length;
   }
   return `${out.trimEnd()}…`;
+}
+
+/** The first `n` UTF-16 units of `s`, one fewer when the cut would split a character in two. */
+function wholeChars(s: string, n: number): string {
+  const cut = s.slice(0, n);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
 function minutesWords(m: number): string {

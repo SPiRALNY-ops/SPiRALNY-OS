@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireUser } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
 import { formatPhone } from "@/lib/leads/format";
+import { searchDigits } from "@/lib/phone";
 import { stageLabel, type Stage } from "@/lib/leads/types";
 
 export type FoundLead = { id: string; name: string; detail: string; stage: Stage };
@@ -27,7 +28,7 @@ export async function findLeads(input: unknown): Promise<{ ok: true; leads: Foun
   if (!p.success) return { ok: false, error: "That search is too long." };
   const q = p.data.q;
   if (q.length < 2) return { ok: true, leads: [] };
-  const digits = q.replace(/\D/g, "");
+  const digits = searchDigits(q);
   const like = `%${escapeLike(q)}%`;
   const rows = await (await getDb()).query<{ id: string; full_name: string | null; email: string | null; phone: string | null; stage: Stage }>(
     `select id, full_name, email, phone, stage from spiral.people
@@ -35,7 +36,7 @@ export async function findLeads(input: unknown): Promise<{ ok: true; leads: Foun
         and (full_name ilike $1 or email ilike $1 or ($2 <> '' and phone like $2))
       order by ${RANK}, updated_at desc
       limit 8`,
-    [like, digits.length >= 3 ? `%${digits}%` : "", `${escapeLike(q)}%`, `% ${escapeLike(q)}%`],
+    [like, digits ? `%${digits}%` : "", `${escapeLike(q)}%`, `% ${escapeLike(q)}%`],
   );
   return {
     ok: true,

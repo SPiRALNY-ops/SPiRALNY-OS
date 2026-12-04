@@ -134,6 +134,8 @@ export type ReadMessage = {
   headers: Map<string, string>;
   text: string | null;
   html: string | null;
+  /** A bounce's machine-readable report (RFC 3464 message/delivery-status: "Action:", "Status:"). */
+  deliveryStatus: string | null;
   attachments: { filename: string; contentType: string; size: number; attachmentId: string }[];
 };
 
@@ -154,13 +156,17 @@ export function headerMap(headers: { name: string; value: string }[] | undefined
   return map;
 }
 
-/** The first text and HTML bodies (not inside an attachment) and the list of attachments. */
+/** The first text and HTML bodies (not inside an attachment), a bounce's delivery report, and the list of attachments. */
 export function readPayload(payload: GmailPayload | undefined): ReadMessage {
-  const out: ReadMessage = { headers: headerMap(payload?.headers), text: null, html: null, attachments: [] };
+  const out: ReadMessage = { headers: headerMap(payload?.headers), text: null, html: null, deliveryStatus: null, attachments: [] };
   const walk = (p: GmailPayload | undefined) => {
     if (!p) return;
     const type = (p.mimeType ?? "").toLowerCase();
     const contentType = headerMap(p.headers).get("content-type");
+    if ((type === "message/delivery-status" || type === "message/global-delivery-status") && out.deliveryStatus === null && p.body?.data) {
+      out.deliveryStatus = decodeBody(p.body.data, contentType);
+      return;
+    }
     if (p.filename && p.body?.attachmentId) {
       out.attachments.push({ filename: p.filename, contentType: type || "application/octet-stream", size: p.body.size ?? 0, attachmentId: p.body.attachmentId });
       return;
@@ -173,22 +179,41 @@ export function readPayload(payload: GmailPayload | undefined): ReadMessage {
   return out;
 }
 
-/**
- * The first address of a To/Cc list: '"Doe, Jane" <jane@x.com>, bo@y.com' -> Jane's (a comma inside
- * quotes or angle brackets doesn't end an address).
- */
-export function firstAddress(value: string | undefined): Address | null {
-  if (!value) return null;
+/** A To/Cc list split at its commas: one inside quotes or angle brackets doesn't end an address. */
+function splitList(value: string): string[] {
+  const out: string[] = [];
   let quoted = false;
   let angle = 0;
+  let start = 0;
   for (let i = 0; i < value.length; i++) {
     const c = value[i];
     if (c === '"' && value[i - 1] !== "\\") quoted = !quoted;
     else if (!quoted && c === "<") angle++;
     else if (!quoted && c === ">") angle = Math.max(0, angle - 1);
-    else if (!quoted && angle === 0 && c === ",") return parseAddress(value.slice(0, i));
+    else if (!quoted && angle === 0 && c === ",") {
+      out.push(value.slice(start, i));
+      start = i + 1;
+    }
   }
-  return parseAddress(value);
+  out.push(value.slice(start));
+  return out;
+}
+
+/** The first address of a To/Cc list: '"Doe, Jane" <jane@x.com>, bo@y.com' -> Jane's. */
+export function firstAddress(value: string | undefined): Address | null {
+  if (!value) return null;
+  return parseAddress(splitList(value)[0]);
+}
+
+/**
+ * Every address of a To/Cc/Bcc list. One that can't be read (a group like "undisclosed-recipients:;")
+ * is null, so a list with one is never taken for a list without it.
+ */
+export function addressList(value: string | undefined): (Address | null)[] {
+  if (!value?.trim()) return [];
+  return splitList(value)
+    .filter((s) => s.trim())
+    .map(parseAddress);
 }
 
 /** "Jane Doe <jane@x.com>" -> { name: "Jane Doe", address: "jane@x.com" }; a bare address works too. */

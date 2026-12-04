@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, TriangleAlert } from "lucide-react";
 import { panelId, tabId, UnderlineTabs } from "@/components/ui/underline-tabs";
 import { cn } from "@/lib/utils";
 import { onCompose } from "../conversation/compose-bus";
@@ -25,12 +25,15 @@ export function RecordLayout({
   about,
   conversation,
   activity,
+  tasks,
 }: {
   personId: string;
   header: React.ReactNode;
   about: React.ReactNode;
   conversation: React.ReactNode;
   activity: React.ReactNode;
+  /** Open tasks, and how many are overdue: shown on the "Tasks and notes" tab where that column is hidden. */
+  tasks: { open: number; overdue: number };
 }) {
   const [pane, setPane] = useState<Pane>("conversation");
   const [side, setSide] = useState<"about" | "activity">("about");
@@ -83,7 +86,7 @@ export function RecordLayout({
         tabs={[
           { key: "conversation", label: "Conversation" },
           { key: "about", label: "About" },
-          { key: "activity", label: "Tasks and notes" },
+          { key: "activity", label: <ActivityLabel tasks={tasks} /> },
         ]}
       />
 
@@ -94,7 +97,7 @@ export function RecordLayout({
         >
           {/* 1024 to 1279: About or Activity in the right column. */}
           <h2 className="sr-only">About them</h2>
-          <SideSwitch side={side} onChange={setSide} />
+          <SideSwitch side={side} onChange={setSide} tasks={tasks} />
           <div className="relative min-h-0 flex-1 overflow-y-auto rounded-2xl border bg-card lg:overscroll-contain">{about}</div>
         </section>
 
@@ -108,7 +111,7 @@ export function RecordLayout({
           className={cn("flex min-h-0 flex-col lg:order-3", pane !== "activity" && "max-lg:hidden", side !== "activity" && "lg:max-xl:hidden")}
         >
           <h2 className="sr-only">Tasks, notes and history</h2>
-          <SideSwitch side={side} onChange={setSide} />
+          <SideSwitch side={side} onChange={setSide} tasks={tasks} />
           <div className="relative min-h-0 flex-1 overflow-y-auto rounded-2xl border bg-card lg:overscroll-contain">{activity}</div>
         </section>
       </div>
@@ -131,7 +134,7 @@ function jumpToReply(personId: string, show: () => void) {
  * Between 1024 and 1279 the right column holds About or Activity; this switches it. Drawn like the
  * phone's tabs (an underline), since that's what it is; the buttons say which is showing.
  */
-function SideSwitch({ side, onChange }: { side: "about" | "activity"; onChange: (s: "about" | "activity") => void }) {
+function SideSwitch({ side, onChange, tasks }: { side: "about" | "activity"; onChange: (s: "about" | "activity") => void; tasks: { open: number; overdue: number } }) {
   return (
     <div role="group" aria-label="Right column" className="mb-2 hidden gap-5 border-b lg:max-xl:flex">
       {(["about", "activity"] as const).map((k) => (
@@ -141,14 +144,35 @@ function SideSwitch({ side, onChange }: { side: "about" | "activity"; onChange: 
           aria-pressed={side === k}
           onClick={() => onChange(k)}
           className={cn(
-            "-mb-px h-9 border-b-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+            "-mb-px inline-flex h-9 items-center gap-1.5 border-b-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
             side === k ? "border-brand font-semibold text-foreground" : "border-transparent font-medium text-muted-foreground hover:text-foreground",
           )}
         >
-          {k === "about" ? "About" : "Tasks and notes"}
+          {k === "about" ? "About" : <ActivityLabel tasks={tasks} />}
         </button>
       ))}
     </div>
+  );
+}
+
+/**
+ * "Tasks and notes" with the open tasks counted, so a late one is seen from the conversation or About
+ * (where the column is a tab). Overdue: a warning mark (spoken) and the number in the alert colour.
+ */
+function ActivityLabel({ tasks }: { tasks: { open: number; overdue: number } }) {
+  return (
+    <>
+      Tasks and notes
+      {tasks.open > 0 &&
+        (tasks.overdue > 0 ? (
+          <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-bad tabular">
+            <TriangleAlert role="img" aria-label={`${tasks.overdue} overdue of`} className="size-3.5" />
+            {tasks.open}
+          </span>
+        ) : (
+          <span className="rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular">{tasks.open}</span>
+        ))}
+    </>
   );
 }
 

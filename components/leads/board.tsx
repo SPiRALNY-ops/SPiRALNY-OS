@@ -306,7 +306,7 @@ function Column({
   children: React.ReactNode;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage });
-  const color = STAGE_MARKS[stage];
+  const mark = STAGE_MARKS[stage];
   return (
     <section
       ref={setNodeRef}
@@ -317,12 +317,13 @@ function Column({
         fill && "min-h-0",
         // A closed stage gets its own full-height column from 1800 wide.
         compact && "3xl:min-h-0",
-        isOver && "border-ring bg-brand-soft dark:bg-brand-soft/10",
+        // Where a card would land: a dashed ink line and a lighter column (orange stays an accent).
+        isOver && "border-dashed border-foreground/40 bg-card",
       )}
     >
       {/* A long name wraps in a narrow column rather than losing its end. */}
       <h2 id={`col-${stage}`} className="flex items-start gap-2 px-3.5 pt-3 pb-2 text-sm leading-5 font-semibold">
-        {color && <span aria-hidden className="mt-[5px] size-2.5 shrink-0 rounded-full" style={{ background: color }} />}
+        <span aria-hidden className="mt-[5px] size-2.5 shrink-0 rounded-full" style={mark} />
         <span className="min-w-0 break-words">{stageLabel(stage)}</span>
         <span className="ml-auto text-muted-foreground tabular">{count}</span>
       </h2>

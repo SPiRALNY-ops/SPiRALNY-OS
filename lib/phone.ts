@@ -39,6 +39,17 @@ export function toStoredPhone(e164: string): string {
   return e164.startsWith("+1") && e164.length === 12 ? e164.slice(2) : e164.replace(/^\+/, "");
 }
 
+/**
+ * The digits of a number typed into a search, as people.phone holds them: a US number keeps its 10
+ * digits (`toStoredPhone`), so "+1 (917) 555-0123" and "1-917-555-0123" lose the country code.
+ * Fewer than 3 digits: "" (no phone search).
+ */
+export function searchDigits(q: string): string {
+  const digits = q.replace(/\D/g, "");
+  if (digits.length < 3) return "";
+  return digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+}
+
 /** "(917) 555-0134" for a US number, "+44 7911 123456"-style digits otherwise. */
 export function formatE164(e164: string): string {
   if (e164.startsWith("+1") && e164.length === 12) {
@@ -54,4 +65,12 @@ export function isAutomatedSender(from: string): boolean {
   if (digits.length >= 4 && digits.length <= 6) return true;
   const us = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
   return us.length === 10 && /^8(00|33|44|55|66|77|88)/.test(us);
+}
+
+/**
+ * Why someone can't be texted, in the same words everywhere (the composer, "Try it on a lead", an
+ * automation's step log): no number at all, or one that isn't a full US mobile number.
+ */
+export function cantText(phone: string | null | undefined): string {
+  return phone?.trim() ? "their number can't get texts (it isn't a full US number)" : "they have no mobile number";
 }

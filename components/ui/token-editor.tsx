@@ -62,6 +62,8 @@ export function TokenEditor({
   const emitted = useRef<string | null>(null); // the value this editor last sent up: no redraw for that
   const sel = useRef<{ start: number; end: number } | null>(null);
   const caretAfter = useRef<number | null>(null);
+  // A field was picked from "Insert a field": the menu gives the focus back to the words, not its button.
+  const picked = useRef(false);
   const [asText, setAsText] = useState(false);
   const [inspect, setInspect] = useState<Inspect | null>(null);
   const [redraw, setRedraw] = useState(0);
@@ -125,6 +127,27 @@ export function TokenEditor({
   };
 
   /** Puts `text` where the caret was (or at the end), then the caret after it. */
+  /**
+   * The words take the focus again, the caret at `at` (or where it was): after the field menu closes
+   * (it keeps the focus while it fades out, then lets go to the page) and after an inspector's Done
+   * (its button is gone). Only when nothing else has the focus by then.
+   */
+  const focusWords = (at?: number, fromMenu = false) => {
+    if (asText) return void textArea.current?.focus();
+    const el = root.current;
+    // Already in the words (a change put the caret there) or somewhere else on purpose: left alone.
+    // The menu still holds the focus as it hands it over, so it always gives it to the words.
+    const active = document.activeElement;
+    if (!el || (!fromMenu && active && active !== document.body)) return;
+    el.focus();
+    const end = at ?? sel.current?.end;
+    if (end != null) setCaret(el, end);
+  };
+  const closeInspect = (at?: number) => {
+    setInspect(null);
+    requestAnimationFrame(() => focusWords(at));
+  };
+
   const insertAt = (text: string) => {
     if (asText) {
       // "Edit as text": the textarea's own caret.
@@ -176,11 +199,26 @@ export function TokenEditor({
                   {!multiline && <span className="sr-only"> into the {label.toLowerCase()}</span>}
                 </Button>
               </DropdownMenuTrigger>
-              {/* Focus goes back to the words (where the field went), not to this button. */}
-              <DropdownMenuContent align="end" className="max-h-80 w-64 overflow-y-auto" onCloseAutoFocus={(e) => e.preventDefault()}>
+              {/* Focus goes back to the words (where the field went), not to this button; closed without a pick, to the button. */}
+              <DropdownMenuContent
+                align="end"
+                className="max-h-80 w-64 overflow-y-auto"
+                onCloseAutoFocus={(e) => {
+                  if (!picked.current) return;
+                  picked.current = false;
+                  e.preventDefault();
+                  focusWords(undefined, true);
+                }}
+              >
                 <DropdownMenuLabel className="text-xs text-muted-foreground">Filled in for each lead</DropdownMenuLabel>
                 {fields.map((f) => (
-                  <DropdownMenuItem key={f.key} onSelect={() => insertAt(fieldToken(f.key, f.fallback ?? null))}>
+                  <DropdownMenuItem
+                    key={f.key}
+                    onSelect={() => {
+                      picked.current = true;
+                      insertAt(fieldToken(f.key, f.fallback ?? null));
+                    }}
+                  >
                     {f.label}
                   </DropdownMenuItem>
                 ))}
@@ -258,10 +296,10 @@ export function TokenEditor({
           href=""
           linkFields={linkFields}
           onDone={(words, href) => {
-            setInspect(null);
+            closeInspect();
             if (words.trim() && href.trim()) insertAt(linkToken(words, href));
           }}
-          onCancel={() => setInspect(null)}
+          onCancel={() => closeInspect()}
           adding
         />
       )}
@@ -271,8 +309,8 @@ export function TokenEditor({
           segment={chosen}
           label={fields.find((f) => canonicalField(f.key) === canonicalField(chosen.key))?.label ?? null}
           onChange={(fallback) => replaceSlice(chosen.start, chosen.end, fieldToken(chosen.key, fallback))}
-          onRemove={() => (setInspect(null), replaceSlice(chosen.start, chosen.end, ""))}
-          onDone={() => setInspect(null)}
+          onRemove={() => (closeInspect(chosen.start), replaceSlice(chosen.start, chosen.end, ""))}
+          onDone={() => closeInspect(chosen.end)}
         />
       )}
       {chosen?.type === "link" && (
@@ -282,11 +320,11 @@ export function TokenEditor({
           href={chosen.href}
           linkFields={linkFields}
           onDone={(words, href) => {
-            setInspect(null);
+            closeInspect(chosen.end);
             if (words.trim() && href.trim()) replaceSlice(chosen.start, chosen.end, linkToken(words, href));
           }}
-          onRemove={() => (setInspect(null), replaceSlice(chosen.start, chosen.end, chosen.words))}
-          onCancel={() => setInspect(null)}
+          onRemove={() => (closeInspect(chosen.start), replaceSlice(chosen.start, chosen.end, chosen.words))}
+          onCancel={() => closeInspect(chosen.end)}
         />
       )}
     </div>

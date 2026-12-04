@@ -79,8 +79,10 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
   const designed = template?.format === "html" ? template : null;
   const reply = channel === "email" && replying ? info.reply : null;
 
-  // While there are unsent words, the page's auto-refresh waits.
-  useEffect(() => (body || draft.subject ? holdRefresh() : undefined), [body, draft.subject]);
+  // While someone is writing here (the box has the focus and words), the page's auto-refresh waits.
+  // Not merely while a draft exists: one left from yesterday would stop new replies showing for good.
+  const [writing, setWriting] = useState(false);
+  useEffect(() => (writing && (body || draft.subject) ? holdRefresh() : undefined), [writing, body, draft.subject]);
 
   // The record's Text and Email buttons open the composer here.
   useEffect(
@@ -101,29 +103,41 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
   function send(opts: { at?: Date | null; anyway?: boolean } = {}) {
     const at = opts.at === undefined ? sendAt : opts.at;
     const label = at ? momentIn(at, info.timeZone, new Date()) : undefined;
+    // The box empties at once, so words typed while it sends are the next message's (never erased
+    // when it comes back); if it didn't go, the words come back, with anything typed since after them.
+    const sent = { subject: draft.subject, body: draft.body };
+    const words = { subject, body };
+    writeDraft(key, { subject: "", body: "" });
+    const giveBack = () => {
+      const now = parseDraft(readDraftRaw(key));
+      writeDraft(key, { subject: now.subject || sent.subject, body: [sent.body, now.body].filter(Boolean).join("\n\n") });
+    };
     run(
       () =>
         sendMessage({
           id: info.personId,
           channel,
           // A reply's subject is "Re: …" of the thread (the field is hidden): a subject typed before a reply came in never goes.
-          subject: channel === "email" && !reply ? subject : null,
-          body: designed ? "" : body,
+          subject: channel === "email" && !reply ? words.subject : null,
+          body: designed ? "" : words.body,
           templateId: template?.id ?? null,
           replyToId: reply?.id ?? null,
           sendAt: at ? at.toISOString() : null,
           sendDuringQuietHours: Boolean(opts.anyway),
+        }).catch((error: unknown) => {
+          giveBack();
+          throw error;
         }),
       {
         onOk: (r) => {
           reportSend(r, channel, label);
-          writeDraft(key, { subject: "", body: "" });
           setSubjectTouched(false);
           setTemplate(null);
           setSendAt(null);
           setQuiet(null);
         },
         onError: (r) => {
+          giveBack();
           if (r.code === "quiet" && "quietUntil" in r && r.quietUntil) setQuiet({ error: r.error, until: r.quietUntil, label: r.quietLabel ?? "the morning" });
           else toast.error(r.error);
         },
@@ -199,6 +213,10 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
     <form
       ref={formRef}
       aria-label={`Write to ${name}`}
+      onFocus={() => setWriting(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setWriting(false);
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         trySend();
@@ -300,11 +318,12 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                 maxLength={channel === "sms" ? 1600 : 20000}
                 placeholder={channel === "email" ? `Write an email to ${name}…` : `Write a text to ${name}…`}
                 aria-describedby={channel === "email" && info.signature ? `sig-${info.personId}` : undefined}
-                // A text: one line until it's in use. An email: room for a few lines from a laptop up
-                // (a phone keeps one line, so the conversation keeps the screen). It grows with the words.
+                // One line until it's in use, so the conversation keeps the screen; then room for a few
+                // lines (more for an email on a laptop). It grows with the words up to about a quarter
+                // of the window (on the team's 1470×745 MacBook, the conversation keeps most of it), then scrolls.
                 className={cn(
-                  "max-h-64 min-h-10 resize-none py-2 field-sizing-content focus:min-h-20",
-                  channel === "email" && "lg:min-h-20 lg:focus:min-h-28",
+                  "max-h-[min(16rem,25svh)] min-h-10 resize-none py-2 field-sizing-content focus:min-h-20",
+                  channel === "email" && "lg:focus:min-h-28",
                 )}
               />
               {channel === "email" && (
@@ -343,7 +362,8 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
           </div>
         </div>
       ) : (
-        // One row: how it goes and to whom on the left; the tools and Send on the right.
+        // One row: how it goes and to whom on the left; the tools and Send on the right. "To …" gives
+        // way first (it takes no room when the row decides where to wrap), so the row stays one.
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
           <div role="group" aria-label="Send as" className="inline-flex shrink-0 rounded-full bg-muted p-0.5">
             {(["sms", "email"] as const).map((c) => {
@@ -367,7 +387,7 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
             })}
           </div>
           {/* On a phone the address is in About: Text/Email, the tools and Send keep one row. */}
-          {ch.address && !blocked && <p className="max-w-60 min-w-0 truncate text-xs text-muted-foreground max-sm:hidden">To {ch.address}</p>}
+          {ch.address && !blocked && <p className="max-w-60 min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground max-sm:hidden">To {ch.address}</p>}
           {!blocked && (
             <div className="ml-auto flex items-center gap-1 max-sm:gap-0.5">
               <Popover>

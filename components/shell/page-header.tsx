@@ -30,7 +30,7 @@ export function PageHeader({
           <h1 className="brand-underline text-2xl leading-tight font-bold tracking-tight">{title}</h1>
           {info && (
             <span className="-mb-0.5 self-start pt-1">
-              <InfoTip label={`About ${typeof title === "string" ? title : "this page"}`}>{info}</InfoTip>
+              <InfoTip label={typeof title === "string" ? title : "this page"}>{info}</InfoTip>
             </span>
           )}
         </div>

@@ -35,6 +35,8 @@ export type ArchiveRow = {
   fields: Record<string, string>;
   reasons: Reason[];
   facts: Facts;
+  /** HighLevel's tags already put on the lead (lower case); null: none yet (all of them go on). */
+  tags_applied?: string[] | null;
   imported_at: Date | string | null;
   synced_at: Date | string | null;
 };

@@ -34,17 +34,17 @@ describe("many leads at once", () => {
     // Someone moves Bo while the list is open.
     await db.query("update spiral.people set stage = 'thinking' where id = $1", [b]);
     const r = await bulkMove(db, ME, { items: [{ id: a, from: "new", to: "contacted" }, { id: b, from: "new", to: "contacted" }, { id: c, from: "contacted", to: "contacted" }] });
-    expect(r).toEqual({ ok: true, done: 1, skipped: 1 });
+    expect(r).toMatchObject({ ok: true, done: 1, skipped: 1 });
     expect(await stages()).toEqual(["Ann Lee: contacted", "Bo Diaz: thinking", "Cy Fox: contacted"]);
     expect(await events("stage")).toBe(1);
     expect(await db.query("select count(*)::int as n from spiral.automation_events where type = 'stage.changed'")).toEqual([{ n: 1 }]);
-    expect(await bulkMove(db, ME, { items: [{ id: a, from: "contacted", to: "new" }] })).toEqual({ ok: true, done: 1, skipped: 0 });
+    expect(await bulkMove(db, ME, { items: [{ id: a, from: "contacted", to: "new" }] })).toMatchObject({ ok: true, done: 1, skipped: 0 });
     expect(await stages()).toEqual(["Ann Lee: new", "Bo Diaz: thinking", "Cy Fox: contacted"]);
   });
 
   it("assigns, tags (once each), removes and restores, with a history line for each lead", async () => {
     const ids = [await lead("Ann Lee"), await lead("Bo Diaz")];
-    expect(await bulkAssign(db, ME, { ids, userId: SAM })).toEqual({ ok: true, done: 2, skipped: 0 });
+    expect(await bulkAssign(db, ME, { ids, userId: SAM })).toMatchObject({ ok: true, done: 2, skipped: 0 });
     expect(await bulkAssign(db, ME, { ids, userId: "33333333-3333-4333-8333-333333333333" })).toMatchObject({ ok: false, error: "That teammate can't be found." });
     expect(await events("assigned")).toBe(2);
     expect(await bulkTag(db, ME, { ids, name: "Open house" })).toMatchObject({ ok: true, done: 2 });

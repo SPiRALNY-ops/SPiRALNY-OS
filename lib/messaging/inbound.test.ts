@@ -11,6 +11,7 @@ import { HistoryExpired, type GmailFullMessage, type Mailbox } from "@/lib/sourc
 import { readMarker, writeMarker } from "@/lib/sync/lease";
 import { importMail, isAutoReply, optOutIntent, receiveSms, type InboundSms } from "./inbound";
 import { queueMessage } from "./outbox";
+import { buildHistory, type EventRow } from "@/lib/leads/history";
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const SAM = "22222222-2222-4222-8222-222222222222";
@@ -329,8 +330,101 @@ describe("email read from info@", () => {
       box.deliver({ id: "g5", threadId: "t5", labels: ["SENT"], headers: { From: "Marcel <info@spiralny.com>", To: "Jane <jane@x.com>", Subject: "Following up" }, text: "Hi Jane" });
       await run();
       expect(await messages()).toEqual([expect.objectContaining({ person_id: jane, direction: "out", status: "sent", subject: "Following up" })]);
-      // Sent from Gmail, not Spiral OS: the board isn't moved by it.
+      // A first email from Gmail answers nothing of hers, so nobody can vouch it was a person: the board isn't moved by it.
       expect((await db.query<{ stage: string }>("select stage from spiral.people where id = $1", [jane]))[0].stage).toBe("new");
+    });
+
+    describe("a reply the team typed in Gmail", () => {
+      const HER = Date.parse("2026-12-02T15:00:00Z");
+      const LATER = HER + 3_600_000;
+      const herEmail = (over: Partial<FakeMail> = {}) =>
+        box.deliver({
+          id: "h1",
+          threadId: "th",
+          labels: ["INBOX"],
+          at: HER,
+          text: "Is the 100% plan still open?",
+          ...over,
+          headers: { From: "Jane Doe <jane@x.com>", To: "info@spiralny.com", Subject: "The 100% plan", "Message-ID": "<h1@x.com>", ...over.headers },
+        });
+      const reply = (headers: Record<string, string> = {}, over: Partial<FakeMail> = {}) =>
+        box.deliver({
+          id: "r1",
+          threadId: "th",
+          labels: ["SENT"],
+          at: LATER,
+          text: "Yes, it is. Free for a call tomorrow?",
+          ...over,
+          headers: {
+            From: "Marcel <info@spiralny.com>",
+            To: "Jane Doe <jane@x.com>",
+            Subject: "Re: The 100% plan",
+            "Message-ID": "<r1@mail.gmail.com>",
+            "In-Reply-To": "<h1@x.com>",
+            ...headers,
+          },
+        });
+      const lead = async () =>
+        (await db.query<{ stage: string; first: Date | null; last: Date | null }>("select stage, first_contacted_at as first, last_contacted_at as last from spiral.people where id = $1", [jane]))[0];
+      const events = () => db.query("select type, data from spiral.automation_events where person_id = $1 and type in ('contact.made', 'stage.changed') order by id", [jane]);
+
+      it("counts as contact when it answers her email, to her alone: New moves to Contacted", async () => {
+        herEmail();
+        reply();
+        expect(await run()).toMatchObject({ stored: 2 });
+        expect(await lead()).toMatchObject({ stage: "contacted", first: new Date(LATER), last: new Date(LATER) });
+        expect(await db.query("select actor_id, data from spiral.lead_events where person_id = $1 and kind = 'stage'", [jane])).toEqual([
+          { actor_id: null, data: { from: "new", to: "contacted", reason: "gmail_reply" } },
+        ]);
+        expect(await events()).toEqual([
+          { type: "contact.made", data: { channel: "email", via: "gmail" } },
+          { type: "stage.changed", data: { from: "new", to: "contacted", reason: "gmail_reply" } },
+        ]);
+        const rows = await db.query<EventRow>("select id, at, actor_id, null as actor_name, kind, data from spiral.lead_events where person_id = $1 and kind = 'stage'", [jane]);
+        expect(buildHistory({ events: rows, forms: [], instantly: [], actorName: () => "Spiral OS", moment: () => "" }).map((x) => x.text)).toEqual([
+          "moved them from New to Contacted with a reply sent from Gmail",
+        ]);
+      });
+
+      it("a reply naming her email counts even in another Gmail thread; a lead further along keeps their stage", async () => {
+        await db.query("update spiral.people set stage = 'thinking' where id = $1", [jane]);
+        herEmail();
+        reply({}, { threadId: "elsewhere" });
+        await run();
+        expect(await lead()).toMatchObject({ stage: "thinking", first: new Date(LATER) });
+        expect(await events()).toEqual([{ type: "contact.made", data: { channel: "email", via: "gmail" } }]);
+      });
+
+      it.each([
+        ["someone else is copied, a teammate too", { Cc: "Sam <sam@spiralny.com>" }],
+        ["it went to several people", { To: "Jane Doe <jane@x.com>, bo@y.com" }],
+        ["someone is blind-copied", { Bcc: "bo@y.com" }],
+        ["it has an unsubscribe link (a mail merge, HighLevel, a newsletter)", { "List-Unsubscribe": "<mailto:unsubscribe@x.com>" }],
+        ["a tool sent it", { "Auto-Submitted": "auto-generated" }],
+        ["it was sent in bulk", { Precedence: "bulk" }],
+        ["it's an automatic reply", { Subject: "Automatic reply: The 100% plan" }],
+        ["its recipients can't be read", { To: "undisclosed-recipients:;", Bcc: "jane@x.com" }],
+      ])("doesn't count when %s", async (_why, headers) => {
+        herEmail();
+        reply(headers);
+        await run();
+        expect(await messages("direction = 'out'")).toHaveLength(1);
+        expect(await lead()).toMatchObject({ stage: "new", first: null });
+        expect(await events()).toEqual([]);
+      });
+
+      it("doesn't count an answer to her out-of-office, or an email sent before hers", async () => {
+        herEmail({ headers: { "Auto-Submitted": "auto-replied" } });
+        reply();
+        await run();
+        expect(await lead()).toMatchObject({ stage: "new", first: null });
+
+        box.deliver({ id: "h2", threadId: "t2", labels: ["INBOX"], at: HER, headers: { From: "jane@x.com", To: "info@spiralny.com", "Message-ID": "<h2@x.com>" }, text: "Hello?" });
+        box.deliver({ id: "r2", threadId: "t2", labels: ["SENT"], at: HER - 60_000, headers: { From: "info@spiralny.com", To: "jane@x.com", "In-Reply-To": "<h2@x.com>" }, text: "Hi" });
+        await run();
+        expect(await lead()).toMatchObject({ stage: "new", first: null });
+        expect(await events()).toEqual([]);
+      });
     });
 
     it("never stores the same email twice, and skips drafts and spam", async () => {

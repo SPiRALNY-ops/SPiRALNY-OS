@@ -21,13 +21,13 @@ import { STAGE_MARKS } from "./stage-series";
 export const dragGuard = { endedAt: 0 };
 
 /** The next task, with an icon and a word when it's overdue or due today (never colour alone). */
-export function NextTaskLine({ task }: { task: NonNullable<LeadCard["nextTask"]> }) {
+export function NextTaskLine({ task, className, oneLine = false }: { task: NonNullable<LeadCard["nextTask"]>; className?: string; oneLine?: boolean }) {
   const late = task.due === "overdue";
   const Icon = late ? TriangleAlert : CalendarClock;
   return (
-    <p className={cn("flex min-w-0 items-start gap-1.5 text-xs", late ? "text-bad" : "text-muted-foreground")}>
+    <p className={cn("flex min-w-0 items-start gap-1.5 text-xs", late ? "text-bad" : "text-muted-foreground", className)}>
       <Icon aria-hidden className="mt-px size-3.5 shrink-0" />
-      <span className="min-w-0">
+      <span className={cn("min-w-0", oneLine && "truncate")}>
         <span className="font-semibold">{task.label}:</span> <span className={late ? "" : "text-foreground"}>{task.title}</span>
       </span>
     </p>
@@ -97,7 +97,7 @@ export function MoveMenu({ card, onMove, tabIndex, className }: { card: LeadCard
               onMove(s.key);
             }}
           >
-            <span aria-hidden className="size-2.5 rounded-full" style={{ background: STAGE_MARKS[s.key] }} />
+            <span aria-hidden className="size-2.5 rounded-full" style={STAGE_MARKS[s.key]} />
             {s.label}
           </DropdownMenuItem>
         ))}
@@ -150,7 +150,7 @@ export function LeadCardView({
         "hover:border-foreground/25",
         drag && "touch-manipulation xl:cursor-grab",
         dragging && "opacity-40",
-        overlay && "rotate-1 cursor-grabbing shadow-lg ring-1 ring-ring/40",
+        overlay && "rotate-1 cursor-grabbing shadow-lg ring-1 ring-foreground/15",
       )}
     >
       <div className="flex min-w-0 items-center gap-2">

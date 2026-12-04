@@ -182,7 +182,8 @@ export function AddLeadDialog({ team, viewerId, children }: { team: Person[]; vi
             </div>
           )}
 
-          <DialogFooter>
+          {/* Stays in view at the bottom while the fields scroll (a phone shows only part of the form). */}
+          <DialogFooter className="sticky bottom-0 z-10 bg-popover">
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>

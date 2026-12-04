@@ -14,8 +14,11 @@ export function daysBetween(from: string, to: string): number {
   return Math.round((utc(to) - utc(from)) / 86_400_000);
 }
 
-/** "Today", "Tomorrow", "Yesterday", "Thu, Dec 3", or "Dec 3, 2025" outside this year. */
-export function dayLabel(day: string, today: string): string {
+/**
+ * "Today", "Tomorrow", "Yesterday", "Thu, Dec 3", or "Dec 3, 2025" outside this year. `weekday: false`
+ * for a column of dates (when they came in), so recent days read like the rest: "Dec 3".
+ */
+export function dayLabel(day: string, today: string, { weekday = true }: { weekday?: boolean } = {}): string {
   const diff = daysBetween(today, day);
   if (diff === 0) return "Today";
   if (diff === 1) return "Tomorrow";
@@ -23,7 +26,7 @@ export function dayLabel(day: string, today: string): string {
   const d = new Date(utc(day));
   const md = `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
   if (day.slice(0, 4) !== today.slice(0, 4)) return `${md}, ${day.slice(0, 4)}`;
-  return Math.abs(diff) <= 6 ? `${WEEKDAYS[d.getUTCDay()]}, ${md}` : md;
+  return weekday && Math.abs(diff) <= 6 ? `${WEEKDAYS[d.getUTCDay()]}, ${md}` : md;
 }
 
 /**
@@ -49,7 +52,7 @@ export function timeOfDay(hhmm: string): string {
 export function dueLabel(dueOn: string | null, today: string, dueTime: string | null = null, nowTime: string | null = null): string {
   if (!dueOn) return "No due date";
   const at = dueTime ? `, ${timeOfDay(dueTime)}` : "";
-  if (dueOn < today) return `Overdue since ${dayLabel(dueOn, today)}`;
+  if (dueOn < today) return `Overdue since ${dayLabel(dueOn, today).replace(/^Yesterday$/, "yesterday")}`;
   if (dueOn === today && dueTime && nowTime && dueTime.slice(0, 5) <= nowTime) return `Overdue since ${timeOfDay(dueTime)}`;
   const label = dayLabel(dueOn, today);
   return label === "Today" || label === "Tomorrow" ? `Due ${label.toLowerCase()}${at}` : `Due ${label}${at}`;
@@ -102,8 +105,16 @@ export function describeLead(card: Pick<LeadCard, "plan" | "source" | "state">):
   return parts.length ? parts.join(", ") : "Plan and source not known yet";
 }
 
-/** Up to two letters for an avatar; "?" when the name has no words (a phone number, "-"). */
+/**
+ * Up to two letters for an avatar; "?" when the name has no words (a phone number, "-"). A credential
+ * or suffix after the name ("Adam W. Krzesniak CBR", "John Smith Jr.") isn't the last name: a short
+ * all-capitals word is skipped, unless the whole name is in capitals.
+ */
 export function initials(name: string): string {
   const words = name.replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+/).filter((w) => /^\p{L}/u.test(w));
-  return ((words[0]?.[0] ?? "") + (words.length > 1 ? words.at(-1)![0] : "")).toUpperCase() || "?";
+  const shouted = !/\p{Ll}/u.test(name);
+  const extra = (w: string) => /^(jr|sr|ii|iii|iv)$/i.test(w) || (!shouted && /^\p{Lu}{2,4}$/u.test(w));
+  let last = words.length - 1;
+  while (last > 0 && extra(words[last])) last--;
+  return ((words[0]?.[0] ?? "") + (last > 0 ? words[last][0] : "")).toUpperCase() || "?";
 }

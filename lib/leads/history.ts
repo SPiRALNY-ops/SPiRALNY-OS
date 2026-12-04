@@ -18,6 +18,8 @@ import {
   type Stage,
   type UsState,
 } from "./types";
+import { todayIn } from "@/lib/analytics/range";
+import { dayInWords, timeOfDay } from "./format";
 
 export type EventRow = {
   id: string;
@@ -69,6 +71,8 @@ export type InstantlyRow = {
 };
 
 const str = (v: unknown) => (typeof v === "string" ? v : null);
+/** The New York day something happened (a moved task's day is worded against it). */
+const dayOf = (at: Date | string) => todayIn("America/New_York", new Date(at));
 const money = (cents: number) =>
   `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 
@@ -97,6 +101,7 @@ function eventText(e: EventRow): { text: string; kind: HistoryItem["kind"] } | n
       if (d.reason === "message") return { text: `moved them from ${from} to ${to} with the first message`, kind: "stage" };
       if (d.reason === "highlevel") return { text: `moved them to ${to}${str(d.why) ? `: ${str(d.why)}` : " (from HighLevel)"}`, kind: "stage" };
       if (d.reason === "highlevel_message") return { text: `moved them from ${from} to ${to} with a message sent from HighLevel`, kind: "stage" };
+      if (d.reason === "gmail_reply") return { text: `moved them from ${from} to ${to} with a reply sent from Gmail`, kind: "stage" };
       if (d.reason === "automation") return { text: `moved them from ${from} to ${to} (automation “${str(d.automation) ?? ""}”)`, kind: "stage" };
       return { text: `moved them from ${from} to ${to}`, kind: "stage" };
     }
@@ -141,6 +146,17 @@ function eventText(e: EventRow): { text: string; kind: HistoryItem["kind"] } | n
       return { text: `reopened a task: ${str(d.title) ?? "a task"}`, kind: "task" };
     case "task_deleted":
       return { text: `deleted a task: ${str(d.title) ?? "a task"}`, kind: "task" };
+    case "task_edited": {
+      const title = str(d.title) ?? "a task";
+      // Only the day moved: say where to. Anything else: "changed".
+      if ("dueOn" in d && !("was" in d) && !("toName" in d)) {
+        const on = str(d.dueOn);
+        if (!on) return { text: `took the due date off a task: ${title}`, kind: "task" };
+        const at = str(d.dueTime) ? `, ${timeOfDay(str(d.dueTime)!)}` : "";
+        return { text: `moved a task to ${dayInWords(on, dayOf(e.at))}${at}: ${title}`, kind: "task" };
+      }
+      return { text: str(d.was) ? `changed a task from “${str(d.was)}” to “${title}”` : `changed a task: ${title}`, kind: "task" };
+    }
     case "assigned":
       return { text: str(d.toName) ? `assigned them to ${str(d.toName)}` : "took the assignment off", kind: "edit" };
     case "tag_added":

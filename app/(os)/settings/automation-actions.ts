@@ -14,6 +14,7 @@ import { catchUpMeetings, meetingsForCatchUp, setMode } from "@/lib/automations/
 import { definitionProblems } from "@/lib/automations/validate";
 import { env } from "@/lib/env";
 import { formatPhone } from "@/lib/leads/format";
+import { searchDigits } from "@/lib/phone";
 import { stageLabel, type Stage } from "@/lib/leads/types";
 import { appUrl } from "@/lib/messaging/server";
 import { parse } from "@/lib/leads/action-kit";
@@ -92,7 +93,7 @@ export async function findLeadsAction(input: unknown): Promise<ActionResult<{ le
   const p = parse(z.object({ q: z.string().trim().max(80) }), input);
   if (!p.ok) return p;
   const q = p.data.q;
-  const digits = q.replace(/\D/g, "");
+  const digits = searchDigits(q);
   type Row = { id: string; full_name: string | null; email: string | null; phone: string | null; stage: string };
   const db = await getDb();
   const esc = (t: string) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -110,11 +111,11 @@ export async function findLeadsAction(input: unknown): Promise<ActionResult<{ le
         )
       : await db.query<Row>(
           `select id, full_name, email, phone, stage from spiral.people
-            where removed_at is null and (full_name ilike $1 or email ilike $1 or ($2 <> '' and phone like $2))
+            where removed_at is null and origin <> 'lead_sheet' and (full_name ilike $1 or email ilike $1 or ($2 <> '' and phone like $2))
             order by coalesce(full_name ilike $3, false) desc, coalesce(full_name ilike $4, false) desc, coalesce(email ilike $3, false) desc,
                      (full_name is not null) desc, updated_at desc
             limit 8`,
-          [`%${esc(q)}%`, digits.length >= 3 ? `%${digits}%` : "", `${esc(q)}%`, `% ${esc(q)}%`],
+          [`%${esc(q)}%`, digits ? `%${digits}%` : "", `${esc(q)}%`, `% ${esc(q)}%`],
         );
   return {
     ok: true,

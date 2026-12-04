@@ -37,11 +37,18 @@ export function useInlineEdit(key: string) {
     dirty.current = false;
     setEditing(true);
   };
-  /** Closes the editor; `refocus` puts focus back on the pencil (after Escape or Cancel). */
+  /**
+   * Closes the editor; `refocus` puts focus back on the pencil (after Escape or Cancel). After a save
+   * (`refocus` false) it goes back there too when it was lost with the closed form (focus on the
+   * page), never when it's already in another editor (opening one is what saved this one).
+   */
   const close = (refocus = true) => {
     dirty.current = false;
     setEditing(false);
-    if (refocus) requestAnimationFrame(() => triggerRef.current?.focus());
+    requestAnimationFrame(() => {
+      const lost = !document.activeElement || document.activeElement === document.body;
+      if (refocus || lost) triggerRef.current?.focus();
+    });
   };
   /** A choice from a list is saving as it was picked: opening another editor needn't send it again. */
   const saving = () => {
@@ -49,6 +56,8 @@ export function useInlineEdit(key: string) {
   };
   const formProps = {
     ref: formRef,
+    // The server's check speaks (in the field's own words, under it), never the browser's bubble.
+    noValidate: true,
     onKeyDown: (e: React.KeyboardEvent) => {
       // Not an Escape a menu inside already handled (a menu is drawn elsewhere in the page).
       if (e.key !== "Escape" || e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;

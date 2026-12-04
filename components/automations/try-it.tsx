@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Definition } from "@/lib/automations/definition";
 import type { DryRun, DryStep } from "@/lib/automations/dry-run";
+import { actionFailed } from "@/components/leads/use-lead-action";
 import { cn } from "@/lib/utils";
 import { StepWords } from "./step-words";
 
@@ -61,8 +62,13 @@ export function TryIt({ definition, timeZone }: { definition: Definition; timeZo
     const t = setTimeout(
       () =>
         startSearch(async () => {
-          const r = await findLeadsAction({ q });
-          setLeads(r.ok ? r.leads : []);
+          try {
+            const r = await findLeadsAction({ q });
+            setLeads(r?.ok ? r.leads : []);
+          } catch (error) {
+            // Never the error page for a search: the list stays as it was.
+            console.error(error);
+          }
         }),
       250,
     );
@@ -72,11 +78,16 @@ export function TryIt({ definition, timeZone }: { definition: Definition; timeZo
   const run = (who: Lead) =>
     startRun(async () => {
       setError(null);
-      const r = await tryItAction({ personId: who.id, definition });
-      if (r.ok && r.run.ok) setResult({ run: r.run, at: Date.now() });
-      else {
-        setResult(null);
-        setError(r.ok ? (r.run.ok ? null : r.run.error) : r.error);
+      try {
+        const r = await tryItAction({ personId: who.id, definition });
+        if (!r) return;
+        if (r.ok && r.run.ok) setResult({ run: r.run, at: Date.now() });
+        else {
+          setResult(null);
+          setError(r.ok ? (r.run.ok ? null : r.run.error) : r.error);
+        }
+      } catch (error) {
+        actionFailed(error);
       }
     });
 

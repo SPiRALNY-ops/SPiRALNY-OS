@@ -31,7 +31,7 @@ export function Section({
             <h2 id={id} className="text-[22px] leading-tight font-bold tracking-tight">
               {title}
             </h2>
-            {info && <InfoTip label={`About ${title.toLowerCase()}`}>{info}</InfoTip>}
+            {info && <InfoTip label={title.toLowerCase()}>{info}</InfoTip>}
           </div>
           {intro && <p className="mt-1.5 max-w-3xl text-sm text-muted-foreground">{intro}</p>}
         </div>

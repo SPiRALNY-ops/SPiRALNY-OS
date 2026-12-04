@@ -50,6 +50,7 @@ it("a contact deleted in HighLevel never stops the change checks", async () => {
   await db.query("update spiral.highlevel_runs set started_at = started_at - interval '11 minutes'");
   await startRun(db, "changes", null);
   const second = await finish();
-  const [last] = await db.query<{ error: string | null }>("select error from spiral.highlevel_runs order by id desc limit 1");
-  expect({ first, second, error: last.error }).toEqual({ first: "done", second: "done", error: null });
+  const [last] = await db.query<{ error: string | null; failed: number | null }>("select error, (counts->>'failed')::int as failed from spiral.highlevel_runs order by id desc limit 1");
+  // And it isn't read (and counted failed) again on every check after (review round 4).
+  expect({ first, second, error: last.error, againFailed: last.failed ?? 0 }).toEqual({ first: "done", second: "done", error: null, againFailed: 0 });
 });

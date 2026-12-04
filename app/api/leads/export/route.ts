@@ -5,7 +5,7 @@ import { env } from "@/lib/env";
 import { csvCell } from "@/lib/highlevel/archive";
 import { formatPhone } from "@/lib/leads/format";
 import { parseLeadsParams } from "@/lib/leads/params";
-import { exportRows, type ExportRow } from "@/lib/leads/queries";
+import { exportRows, MATCHING_CAP, type ExportRow } from "@/lib/leads/queries";
 import { LIST_SORTS, PLAN_LABELS, sourceLabel, stageLabel, type ListSort, type Plan } from "@/lib/leads/types";
 import { readForm } from "@/lib/request-body";
 import { todayIn } from "@/lib/analytics/range";
@@ -25,13 +25,14 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const form = await readForm(request, 64 * 1024);
+  // As many as the list can choose ("Choose all N that match" stops at MATCHING_CAP): 37 characters an id.
+  const form = await readForm(request, MATCHING_CAP * 40 + 4096);
   if (typeof form === "string") return new Response("Send the leads to export.", { status: form === "too-large" ? 413 : 400 });
   const ids = String(form.get("ids") ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter((s) => UUID.test(s))
-    .slice(0, 500);
+    .slice(0, MATCHING_CAP);
   if (!ids.length) return new Response("Choose some leads first.", { status: 400 });
   const sort = (LIST_SORTS.map((s) => s.key) as string[]).includes(String(form.get("sort"))) ? (String(form.get("sort")) as ListSort) : "newest";
   return answer({ filters: parseLeadsParams({}).filters, sort, ids });

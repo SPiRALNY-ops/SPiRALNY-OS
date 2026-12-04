@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CornerDownLeft, FileText, Search, UserRound } from "lucide-react";
+import { CornerDownLeft, FileText, Search } from "lucide-react";
 import { findLeads, type FoundLead } from "@/app/(os)/find-actions";
 import { SETTINGS_GROUPS } from "@/components/settings/settings-nav";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { STAGE_MARKS } from "@/components/leads/stage-series";
 import { cn } from "@/lib/utils";
+import { leave } from "./leave-guard";
 
 const OPEN = "spiral:quick-find";
 /** Opens quick find from anywhere (the sidebar's and the phone bar's buttons). */
@@ -41,7 +42,7 @@ export function QuickFind() {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   // The leads found, and the words they were found for (a list for older words is never opened).
-  const [found, setFound] = useState<{ words: string; leads: FoundLead[] }>({ words: "", leads: [] });
+  const [found, setFound] = useState<{ words: string; leads: FoundLead[]; failed?: boolean }>({ words: "", leads: [] });
   // Enter pressed before the answer for these words came back: open the first result when it does.
   const enterWhenFound = useRef(false);
   const [active, setActive] = useState(0);
@@ -76,7 +77,8 @@ export function QuickFind() {
       setOpen(false);
       setQ("");
       setFound({ words: "", leads: [] });
-      router.push(href);
+      // A page with unsaved work (the builder) asks first.
+      leave(() => router.push(href));
     },
     [router],
   );
@@ -88,10 +90,16 @@ export function QuickFind() {
     const t = setTimeout(() => {
       asked.current = words;
       startSearch(async () => {
-        const r = await findLeads({ q: words });
+        // A search that fails (the connection, a new deploy) says so here, never the error page.
+        let r: Awaited<ReturnType<typeof findLeads>> | null = null;
+        try {
+          r = await findLeads({ q: words });
+        } catch (error) {
+          console.error(error);
+        }
         if (asked.current !== words) return;
-        const leads = r.ok ? r.leads : [];
-        setFound({ words, leads });
+        const leads = r?.ok ? r.leads : [];
+        setFound({ words, leads, failed: !r?.ok });
         if (enterWhenFound.current) {
           enterWhenFound.current = false;
           const href = leads[0] ? `/leads/${leads[0].id}` : pagesFor(words)[0]?.href;
@@ -156,7 +164,7 @@ export function QuickFind() {
             aria-activedescendant={items.length ? optionId(at) : undefined}
             aria-autocomplete="list"
             aria-label="Find a lead or a page"
-            placeholder="Find a lead by name, email or phone, or a page…"
+            placeholder="Name, email, phone or a page…"
             className="h-12 min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted-foreground"
           />
           {searching && <span className="text-xs text-muted-foreground">Looking…</span>}
@@ -166,8 +174,7 @@ export function QuickFind() {
             {shownLeads.length > 0 && <GroupLabel>Leads</GroupLabel>}
             {shownLeads.map((l, i) => (
               <Option key={l.id} id={optionId(i)} active={at === i} onPick={() => go(`/leads/${l.id}`)} onHover={() => setActive(i)}>
-                <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: STAGE_MARKS[l.stage] }} />
-                <UserRound aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                <span aria-hidden className="size-2 shrink-0 rounded-full" style={STAGE_MARKS[l.stage]} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">{l.name}</span>
                   <span className="block truncate text-xs text-muted-foreground">{l.detail}</span>
@@ -185,8 +192,15 @@ export function QuickFind() {
               );
             })}
           </ul>
-          {q.trim().length >= 2 && !searching && shownLeads.length === 0 && pages.length === 0 && (
-            <p className="px-3 py-6 text-center text-sm text-muted-foreground">No lead or page matches “{q.trim()}”.</p>
+          {q.trim().length >= 2 && !searching && fresh && found.failed ? (
+            <p role="status" className="px-3 py-4 text-center text-sm text-muted-foreground">
+              Leads couldn&apos;t be searched just now. Check your connection and type again.
+            </p>
+          ) : (
+            q.trim().length >= 2 &&
+            !searching &&
+            shownLeads.length === 0 &&
+            pages.length === 0 && <p className="px-3 py-6 text-center text-sm text-muted-foreground">No lead or page matches “{q.trim()}”.</p>
           )}
         </div>
         <p className="flex items-center gap-3 border-t px-3 py-2 text-xs text-muted-foreground max-sm:hidden">
@@ -228,11 +242,14 @@ function Option({ id, active, onPick, onHover, children }: { id: string; active:
 }
 
 const subscribe = () => () => {};
-/** The keys as this computer writes them (after hydration; the server can't know). */
+/**
+ * The keys as this computer writes them (after hydration; the server can't know), and only where
+ * there's a mouse or trackpad (so likely a keyboard): a phone shows no shortcut it can't press.
+ */
 export function useFindKeys(): string | null {
   return useSyncExternalStore(
     subscribe,
-    () => (/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"),
+    () => (!matchMedia("(pointer: fine)").matches ? null : /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"),
     () => null,
   );
 }

@@ -114,7 +114,7 @@ export type SubmitInput = {
 
 export type SubmitResult =
   | { ok: true; personId: string; entryId: string }
-  | { ok: false; reason: "used" | "unknown_person" | "no_storage" | "bad_photo"; field?: string };
+  | { ok: false; reason: "used" | "unknown_person" | "no_contact" | "no_storage" | "bad_photo"; field?: string };
 
 export async function submitEntry(db: Db, storage: Storage | null, input: SubmitInput): Promise<SubmitResult> {
   const { form, values, now } = input;
@@ -172,7 +172,8 @@ export async function submitEntry(db: Db, storage: Storage | null, input: Submit
         origin: "website",
         via: form.kind === "contact" ? "contact_form" : "form",
       });
-      if (!personId) return { ok: false, reason: "unknown_person" } as const;
+      // No email or phone to know them by (checkAnswers asks for one; this is the last guard).
+      if (!personId) return { ok: false, reason: "no_contact" } as const;
     }
 
     for (const f of Object.values(files)) {

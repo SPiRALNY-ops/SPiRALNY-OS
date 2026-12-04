@@ -151,7 +151,9 @@ export type Headline = {
   waiting: number;
   since: string;
   open: Record<Stage, number>;
-  dueToday: number;
+  /** Leads with an open task due today or earlier (the "due" chip shows these leads). */
+  due: number;
+  /** Of those, leads with a task already late: an earlier day, or a time today that has passed. */
   overdue: number;
   /** Leads with a reply nobody has opened. */
   unread: number;
@@ -221,6 +223,8 @@ export type FileItem = { id: string; name: string; contentType: string; size: nu
 export type LeadRecord = {
   status: "ok" | "removed";
   card: LeadCard;
+  /** The name as kept (card.name is how it shows: an email or number when there's none, capitals unshouted). */
+  fullName: string | null;
   licenseNumber: string | null;
   sourceDetail: string | null;
   origin: string;
@@ -237,7 +241,7 @@ export type LeadRecord = {
   files: FileItem[];
 };
 
-export type ActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; id?: string; code?: string };
+export type ActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; id?: string; code?: string; starts?: string[] };
 
 /** A tag to pick, with the automations adding it starts (their mode now), so nobody starts one unawares. */
 export type TagChoice = { id: string; name: string; people: number; starts: { name: string; mode: "off" | "test" | "on" }[] };

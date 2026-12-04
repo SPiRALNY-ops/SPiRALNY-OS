@@ -27,12 +27,15 @@ export function LeadsFrame({
   view,
   head,
   team,
+  tags,
   viewerId,
   children,
 }: {
   view: LeadsView;
   head: Headline;
   team: Person[];
+  /** Tags someone on the board has (Filters → Tag). */
+  tags: string[];
   viewerId: string;
   children: React.ReactNode;
 }) {
@@ -59,7 +62,7 @@ export function LeadsFrame({
           actions={
             <>
               <SearchBox className="hidden w-36 sm:block 2xl:w-44 3xl:w-72" value={view.filters.q} onSearch={(q) => go(leadsHref(view, { filters: { q }, limit: 0 }))} />
-              <FilterMenu view={view} team={team} onChange={go} />
+              <FilterMenu view={view} team={team} tags={tags} onChange={go} />
               <AddLeadDialog team={team} viewerId={viewerId}>
                 <Button className="max-sm:size-9 max-sm:px-0">
                   <Plus aria-hidden />
@@ -106,14 +109,14 @@ const sinceLabel = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateStr
 /** What's waiting on the team. Each chip filters the board to those leads; a chip with nothing behind it hides. */
 function AttentionChips({ view, head, onChange }: { view: LeadsView; head: Headline; onChange: (href: string) => void }) {
   const [ref, fade] = useEdgeFade<HTMLUListElement>();
-  const due = head.dueToday + head.overdue;
+  const due = head.due;
   // Each label as words, and where they show: everywhere, in full from 1800 wide, or in short below
   // that (where four chips share the row with the search): "9 to call", "1 unread", "3 to answer",
   // "4 due, 1 late". The words not shown are display:none, so the chip's spoken name is exactly what it
   // shows (voice control: "click 9 to call"); the full sentence is its tooltip and description. No
   // sr-only text: inside this scrolling row it reached past the clipping and widened phones.
   type Word = [string, "all" | "wide" | "short"];
-  const tasks: Word = [due === 1 ? "task " : "tasks ", "wide"];
+  const tasks: Word = [due === 1 ? "lead with a task " : "leads with tasks ", "wide"];
   const chips: { key: Attention; n: number; words: Word[]; icon: React.ReactNode }[] = [
     { key: "waiting", n: head.waiting, words: [["waiting for a first call", "wide"], ["to call", "short"]], icon: <PhoneCall aria-hidden className="size-3.5" /> },
     {
@@ -225,9 +228,11 @@ const assignedLabel = (value: string, team: Person[], viewerId: string) =>
   value === "me" ? "Assigned to me" : value === "none" ? "Not assigned" : `Assigned to ${team.find((t) => t.id === value)?.name ?? (value === viewerId ? "me" : "a former teammate")}`;
 
 /** Plan, source, state, how they came in and who has them; each choice applies at once. */
-function FilterMenu({ view, team, onChange }: { view: LeadsView; team: Person[]; onChange: (href: string) => void }) {
+function FilterMenu({ view, team, tags, onChange }: { view: LeadsView; team: Person[]; tags: string[]; onChange: (href: string) => void }) {
   const f = view.filters;
-  const count = [f.plan, f.source, f.state, f.origin, f.assigned].filter(Boolean).length;
+  const count = [f.plan, f.source, f.state, f.origin, f.tag, f.assigned].filter(Boolean).length;
+  // ?tag= is matched in any case: show the tag's own spelling, and keep one typed in the address that no lead has.
+  const tagShown = f.tag ? (tags.find((t) => t.toLowerCase() === f.tag!.toLowerCase()) ?? f.tag) : "";
   const set = (change: Partial<Filters>) => onChange(leadsHref(view, { filters: change, limit: 0 }));
   return (
     <Popover>
@@ -281,10 +286,21 @@ function FilterMenu({ view, team, onChange }: { view: LeadsView; team: Person[];
             onChange={(v) => set({ origin: (v || null) as Filters["origin"] })}
             choices={[{ value: "", label: "Any way" }, ...ORIGINS.map((o) => ({ value: o.key, label: o.label }))]}
           />
+          {(tags.length > 0 || f.tag) && (
+            <FilterSelect
+              label="Tag"
+              value={tagShown}
+              onChange={(v) => set({ tag: v || null })}
+              choices={[
+                { value: "", label: "Any tag" },
+                ...(tagShown && !tags.includes(tagShown) ? [tagShown] : []).concat(tags).map((t) => ({ value: t, label: t })),
+              ]}
+            />
+          )}
           {count > 0 && (
             <button
               type="button"
-              onClick={() => set({ plan: null, source: null, state: null, origin: null, assigned: null })}
+              onClick={() => set({ plan: null, source: null, state: null, origin: null, tag: null, assigned: null })}
               className="self-start rounded-full px-1 text-sm font-semibold text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
             >
               Clear {count === 1 ? "the filter" : `these ${count} filters`}

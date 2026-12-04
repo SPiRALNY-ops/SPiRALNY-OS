@@ -134,10 +134,13 @@ function StageMenu({ id, stage }: { id: string; stage: Stage }) {
   const [shown, setShown] = useOptimistic(stage);
   const change = (to: Stage) => {
     if (to === shown) return;
+    // From the stage on screen: a second change made before the first came back (actions run one
+    // after another) moves on from the first, instead of being refused as someone else's move.
+    const from = shown;
     startTransition(async () => {
       setShown(to);
       try {
-        const r = await moveStage({ id, from: stage, to });
+        const r = await moveStage({ id, from, to });
         if (r && !r.ok) toast.error(r.error);
       } catch (error) {
         actionFailed(error);
@@ -148,7 +151,7 @@ function StageMenu({ id, stage }: { id: string; stage: Stage }) {
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <button type="button" aria-label={`Stage: ${STAGES.find((s) => s.key === shown)?.label}. Change it`} className={pill}>
-          <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: STAGE_MARKS[shown] }} />
+          <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={STAGE_MARKS[shown]} />
           {STAGES.find((s) => s.key === shown)?.label}
           <ChevronDown aria-hidden className="size-3.5 text-muted-foreground" />
         </button>
@@ -157,7 +160,7 @@ function StageMenu({ id, stage }: { id: string; stage: Stage }) {
         <DropdownMenuLabel className="text-xs text-muted-foreground">Stage</DropdownMenuLabel>
         {STAGES.map((s) => (
           <DropdownMenuItem key={s.key} onSelect={() => change(s.key)} aria-current={s.key === shown ? "true" : undefined}>
-            <span aria-hidden className="size-2.5 rounded-full" style={{ background: STAGE_MARKS[s.key] }} />
+            <span aria-hidden className="size-2.5 rounded-full" style={STAGE_MARKS[s.key]} />
             {s.label}
             {s.key === shown && <Check aria-hidden className="ml-auto" />}
           </DropdownMenuItem>
@@ -354,8 +357,11 @@ function ContactActions({
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onSelect={remove}>
-              <Trash2 aria-hidden />
-              Remove from Leads (spam or a test)
+              <Trash2 aria-hidden className="self-start mt-0.5" />
+              <span className="flex flex-col">
+                Remove from Leads
+                <span className="text-xs text-muted-foreground">Spam or a test</span>
+              </span>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

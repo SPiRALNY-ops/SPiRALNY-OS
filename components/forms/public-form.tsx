@@ -28,6 +28,7 @@ export function PublicForm({
   prefill,
   embed,
   preview = false,
+  needsContact = true,
 }: {
   slug: string;
   definition: FormDefinition;
@@ -37,6 +38,8 @@ export function PublicForm({
   embed: boolean;
   /** Settings' preview: checks the answers, never sends. */
   preview?: boolean;
+  /** Every form but a Welcome form (its link says who): an email or a phone must be given. */
+  needsContact?: boolean;
 }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
@@ -69,7 +72,7 @@ export function PublicForm({
       const v = data.get(f.key);
       input[f.key] = v instanceof File ? (v.size ? { name: v.name, type: v.type, size: v.size } : null) : typeof v === "string" ? v : null;
     }
-    const checked = checkAnswers(d, input);
+    const checked = checkAnswers(d, input, { needsContact });
     if (!checked.ok) return showErrors(checked.errors);
     setErrors({});
     setProblem(null);

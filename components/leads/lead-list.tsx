@@ -62,10 +62,11 @@ export function LeadList({ data, view, stageCounts, team }: { data: ListData; vi
           sort={view.sort}
         >
         <div className="overflow-hidden rounded-2xl border bg-card">
-          {/* Phones to laptops: a list; the figure it's sorted by on the right. */}
+          {/* Phones to laptops: a list; the figure it's sorted by on the right. From 768 wide, two lines:
+              the name, stage and figure; then the last message, the next task and who has them. */}
           <ul className="divide-y xl:hidden">
             {data.rows.map((card) => (
-              <li key={card.id} className="relative flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-muted/40">
+              <li key={card.id} className="relative flex flex-col gap-1 px-4 py-3 transition-colors hover:bg-muted/40 md:py-2.5">
                 <div className="flex items-center gap-2">
                   <RowCheck id={card.id} name={card.name} className="-ml-1" />
                   <StageDot stage={card.stage} />
@@ -80,19 +81,22 @@ export function LeadList({ data, view, stageCounts, team }: { data: ListData; vi
                       <span className="sr-only">Unread reply</span>
                     </span>
                   )}
+                  <span className="hidden shrink-0 text-xs text-muted-foreground md:inline">
+                    {stageLabel(card.stage)}
+                    {card.plan ? `, ${PLAN_LABELS[card.plan]}` : ""}
+                  </span>
                   <span className="ml-auto shrink-0 text-xs text-muted-foreground">{sortFigure(card, view.sort)}</span>
                 </div>
-                <LastMessageLine card={card} className="pl-4" />
-                <p className="pl-4 text-xs text-muted-foreground">
-                  {stageLabel(card.stage)}
-                  {card.plan ? `, ${PLAN_LABELS[card.plan]}` : ""}
-                  {card.assigned ? `, assigned to ${card.assigned.name}` : ""}
-                </p>
-                {card.nextTask && (
-                  <div className="pl-4">
-                    <NextTaskLine task={card.nextTask} />
-                  </div>
-                )}
+                <div className="flex flex-col gap-1 pl-4 md:flex-row md:items-center md:gap-4">
+                  <LastMessageLine card={card} className="md:flex-1" />
+                  <p className="text-xs text-muted-foreground md:hidden">
+                    {stageLabel(card.stage)}
+                    {card.plan ? `, ${PLAN_LABELS[card.plan]}` : ""}
+                    {card.assigned ? `, assigned to ${card.assigned.name}` : ""}
+                  </p>
+                  {card.nextTask && <NextTaskLine task={card.nextTask} oneLine className="md:max-w-[45%] md:shrink-0 md:items-center" />}
+                  {card.assigned && <Assignee name={card.assigned.name} className="hidden md:inline-flex" />}
+                </div>
               </li>
             ))}
           </ul>
@@ -191,5 +195,5 @@ export function LeadList({ data, view, stageCounts, team }: { data: ListData; vi
 }
 
 function StageDot({ stage }: { stage: LeadCard["stage"] }) {
-  return <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: STAGE_MARKS[stage] }} />;
+  return <span aria-hidden className="size-2 shrink-0 rounded-full" style={STAGE_MARKS[stage]} />;
 }

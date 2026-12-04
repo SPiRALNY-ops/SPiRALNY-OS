@@ -123,7 +123,11 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
               { key: "paused", label: "Paused" },
             ]}
           />
-          <p className="text-xs text-muted-foreground">{status === "paused" ? "The form says it's closed for now." : "Anyone with the form can send it."}</p>
+          <p className="text-xs text-muted-foreground">{status === "paused"
+              ? "The form says it's closed for now."
+              : form.kind === "welcome"
+                ? "Only the person whose link it is, once, within 60 days."
+                : "Anyone with the form can send it."}</p>
         </div>
       </header>
 
@@ -161,10 +165,10 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
             />
           </Part>
 
-          <Part title="Questions" note="In the order people see them. Answers that fill the lead's record are noted; the rest are kept as the form's answers.">
-            <ol className="flex flex-col divide-y rounded-2xl border bg-card">
+          <Part flush title="Questions" note="In the order people see them. Answers that fill the lead's record are noted; the rest are kept as the form's answers.">
+            <ol className="flex flex-col divide-y border-b">
               {def.fields.map((f, i) => (
-                <li key={f.key} className="p-3 sm:p-4">
+                <li key={f.key} className="py-3 pr-3 pl-5 sm:py-4">
                   <div className="flex items-start gap-3">
                     <div className="min-w-0 flex-1">
                       <p className="line-clamp-2 text-sm font-semibold break-words">{f.label}</p>
@@ -199,26 +203,28 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
                 </li>
               ))}
             </ol>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="outline" className="self-start">
-                  <Plus aria-hidden />
-                  Add a question
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-56">
-                <DropdownMenuLabel>What kind of question</DropdownMenuLabel>
-                {FIELD_TYPES.filter(
-                  (t) =>
-                    (t.key !== "password" || (form.kind === "welcome" && !def.fields.some((f) => f.type === "password"))) &&
-                    (t.key !== "sms_consent" || !hasConsent),
-                ).map((t) => (
-                  <DropdownMenuItem key={t.key} onSelect={() => add(t.key)}>
-                    {t.label}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <div className="px-5 py-4">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" className="self-start">
+                    <Plus aria-hidden />
+                    Add a question
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-56">
+                  <DropdownMenuLabel>What kind of question</DropdownMenuLabel>
+                  {FIELD_TYPES.filter(
+                    (t) =>
+                      (t.key !== "password" || (form.kind === "welcome" && !def.fields.some((f) => f.type === "password"))) &&
+                      (t.key !== "sms_consent" || !hasConsent),
+                  ).map((t) => (
+                    <DropdownMenuItem key={t.key} onSelect={() => add(t.key)}>
+                      {t.label}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </Part>
 
           {hasConsent && (
@@ -269,7 +275,7 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
           </h2>
           <p className={hint}>As people see it, with your unsaved changes. It checks answers but sends nothing.</p>
           <div className="force-light w-full max-w-xl rounded-2xl border p-5 sm:p-6">
-            <PublicForm key={def.fields.map((f) => `${f.key}:${f.type}`).join("|")} slug={form.slug} definition={def} stamp="" token="" prefill={{}} embed={false} preview />
+            <PublicForm key={def.fields.map((f) => `${f.key}:${f.type}`).join("|")} slug={form.slug} definition={def} stamp="" token="" prefill={{}} embed={false} preview needsContact={form.kind !== "welcome"} />
           </div>
         </section>
       </div>
@@ -355,17 +361,21 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
 
 const short = (s: string) => (s.length > 40 ? `${s.slice(0, 39).trimEnd()}…` : s);
 
-function Part({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
+/**
+ * One part of the form, drawn like a Settings panel: a surface with its name (and a line) over the
+ * fields. `flush`: the children bring their own rows (the questions' list), edge to edge.
+ */
+function Part({ title, note, flush = false, children }: { title: string; note?: string; flush?: boolean; children: React.ReactNode }) {
   const id = `part-${title.toLowerCase().replace(/[^a-z]+/g, "-")}`;
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-3">
-      <div>
-        <h2 id={id} className="text-lg font-bold">
+    <section aria-labelledby={id} className="min-w-0 rounded-2xl border bg-card">
+      <header className="border-b px-5 py-4">
+        <h2 id={id} className="font-bold">
           {title}
         </h2>
-        {note && <p className={cn(hint, "mt-1 max-w-xl")}>{note}</p>}
-      </div>
-      {children}
+        {note && <p className={cn(hint, "mt-0.5 max-w-xl")}>{note}</p>}
+      </header>
+      <div className={flush ? undefined : "flex flex-col gap-3 px-5 py-4"}>{children}</div>
     </section>
   );
 }

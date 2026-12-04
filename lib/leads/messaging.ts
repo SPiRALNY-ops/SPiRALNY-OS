@@ -6,7 +6,7 @@
  */
 import { emit } from "@/lib/automations/events";
 import type { Db } from "@/lib/db/types";
-import { formatE164, toE164 } from "@/lib/phone";
+import { cantText, formatE164, toE164 } from "@/lib/phone";
 import { clockLabel, wallTime } from "@/lib/time";
 import { momentIn } from "./moment";
 export { momentIn, nextMorning } from "./moment";
@@ -259,7 +259,7 @@ async function composerInfo(
     sms: channelInfo(
       "sms",
       e164,
-      person.phone ? "Their number can't get texts (it isn't a full US number). Fix it in their details." : "They have no mobile number yet. Add one in their details.",
+      `${cantText(person.phone).replace(/^t/, "T")}. ${person.phone ? "Fix it" : "Add one"} in their details.`,
     ),
     paused: settings.paused,
     quietUntil: until ? { at: until.toISOString(), label: momentIn(until, ctx.timeZone, ctx.now) } : null,
@@ -451,12 +451,14 @@ export async function queueResend(db: Db, actorId: string, input: { messageId: s
   });
 }
 
+/** A message to a lead that hasn't gone out yet (as the conversation offers it; never a team alert or a test). */
 export async function cancelScheduled(db: Db, actorId: string, input: { messageId: string }): Promise<ActionResult> {
   return db.transaction(async (tx) => {
     const [me] = await tx.query<{ name: string }>("select coalesce(full_name, email) as name from spiral.profiles where user_id = $1", [actorId]);
     const rows = await tx.query(
       `update spiral.messages set status = 'canceled', error = $2, error_code = 'canceled_by_hand', updated_at = now()
-        where id = $1 and status = 'queued' and direction = 'out' returning id`,
+        where id = $1 and status = 'queued' and direction = 'out' and person_id is not null
+          and purpose in ('conversation', 'automated', 'marketing') returning id`,
       [input.messageId, `Canceled by ${me?.name ?? "the team"} before it went out.`],
     );
     return rows.length ? { ok: true } : { ok: false, error: "It already went out, or was canceled." };

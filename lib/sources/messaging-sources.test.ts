@@ -9,7 +9,7 @@ import { classifyGmailError, classifyTwilioError, gmailProvider, SendFailure, tw
 import { DelegationError, parseServiceAccountKey, serviceAccountTokens, signJwt, TOKEN_URL } from "./google-service-account";
 import { gmailMailbox, HistoryExpired } from "./gmail-workspace";
 import { HttpError, type Fetch } from "./http";
-import { buildMime, decodeHeaderText, encodeHeaderText, formatAddress, parseAddress, readPayload, toRaw } from "./mime";
+import { addressList, buildMime, decodeHeaderText, encodeHeaderText, firstAddress, formatAddress, parseAddress, readPayload, toRaw } from "./mime";
 import { messagesTo, sendSms, twilioSignature, validTwilioSignature } from "./twilio";
 
 /** A fetch that answers from a list of handlers and records every request. */
@@ -136,7 +136,7 @@ describe("MIME", () => {
     expect(read.html).toBe("<p>café</p>");
     expect(read.attachments).toEqual([{ filename: "photo.png", contentType: "image/png", size: 2048, attachmentId: "att1" }]);
     expect(read.headers.get("subject")).toBe("first");
-    expect(readPayload(undefined)).toEqual({ headers: new Map(), text: null, html: null, attachments: [] });
+    expect(readPayload(undefined)).toEqual({ headers: new Map(), text: null, html: null, deliveryStatus: null, attachments: [] });
   });
 
   it("parses addresses the way mail apps write them", () => {
@@ -146,6 +146,17 @@ describe("MIME", () => {
     expect(parseAddress("=?UTF-8?Q?Zo=C3=AB?= <zoe@x.com>")).toEqual({ name: "Zoë", address: "zoe@x.com" });
     expect(parseAddress("nobody")).toBeNull();
     expect(parseAddress(undefined)).toBeNull();
+  });
+
+  it("splits a To/Cc list at its commas, never one inside quotes or brackets", () => {
+    expect(firstAddress('"Doe, Jane" <jane@x.com>, bo@y.com')).toEqual({ name: "Doe, Jane", address: "jane@x.com" });
+    expect(addressList('"Doe, Jane" <jane@x.com>, Bo <bo@y.com>,')).toEqual([
+      { name: "Doe, Jane", address: "jane@x.com" },
+      { name: "Bo", address: "bo@y.com" },
+    ]);
+    // A group can't be read as an address: it stays in the list as null, never dropped.
+    expect(addressList("undisclosed-recipients:;")).toEqual([null]);
+    expect(addressList(undefined)).toEqual([]);
   });
 });
 

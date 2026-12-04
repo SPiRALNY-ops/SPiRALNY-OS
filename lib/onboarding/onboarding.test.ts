@@ -73,12 +73,15 @@ describe("addresses", () => {
 
 function fakeGoogle(taken: string[] = [], groups: string[] = []) {
   const users = new Map<string, NewUser>();
+  // An alias answers users.get with the user it belongs to (their own primaryEmail).
+  const aliases = new Map<string, string>();
   const members = new Map<string, Set<string>>();
   let failNext = 0;
   let loseReply = false;
   let gate: Promise<void> | null = null;
   const api: GoogleDirectory = {
     async getUser(email) {
+      if (aliases.has(email)) return { id: "u9", primaryEmail: aliases.get(email)! };
       return users.has(email) || taken.includes(email) ? { id: "u1", primaryEmail: email } : null;
     },
     async insertUser(u) {
@@ -105,7 +108,7 @@ function fakeGoogle(taken: string[] = [], groups: string[] = []) {
       return "added";
     },
   };
-  return { api, users, members, failTimes: (n: number) => (failNext = n), loseNextReply: () => (loseReply = true), hold: (p: Promise<void> | null) => (gate = p) };
+  return { api, users, members, aliases, failTimes: (n: number) => (failNext = n), loseNextReply: () => (loseReply = true), hold: (p: Promise<void> | null) => (gate = p) };
 }
 
 function fakeWordPress(existing: string[] = []) {
@@ -260,6 +263,22 @@ describe("set-ups", () => {
     skew += 6 * 60_000;
     expect(await runOnboardings(deps(g, wp))).toMatchObject({ done: 1 });
     expect(g.users.size).toBe(1);
+  });
+
+  it("a try that failed, then the address became someone's alias: never taken for theirs (review round 4)", async () => {
+    const g = fakeGoogle();
+    const wp = fakeWordPress();
+    const { onboardingId } = await sendWelcome();
+    await approveOnboarding(db, onboardingId, { googleEmail: "janeroe@spiralny.com" }, ME, "spiralny.com");
+    g.failTimes(1);
+    expect(await runOnboardings(deps(g, wp))).toMatchObject({ failed: 1 });
+    // Meanwhile someone in the Admin console gives Marcel the alias janeroe@.
+    g.aliases.set("janeroe@spiralny.com", "marcel@spiralny.com");
+    skew += 6 * 60_000;
+    await runOnboardings(deps(g, wp));
+    const [stuck] = await listOnboardings(db);
+    expect(stuck).toMatchObject({ status: "needs_attention", lastError: "janeroe@spiralny.com is already taken in Google Workspace. Choose another address and try again." });
+    expect(g.members.size).toBe(0);
   });
 
   it("an address someone already has stops for the team; Try again with another works", async () => {

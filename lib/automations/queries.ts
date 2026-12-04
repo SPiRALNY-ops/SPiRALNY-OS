@@ -212,7 +212,13 @@ export async function personRuns(db: Tx, personId: string): Promise<{ active: Pe
 }
 
 /** The automations a tag starts (their published version: "tag.added" with that tag), by tag name in lower case. */
-export async function automationsByTag(db: Tx): Promise<Map<string, { key: string; name: string; mode: Mode }[]>> {
+export type TagStarts = { get: (tag: string) => { key: string; name: string; mode: Mode }[] };
+
+/**
+ * The automations adding a tag starts: those that name it (any case), and those that start on any
+ * tag (no tag named), which every tag starts.
+ */
+export async function automationsByTag(db: Tx): Promise<TagStarts> {
   const rows = await db.query<{ key: string; name: string; mode: Mode; definition: Definition }>(
     `select a.key, a.name, a.mode, v.definition
        from spiral.automations a
@@ -220,13 +226,21 @@ export async function automationsByTag(db: Tx): Promise<Map<string, { key: strin
       where a.archived_at is null and v.definition->'trigger'->>'event' = 'tag.added'
       order by lower(a.name)`,
   );
-  const out = new Map<string, { key: string; name: string; mode: Mode }[]>();
+  const named = new Map<string, { key: string; name: string; mode: Mode }[]>();
+  const anyTag: { key: string; name: string; mode: Mode }[] = [];
   for (const r of rows) {
     const want = r.definition.trigger.match?.tag;
+    const one = { key: r.key, name: r.name, mode: r.mode };
+    if (want === undefined || (Array.isArray(want) && !want.length)) anyTag.push(one);
     for (const tag of want === undefined ? [] : Array.isArray(want) ? want : [want]) {
       const k = tag.trim().toLowerCase();
-      out.set(k, [...(out.get(k) ?? []), { key: r.key, name: r.name, mode: r.mode }]);
+      named.set(k, [...(named.get(k) ?? []), one]);
     }
   }
-  return out;
+  return {
+    get: (tag) => {
+      const mine = named.get(tag.trim().toLowerCase()) ?? [];
+      return [...mine, ...anyTag.filter((a) => !mine.some((m) => m.key === a.key))].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+    },
+  };
 }

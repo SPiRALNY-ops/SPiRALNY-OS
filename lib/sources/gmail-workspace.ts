@@ -49,6 +49,8 @@ export const METADATA_HEADERS = [
   "X-Failed-Recipients",
   "Content-Type",
   "List-Id",
+  // Gmail's own verdict on who sent it (lib/sources/mail-auth.ts): metadata returns only the headers named.
+  "Authentication-Results",
 ];
 
 export class HistoryExpired extends Error {

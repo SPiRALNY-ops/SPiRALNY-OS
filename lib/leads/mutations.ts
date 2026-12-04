@@ -243,6 +243,50 @@ export async function addTask(
   });
 }
 
+/**
+ * Changes a task: the keys given change, the rest stay (a quick move sends only the day, so it never
+ * undoes a teammate's new words). A time goes with its day. One history line, only when something changed.
+ */
+export async function editTask(
+  db: Db,
+  actorId: string,
+  input: { taskId: string; title?: string; dueOn?: string | null; dueTime?: string | null; assignedTo?: string | null },
+): Promise<ActionResult> {
+  return db.transaction(async (tx) => {
+    const [task] = await tx.query<{ person_id: string; title: string; due_on: string | null; due_time: string | null; assigned_to: string | null }>(
+      `select person_id, title, due_on::text as due_on, to_char(due_time, 'HH24:MI') as due_time, assigned_to::text as assigned_to
+         from spiral.lead_tasks where id = $1 for update`,
+      [input.taskId],
+    );
+    if (!task) return { ok: false, error: "That task was deleted. Refresh to see the latest." };
+    if (!(await onBoard(tx, task.person_id))) return NOT_ON_BOARD;
+    const title = input.title ?? task.title;
+    const dueOn = input.dueOn !== undefined ? input.dueOn : task.due_on;
+    const dueTime = dueOn ? (input.dueTime !== undefined ? input.dueTime : task.due_time) : null;
+    const assignedTo = input.assignedTo !== undefined ? input.assignedTo : task.assigned_to;
+    if (assignedTo && assignedTo !== task.assigned_to && !(await memberName(tx, assignedTo))) return { ok: false, error: "That teammate can't be found." };
+    const moved = dueOn !== task.due_on || dueTime !== task.due_time;
+    const renamed = title !== task.title;
+    const reassigned = assignedTo !== task.assigned_to;
+    if (!moved && !renamed && !reassigned) return { ok: true };
+    await tx.query("update spiral.lead_tasks set title = $2, due_on = $3::date, due_time = $4::time, assigned_to = $5 where id = $1", [
+      input.taskId,
+      title,
+      dueOn,
+      dueTime,
+      assignedTo,
+    ]);
+    await event(tx, task.person_id, actorId, "task_edited", {
+      taskId: input.taskId,
+      title,
+      ...(renamed ? { was: task.title } : {}),
+      ...(moved ? { dueOn, dueTime } : {}),
+      ...(reassigned ? { toName: assignedTo ? await memberName(tx, assignedTo) : null } : {}),
+    });
+    return { ok: true };
+  });
+}
+
 async function taskChange(db: Db, actorId: string, taskId: string, sql: string, kind: string): Promise<ActionResult> {
   return db.transaction(async (tx) => {
     const [task] = await tx.query<{ person_id: string; title: string }>(sql, [taskId, actorId]);
@@ -294,7 +338,8 @@ export async function assign(db: Db, actorId: string, input: { id: string; userI
   });
 }
 
-export async function removeLead(db: Db, actorId: string, input: { id: string }): Promise<ActionResult> {
+/** `changed` is false when the lead had already left Leads (someone removed it first). */
+export async function removeLead(db: Db, actorId: string, input: { id: string }): Promise<ActionResult<{ changed: boolean }>> {
   return db.transaction(async (tx) => {
     const rows = await tx.query(
       `update spiral.people set removed_at = now(), removed_by = $2, updated_at = now() where id = $1 and ${ON_BOARD} returning id`,
@@ -304,18 +349,19 @@ export async function removeLead(db: Db, actorId: string, input: { id: string })
       await event(tx, input.id, actorId, "removed");
       await emit(tx, { type: "lead.removed", personId: input.id, actorId });
     }
-    return { ok: true };
+    return { ok: true, changed: rows.length > 0 };
   });
 }
 
-export async function restoreLead(db: Db, actorId: string, input: { id: string }): Promise<ActionResult> {
+/** `onlyMine`: an Undo, which puts back only a removal this person made (never a teammate's). */
+export async function restoreLead(db: Db, actorId: string, input: { id: string; onlyMine?: boolean }): Promise<ActionResult<{ changed: boolean }>> {
   return db.transaction(async (tx) => {
     const rows = await tx.query(
       `update spiral.people set removed_at = null, removed_by = null, updated_at = now()
-        where id = $1 and removed_at is not null and origin <> 'lead_sheet' returning id`,
-      [input.id],
+        where id = $1 and removed_at is not null and origin <> 'lead_sheet' and (not $3 or removed_by = $2) returning id`,
+      [input.id, actorId, input.onlyMine === true],
     );
     if (rows.length) await event(tx, input.id, actorId, "restored");
-    return { ok: true };
+    return { ok: true, changed: rows.length > 0 };
   });
 }

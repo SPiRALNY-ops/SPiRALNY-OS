@@ -13,6 +13,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { leave } from "./leave-guard";
 
 const THEMES = [
   { key: "system", label: "Same as this device", Icon: Monitor },
@@ -69,7 +70,7 @@ export function UserButton({ name, detail, initials }: { name: string; detail: s
             </Link>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => (document.getElementById(formId) as HTMLFormElement | null)?.requestSubmit()}>
+          <DropdownMenuItem onSelect={() => leave(() => (document.getElementById(formId) as HTMLFormElement | null)?.requestSubmit())}>
             <LogOut aria-hidden />
             Sign out
           </DropdownMenuItem>

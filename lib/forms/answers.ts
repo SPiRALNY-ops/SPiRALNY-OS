@@ -64,7 +64,14 @@ function checkOne(f: Field, raw: string | FileInfo | null | undefined): { value:
 /** Answers that become the person's name must be a name (never a web address: see plainName). */
 const NAME_TARGETS = new Set(["first_name", "last_name", "full_name"]);
 
-export function checkAnswers(d: FormDefinition, input: Record<string, string | FileInfo | null | undefined>): Checked {
+/** Said under the email (or phone) field when a form that needs one of them has neither. */
+export const NO_CONTACT = "Add your email or phone number, so Spiral NY can get back to you.";
+
+/**
+ * `needsContact`: the form is how Spiral OS knows who sent it (every form but a Welcome form, whose
+ * link says who): when its email and phone fields are both optional, one of them must be given.
+ */
+export function checkAnswers(d: FormDefinition, input: Record<string, string | FileInfo | null | undefined>, opts: { needsContact?: boolean } = {}): Checked {
   const values: Values = {};
   const errors: Record<string, string> = {};
   for (const f of d.fields) {
@@ -73,6 +80,10 @@ export function checkAnswers(d: FormDefinition, input: Record<string, string | F
       r = { error: "Type just your name here." };
     if ("error" in r) errors[f.key] = r.error;
     else values[f.key] = r.value;
+  }
+  if (opts.needsContact) {
+    const contact = d.fields.filter((f) => f.target === "email" || f.target === "phone");
+    if (contact.length && contact.every((f) => !values[f.key] && !errors[f.key])) errors[contact[0].key] = NO_CONTACT;
   }
   return Object.keys(errors).length ? { ok: false, errors } : { ok: true, values };
 }

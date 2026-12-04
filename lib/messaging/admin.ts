@@ -6,11 +6,12 @@
  */
 import type { Db } from "@/lib/db/types";
 import type { ActionResult } from "@/lib/leads/types";
-import { toE164 } from "@/lib/phone";
+import { searchDigits, toE164 } from "@/lib/phone";
 import { suppress } from "./outbox";
 import { unsuppress } from "./inbound";
 import { unknownFields } from "./render";
 import { normalizeAddress } from "./settings";
+import { unshout } from "@/lib/leads/format";
 import { liftProblem, SUPPRESSION_LABELS, type Channel, type SuppressionReason } from "./types";
 
 type Tx = Pick<Db, "query">;
@@ -137,11 +138,11 @@ export type OptOutGroup = {
 export async function listOptOuts(db: Tx, opts: { q: string; limit: number; offset?: number }): Promise<{ groups: OptOutGroup[]; total: number }> {
   const q = opts.q.trim();
   const like = q ? `%${q.replace(/[\\%_]/g, (c) => `\\${c}`).toLowerCase()}%` : null;
-  const digits = q.replace(/\D/g, "");
-  const params: unknown[] = [like, digits.length >= 3 ? `%${digits}%` : null];
+  const digits = searchDigits(q);
+  const params: unknown[] = [like, digits ? `%${digits}%` : null];
   const rowsCte = `with s as (
       select s.channel, s.address, s.reason, s.created_at, p.id as person_id, p.full_name, p.email, p.phone,
-             coalesce(p.id::text, s.channel || ':' || s.address) as gkey
+             coalesce(p.id::text, case when s.channel = 'email' then 'email:' else 'phone:' end || s.address) as gkey
         from spiral.suppressions s
         left join lateral (
           select id, full_name, email, phone from spiral.people
@@ -180,7 +181,7 @@ export async function listOptOuts(db: Tx, opts: { q: string; limit: number; offs
     if (g?.key !== r.gkey) {
       g = {
         key: r.gkey,
-        person: r.person_id ? { id: r.person_id, name: r.full_name, email: r.email, phone: r.phone } : null,
+        person: r.person_id ? { id: r.person_id, name: r.full_name ? unshout(r.full_name) : null, email: r.email, phone: r.phone } : null,
         optOuts: [],
         at: new Date(r.latest).toISOString(),
       };

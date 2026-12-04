@@ -10,7 +10,7 @@
  * Email: info@ gets all sorts of mail, so only messages from people on the board, or in a thread
  * Spiral OS started, are kept. Bounces become opt-outs; out-of-office replies are kept but marked,
  * so they never count as a reply. Emails the team sends from Gmail itself are kept too, so the
- * conversation is whole.
+ * conversation is whole; one counts as contact only when it plainly answers the lead (`answersThem`).
  */
 import { emit } from "@/lib/automations/events";
 import type { Db } from "@/lib/db/types";
@@ -18,7 +18,7 @@ import { isAutomatedSender, toE164, toStoredPhone } from "@/lib/phone";
 import { HistoryExpired, type GmailFullMessage, type Mailbox } from "@/lib/sources/gmail-workspace";
 import { verifiedSender } from "@/lib/sources/mail-auth";
 import { HttpError } from "@/lib/sources/http";
-import { firstAddress, headerMap, parseAddress, readPayload } from "@/lib/sources/mime";
+import { addressList, firstAddress, headerMap, parseAddress, readPayload } from "@/lib/sources/mime";
 import { acquireLease, readMarker, releaseLease, renewLease, writeMarker } from "@/lib/sync/lease";
 import { countAsContact, queueMessage, suppress } from "./outbox";
 import { readSettings } from "./settings";
@@ -338,6 +338,51 @@ async function personByThread(db: Tx, threadId: string, refs: string[]): Promise
 
 const idsIn = (value: string | undefined) => value?.match(/<[^<>\s]+>/g) ?? [];
 
+/**
+ * An email sent from Gmail as info@ (not through Spiral OS) counts as contact only when it is plainly
+ * someone on the team answering this lead: it answers an email of theirs (in that thread, or naming
+ * it, and sent after it), it goes to that address alone, and it carries none of automated mail's
+ * marks. Everything sent as info@ lands in Gmail's Sent the same way (HighLevel's and Zaps' emails,
+ * a mail merge, a first email nobody can vouch for), so anything less stays in the conversation
+ * without moving the card.
+ */
+export async function answersThem(
+  tx: Tx,
+  o: { personId: string; headers: Map<string, string>; threadId: string; refs: string[]; at: Date; mailAddress: string },
+): Promise<boolean> {
+  const h = o.headers;
+  if (isAutoReply(h) || h.has("list-unsubscribe") || h.has("list-id")) return false;
+  const recipients = ["to", "cc", "bcc"].flatMap((k) => addressList(h.get(k)));
+  if (recipients.some((a) => a === null)) return false;
+  const others = new Set(recipients.map((a) => a!.address).filter((a) => a !== o.mailAddress.toLowerCase()));
+  if (others.size !== 1) return false;
+  const [to] = others;
+  const theirs = await tx.query(
+    `select 1 from spiral.messages
+      where person_id = $1 and channel = 'email' and direction = 'in' and not is_auto_reply and lower(from_address) = $2
+        and (thread_key = $3 or rfc_message_id = any($4::text[])) and created_at < $5::timestamptz
+      limit 1`,
+    [o.personId, to, o.threadId, o.refs, o.at.toISOString()],
+  );
+  return theirs.length > 0;
+}
+
+/** A reply typed in Gmail that answers them (`answersThem`): contact made then, and New moves to Contacted. */
+async function countGmailReply(tx: Tx, personId: string, at: Date) {
+  const [p] = await tx.query<{ stage: string }>(
+    `update spiral.people set first_contacted_at = least(coalesce(first_contacted_at, $2::timestamptz), $2::timestamptz),
+            last_contacted_at = greatest(coalesce(last_contacted_at, $2::timestamptz), $2::timestamptz), updated_at = now()
+      where id = $1 returning stage`,
+    [personId, at.toISOString()],
+  );
+  await emit(tx, { type: "contact.made", personId, data: { channel: "email", via: "gmail" }, at });
+  if (p?.stage !== "new") return;
+  const move = { from: "new", to: "contacted", reason: "gmail_reply" };
+  await emit(tx, { type: "stage.changed", personId, data: move, at });
+  await tx.query("update spiral.people set stage = 'contacted', stage_changed_at = now() where id = $1", [personId]);
+  await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, 'stage', $2::jsonb)", [personId, JSON.stringify(move)]);
+}
+
 async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }, id: string): Promise<"stored" | "bounced" | "skipped"> {
   const { db, mailbox } = deps;
   const meta = await mailbox.metadata(id);
@@ -430,6 +475,11 @@ async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }
     if (!row) return "skipped";
     // Their reply (not an out-of-office) stops automations that stop on a reply.
     if (!outgoing && !auto) await emit(tx, { type: "message.received", personId: person!.id, data: { channel: "email", messageId: row.id }, at });
+    // A reply the team typed in Gmail counts as contact only when it plainly answers them.
+    const headers = read.headers.size ? read.headers : h;
+    if (outgoing && (await answersThem(tx, { personId: person!.id, headers, threadId: meta.threadId, refs, at, mailAddress: deps.mailAddress }))) {
+      await countGmailReply(tx, person!.id, at);
+    }
     for (const a of read.attachments) {
       await tx.query(
         "insert into spiral.message_attachments (message_id, filename, content_type, size_bytes, provider_ref) values ($1, $2, $3, $4, $5)",
@@ -449,14 +499,15 @@ async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }
  */
 export function bounceKind(subject: string, text: string): "delayed" | "address" | "refused" | "unknown" {
   const action = /^\s*Action:\s*(\w+)/im.exec(text)?.[1]?.toLowerCase();
-  const status = /^\s*Status:\s*([245])\.(\d{1,3})\.(\d{1,3})/im.exec(text);
+  // RFC 3464's Status line; else the code in the server's own reply ("550 5.7.1 ...").
+  const status = /^\s*Status:\s*([245])\.(\d{1,3})\.(\d{1,3})/im.exec(text) ?? /\b[45]\d\d[ -]([245])\.(\d{1,3})\.(\d{1,3})\b/.exec(text);
   if (action === "delayed" || action === "relayed" || action === "delivered" || action === "expanded") return "delayed";
   if (status?.[1] === "4") return "delayed";
   if (!action && !status && (/\bdelay(ed)?\b/i.test(subject) || /temporary problem|will (keep trying|retry)|delivery incomplete/i.test(text))) return "delayed";
   // RFC 3463: X.1.x is the address (unknown mailbox, bad domain, moved); 5.2.1 a disabled mailbox.
   if (status?.[1] === "5" && (status[2] === "1" || (status[2] === "2" && status[3] === "1"))) return "address";
   if (status?.[1] === "2") return "delayed";
-  if (/address (was )?not found|does ?n[o']t exist|user (is )?unknown|unknown user|no such (user|mailbox|recipient)|mailbox (is )?unavailable|invalid recipient|recipient address rejected/i.test(text)) return "address";
+  if (/address (was )?not found|address could(n't| not) be found|does ?n[o']t exist|user (is )?unknown|unknown user|no such (user|mailbox|recipient)|mailbox (is )?unavailable|invalid recipient|recipient address rejected/i.test(text)) return "address";
   if (status?.[1] === "5" || action === "failed") return "refused";
   return "unknown";
 }
@@ -471,7 +522,8 @@ export function bounceKind(subject: string, text: string): "delayed" | "address"
 async function handleBounce(deps: { db: Db; mailbox: Mailbox }, meta: GmailFullMessage, h: Map<string, string>): Promise<boolean> {
   const named = (h.get("x-failed-recipients") ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   const read = readPayload((await deps.mailbox.full(meta.id)).payload);
-  const text = `${read.text ?? ""}\n${read.html ? htmlToText(read.html) : ""}`;
+  // The machine-readable report first: its Action and Status lines say what happened.
+  const text = `${read.deliveryStatus ?? ""}\n${read.text ?? ""}\n${read.html ? htmlToText(read.html) : ""}`;
   const kind = bounceKind(h.get("subject") ?? "", text);
   if (kind === "delayed") return true; // handled: a mail server's note, not a lead's message
   const candidates = named.length ? named : [...new Set(text.toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) ?? [])];
@@ -489,7 +541,9 @@ async function handleBounce(deps: { db: Db; mailbox: Mailbox }, meta: GmailFullM
       [candidates, meta.threadId, refs],
     );
     for (const hit of hits) {
-      if (kind === "refused") {
+      // Only a bounce that's clearly about the address opts it out; one that can't be read is treated
+      // like a refusal (not delivered), so a lead is never blocked on a guess.
+      if (kind === "refused" || kind === "unknown") {
         // Not the address: their server refused this email (a policy or spam block). Not delivered,
         // and nothing else changes (the next email may well get through).
         await tx.query("update spiral.messages set status = 'failed', error = $2, error_code = 'refused', updated_at = now() where id = $1", [

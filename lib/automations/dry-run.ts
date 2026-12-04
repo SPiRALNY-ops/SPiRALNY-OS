@@ -7,13 +7,14 @@
  */
 import type { Db } from "@/lib/db/types";
 import { quietUntil } from "@/lib/messaging/gate";
+import { readSettings } from "@/lib/messaging/settings";
 import { formatPhone } from "@/lib/leads/format";
-import { toE164 } from "@/lib/phone";
+import { cantText, toE164 } from "@/lib/phone";
 import { addWallDays, zonedInstant, wallTime } from "@/lib/time";
 import { automationValues, composeEmail, composeText, fill } from "./compose";
 import { compile, type Definition } from "./definition";
 import { describeCondition, describeExits, describeStep, describeTrigger } from "./describe";
-import { waitUntil } from "./engine";
+import { duration, waitUntil } from "./engine";
 import { evaluate, leadState, type RunContext } from "./state";
 
 type Tx = Pick<Db, "query">;
@@ -27,11 +28,12 @@ export type DryStep = {
 };
 export type DryRun = { ok: true; lead: string; trigger: string; exits: string[]; notes: string[]; steps: DryStep[] } | { ok: false; error: string };
 
-const QUIET = { start: 9, end: 20 };
 
 export async function dryRun(db: Tx, d: Definition, personId: string, o: { now: Date; timeZone: string; appUrl: string | null }): Promise<DryRun> {
-  const lead = await leadState(db, personId);
+  const [lead, settings] = await Promise.all([leadState(db, personId), readSettings(db)]);
   if (!lead) return { ok: false, error: "That lead doesn't exist." };
+  // Settings → Sending's quiet hours, as the outbox will use them.
+  const QUIET = settings.quietHours;
   const state = { ...lead, tags: new Set(lead.tags) };
   const name = lead.full_name ?? lead.email ?? (lead.phone ? formatPhone(lead.phone) : null) ?? "This lead";
   const notes: string[] = [];
@@ -104,12 +106,17 @@ export async function dryRun(db: Tx, d: Definition, personId: string, o: { now: 
       }
       case "text": {
         if (!toE164(state.phone)) {
-          steps.push({ at: t.toISOString(), kind: "skip", text: `Wouldn't text: ${name} has no mobile number.` });
+          steps.push({ at: t.toISOString(), kind: "skip", text: `Wouldn't text: ${cantText(state.phone)}.` });
           break;
         }
         const quiet = quietUntil(t, QUIET, o.timeZone);
         if (quiet && s.quietHours === "skip") {
           steps.push({ at: t.toISOString(), kind: "skip", text: "Wouldn't text: it's night where they are, and this text is skipped at night." });
+          break;
+        }
+        // Held past its latest time, the outbox lets it go unsent ("too late"), as a real run would.
+        if (quiet && quiet.getTime() - t.getTime() > s.maxLateMinutes * 60_000) {
+          steps.push({ at: t.toISOString(), kind: "skip", text: `Wouldn't text: it's night where they are, and this text may go out at most ${duration(s.maxLateMinutes)} late, so it would be let go unsent.` });
           break;
         }
         if (quiet) t = quiet;

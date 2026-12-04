@@ -11,7 +11,7 @@ import type { LeadField } from "@/lib/leads/custom-fields";
 import { CustomFieldRow } from "./custom-field-row";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatPhone } from "@/lib/leads/format";
+import { formatPhone, unshout } from "@/lib/leads/format";
 import {
   LEAD_SOURCES,
   PLAN_LABELS,
@@ -63,7 +63,8 @@ export function DetailsPanel({
   return (
     <div className="@container flex flex-col divide-y">
       <Group title="Contact" id={`contact-${c.id}`}>
-        <Editable id={c.id} field="full_name" label="Name" value={c.name === "No name yet" ? "" : c.name} show={atBreak} />
+        {/* The name as kept, never the shown one (an email standing in for it, or capitals made calm). */}
+        <Editable id={c.id} field="full_name" label="Name" value={rec.fullName ?? ""} show={(v) => atBreak(unshout(v))} />
         <Editable
           id={c.id}
           field="email"
@@ -158,11 +159,14 @@ export function Row({ label, children, action, edit }: { label: string; children
     <div className="group relative grid items-start px-4 py-1 @[16rem]:grid-cols-[4.5rem_minmax(0,1fr)] @[16rem]:gap-3 @[22rem]:grid-cols-[7rem_minmax(0,1fr)]">
       <dt className="pt-1 text-[13px] leading-5 text-muted-foreground">{label}</dt>
       <dd className="flex min-h-7 items-start gap-2 text-sm">
-        <span className="min-w-0 flex-1 pt-1 leading-5 break-words">{children}</span>
+        {/* While the pencil shows (hovered or focused), the value makes room for it: no letter under its disc. */}
+        <span className={cn("min-w-0 flex-1 pt-1 leading-5 break-words", edit && "[@media(hover:hover)]:group-focus-within:pr-7 [@media(hover:hover)]:group-hover:pr-7")}>
+          {children}
+        </span>
         {action}
         {edit && (
-          // With a mouse the pencil floats over the row's edge (values keep their width); its disc is
-          // drawn only while the row is hovered or focused, so it never hides letters at rest.
+          // With a mouse the pencil floats over the row's edge (values keep their width at rest); its
+          // disc is drawn only while the row is hovered or focused.
           <span className="shrink-0 transition-opacity [@media(hover:hover)]:absolute [@media(hover:hover)]:top-1 [@media(hover:hover)]:right-2 [@media(hover:hover)]:rounded-full [@media(hover:hover)]:bg-card [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
             {edit}
           </span>
@@ -172,20 +176,21 @@ export function Row({ label, children, action, edit }: { label: string; children
   );
 }
 
-/** A long address (or a name that is one) breaks before the "@" rather than mid-word. */
+/**
+ * A long address (or a name that is one) breaks before the "@" or after a dot, dash or underscore
+ * rather than mid-word; only a part longer than the whole line is cut where it must be.
+ */
 function atBreak(v: string): React.ReactNode {
-  const at = v.lastIndexOf("@");
+  if (!/[@._-]/.test(v)) return v;
+  const parts = v.split(/(?=@)|(?<=[._-])/);
   return (
     <span className="[overflow-wrap:anywhere]">
-      {at > 0 ? (
-        <>
-          {v.slice(0, at)}
-          <wbr />
-          {v.slice(at)}
-        </>
-      ) : (
-        v
-      )}
+      {parts.map((p, i) => (
+        <span key={i}>
+          {i > 0 && <wbr />}
+          {p}
+        </span>
+      ))}
     </span>
   );
 }

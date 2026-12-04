@@ -270,6 +270,9 @@ function FinishedRow({ o }: { o: Item }) {
   const done = o.status === "done";
   const Icon = done ? CircleCheck : MinusCircle;
   const when = (o.finishedLabel ?? o.sentLabel).replace(/^./, (c) => c.toLowerCase());
+  // Declined part-way: what was already made stays (declining deletes nothing), so it says so.
+  const made = [o.steps.google?.state === "done" && "their Google account", o.steps.wordpress?.state === "done" && "their Cloud login"].filter(Boolean);
+  const outcome = done ? "Set up" : made.length ? `Declined: ${made.join(" and ")} stay${made.length === 1 ? "s" : ""}` : "Declined: nothing was set up";
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 sm:px-5">
       <div className="min-w-0 flex-1">
@@ -283,7 +286,7 @@ function FinishedRow({ o }: { o: Item }) {
       <p className="flex items-center gap-1.5 text-sm">
         <Icon aria-hidden className={cn("size-4 shrink-0", done ? "text-foreground" : "text-muted-foreground")} />
         <span>
-          <span className="font-semibold">{done ? "Set up" : "Declined: nothing was set up"}</span>
+          <span className="font-semibold">{outcome}</span>
           <span className="text-muted-foreground">, {when}</span>
         </span>
       </p>

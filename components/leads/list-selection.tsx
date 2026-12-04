@@ -84,17 +84,34 @@ export function SelectionProvider({
   );
 }
 
-/** Bulk changes go to the server 500 leads at a time; the counts add up. */
-async function inParts<T>(items: T[], call: (part: T[]) => Promise<{ ok: true; done: number; skipped: number } | { ok: false; error: string }>) {
+type Failed = { ok: false; error: string; code?: string; starts?: string[] };
+type Part = { ok: true; done: number; skipped: number; changed: string[] } | Failed;
+type Parts = { ok: true; done: number; skipped: number; changed: string[]; stopped: string | null } | Failed;
+
+/**
+ * Bulk changes go to the server 500 leads at a time; the counts add up. A part that fails stops the
+ * rest, but what the earlier parts changed is still reported (`stopped` says why the rest weren't),
+ * so the message is honest and its Undo still puts those back.
+ */
+async function inParts<T>(items: T[], call: (part: T[]) => Promise<Part>): Promise<Parts> {
   let done = 0;
   let skipped = 0;
+  const changed: string[] = [];
   for (let i = 0; i < items.length; i += 500) {
-    const r = await call(items.slice(i, i + 500));
-    if (!r.ok) return r;
+    let r: Part;
+    try {
+      r = await call(items.slice(i, i + 500));
+    } catch (error) {
+      if (!i) throw error;
+      r = { ok: false, error: "The connection dropped." };
+    }
+    if (!r) return r; // a redirect (signed out): the router is on its way
+    if (!r.ok) return i ? { ok: true, done, skipped, changed, stopped: `${r.error} The other ${items.length - i} weren't changed.` } : r;
     done += r.done;
     skipped += r.skipped;
+    changed.push(...r.changed);
   }
-  return { ok: true as const, done, skipped };
+  return { ok: true, done, skipped, changed, stopped: null };
 }
 
 /** Above this many leads, a change asks first (Undo still works after). */
@@ -154,19 +171,22 @@ function BulkBar({
     run(() => matchingLeadsAction({ query }), {
       onOk: (r) => offerAll?.choose(r.rows, r.capped),
     });
-  const { setAll } = useSelection();
+  const { setAll, chosen, rows: pageRows } = useSelection();
   const [confirming, setConfirming] = useState(false);
   const [tagOpen, setTagOpen] = useState(false);
   const [tagChoices, setTagChoices] = useState<TagChoice[] | null>(null);
   // A tag that starts an automation that's On, waiting for a yes before tagging many at once.
-  const [asking, setAsking] = useState<{ name: string; starts: TagChoice["starts"] } | null>(null);
+  const [asking, setAsking] = useState<{ name: string; starts: string[] } | null>(null);
   const exportForm = useRef<HTMLFormElement>(null);
   const n = rows.length;
   const leads = (k: number) => (k === 1 ? "1 lead" : `${k} leads`);
   const ids = rows.map((r) => r.id);
 
-  const said = (r: { done: number; skipped: number }, words: string) =>
-    `${words.replace("{n}", leads(r.done))}${r.skipped ? ` (${r.skipped} changed by someone else first, left as they are)` : ""}`;
+  const said = (r: { done: number; skipped: number; stopped: string | null }, words: string, skippedAs = "changed by someone else first, left as they are") =>
+    `${words.replace("{n}", leads(r.done))}${r.skipped ? ` (${r.skipped} ${skippedAs})` : ""}${r.stopped ? `. Then it stopped: ${r.stopped}` : ""}`;
+  /** A success, or a warning when a part failed after others went through. */
+  const tell = (r: { stopped: string | null }, words: string, undo?: () => void) =>
+    (r.stopped ? toast.warning : toast.success)(words, { action: undo ? { label: "Undo", onClick: undo } : undefined, duration: r.stopped ? 12_000 : undefined });
 
   const move = (to: Stage) => {
     const items = rows.map((r) => ({ id: r.id, from: r.stage, to }));
@@ -176,10 +196,10 @@ function BulkBar({
         onOk: (r) => {
           setBig(null);
           onDone();
-          const back = items.filter((i) => i.from !== i.to).map((i) => ({ id: i.id, from: i.to, to: i.from }));
-          toast.success(said(r, `Moved {n} to ${label}`), {
-            action: back.length ? { label: "Undo", onClick: () => run(() => inParts(back, (part) => bulkMoveStage({ items: part }))) } : undefined,
-          });
+          // Only the ones this moved: one someone else had moved first stays where they put it.
+          const moved = new Set(r.changed);
+          const back = items.filter((i) => moved.has(i.id)).map((i) => ({ id: i.id, from: i.to, to: i.from }));
+          tell(r, said(r, `Moved {n} to ${label}`), back.length ? () => run(() => inParts(back, (part) => bulkMoveStage({ items: part }))) : undefined);
         },
       }),
     );
@@ -192,17 +212,13 @@ function BulkBar({
         onOk: (r) => {
           setBig(null);
           onDone();
-          toast.success(said(r, who ? `Assigned {n} to ${who}` : "{n} not assigned now"), {
-            action: {
-              label: "Undo",
-              onClick: () => {
-                // Back to whoever each had: one change per person they had.
-                const groups = new Map<string | null, string[]>();
-                for (const b of before) groups.set(b.was, [...(groups.get(b.was) ?? []), b.id]);
-                for (const [was, group] of groups) run(() => inParts(group, (part) => bulkAssignLeads({ ids: part, userId: was })));
-              },
-            },
-          });
+          const changed = new Set(r.changed);
+          tell(r, said(r, who ? `Assigned {n} to ${who}` : "{n} not assigned now"), changed.size ? () => {
+            // Back to whoever each had: one change per person they had, for the ones this changed.
+            const groups = new Map<string | null, string[]>();
+            for (const b of before) if (changed.has(b.id)) groups.set(b.was, [...(groups.get(b.was) ?? []), b.id]);
+            for (const [was, group] of groups) run(() => inParts(group, (part) => bulkAssignLeads({ ids: part, userId: was })));
+          } : undefined);
         },
       }),
     );
@@ -212,18 +228,24 @@ function BulkBar({
     setAsking(null);
     if (open) tagChoicesAction().then(setTagChoices, () => setTagChoices([]));
   };
-  const addTag = (name: string) =>
-    run(() => inParts(ids, (part) => bulkTagLeads({ ids: part, name })), {
+  const addTag = (name: string, sure = false) =>
+    run(() => inParts(ids, (part) => bulkTagLeads({ ids: part, name, sure })), {
       onOk: (r) => {
         setTagOpen(false);
         setAsking(null);
         onDone();
-        toast.success(said(r, `Tagged {n} ${quoted(name)}`));
+        tell(r, said(r, `Tagged {n} ${quoted(name)}`));
+      },
+      // The server asks too (a list that hadn't loaded, a new tag, an automation any tag starts).
+      onError: (r) => {
+        if (r.code !== "starts" || !r.starts) return void toast.error(r.error);
+        setTagOpen(true);
+        setAsking({ name, starts: r.starts });
       },
     });
   const pickTag = (name: string, choice: TagChoice | null) => {
     const live = startsLive(choice);
-    if (live.length && n > 1) setAsking({ name, starts: live });
+    if (live.length && n > 1) setAsking({ name, starts: live.map((a) => a.name) });
     else if (n > ASK_ABOVE) {
       setTagOpen(false);
       setBig({ words: `Tag ${leads(n)} ${quoted(name)}?`, button: "Tag them", act: () => addTag(name) });
@@ -231,10 +253,12 @@ function BulkBar({
   };
   const remove = () =>
     run(() => inParts(ids, (part) => bulkRemoveLeads({ ids: part })), {
-      onOk: () => {
+      onOk: (r) => {
         setConfirming(false);
         onDone();
-        toast.success(`Removed ${leads(n)} from Leads`, { action: { label: "Undo", onClick: () => run(() => inParts(ids, (part) => bulkRestoreLeads({ ids: part }))) } });
+        // Undo brings back only the ones this removed (the server also checks they were yours).
+        const removed = r.changed;
+        tell(r, said(r, "Removed {n} from Leads", "already removed by someone else"), removed.length ? () => run(() => inParts(removed, (part) => bulkRestoreLeads({ ids: part }))) : undefined);
       },
     });
 
@@ -275,6 +299,12 @@ function BulkBar({
           <span className="px-1 font-semibold tabular" aria-live="polite">
             {everyone ? (everyone.capped ? `The first ${n} that match` : `All ${n} that match`) : `${n} chosen`}
           </span>
+          {/* Below 1280 the list has no header box: the page (then all that match) is chosen from here. */}
+          {!everyone && chosen.size < pageRows.length && (
+            <Button type="button" size="sm" variant="ghost" onClick={() => setAll(true)} className="underline underline-offset-4 xl:hidden">
+              Choose all {pageRows.length} on this page
+            </Button>
+          )}
           {offerAll && (
             <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={chooseAll} className="underline underline-offset-4">
               Choose all {offerAll.total.toLocaleString("en-US")} that match
@@ -290,7 +320,7 @@ function BulkBar({
               <DropdownMenuLabel className="text-xs text-muted-foreground">Move {leads(n)} to</DropdownMenuLabel>
               {STAGES.map((s) => (
                 <DropdownMenuItem key={s.key} onSelect={() => move(s.key)}>
-                  <span aria-hidden className="size-2.5 rounded-full" style={{ background: STAGE_MARKS[s.key] }} />
+                  <span aria-hidden className="size-2.5 rounded-full" style={STAGE_MARKS[s.key]} />
                   {s.label}
                 </DropdownMenuItem>
               ))}
@@ -325,11 +355,11 @@ function BulkBar({
               {asking ? (
                 <div role="group" aria-label="Before tagging" className="flex flex-col gap-3 text-sm">
                   <p>
-                    {quoted(asking.name)} starts {asking.starts.map((a) => quoted(a.name)).join(" and ")} for each of the {leads(n)}.{" "}
+                    {quoted(asking.name)} starts {asking.starts.map((a) => quoted(a)).join(" and ")} for each of the {leads(n)}.{" "}
                     {asking.starts.length === 1 ? "It's" : "They're"} On, so the messages go out for real.
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" disabled={pending} onClick={() => addTag(asking.name)}>
+                    <Button type="button" size="sm" disabled={pending} onClick={() => addTag(asking.name, true)}>
                       Tag {leads(n)}
                     </Button>
                     <Button type="button" size="sm" variant="outline" onClick={() => setAsking(null)}>

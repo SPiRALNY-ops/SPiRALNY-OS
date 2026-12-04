@@ -85,16 +85,20 @@ export const EditNote = z.object({ noteId: id, body: z.string().trim().min(1, "W
 export const NoteRef = z.object({ noteId: id });
 
 const day = z.iso.date();
-export const AddTask = z
-  .object({
-    id,
-    title: z.string().trim().min(1, "Say what needs doing.").max(200),
-    dueOn: optional(day),
-    /** New York's clock, "16:00"; only with a day. */
-    dueTime: optional(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Pick a time like 4:00 PM.")),
-    assignedTo: optional(id),
-  })
-  .refine((t) => !t.dueTime || t.dueOn, { message: "Pick a day for that time.", path: ["dueTime"] });
+const taskFields = {
+  title: z.string().trim().min(1, "Say what needs doing.").max(200),
+  dueOn: optional(day),
+  /** New York's clock, "16:00"; only with a day. */
+  dueTime: optional(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Pick a time like 4:00 PM.")),
+  assignedTo: optional(id),
+};
+const timeNeedsDay = (t: { dueTime: string | null; dueOn: string | null }) => !t.dueTime || Boolean(t.dueOn);
+const needsDay = { message: "Pick a day for that time.", path: ["dueTime"] };
+export const AddTask = z.object({ id, ...taskFields }).refine(timeNeedsDay, needsDay);
+/** The whole task as the form shows it (words, day, time, who). */
+export const EditTask = z.object({ taskId: id, ...taskFields }).refine(timeNeedsDay, needsDay);
+/** "Tomorrow" / "Next week" from a task's menu: only the day changes (its time of day stays). */
+export const MoveTask = z.object({ taskId: id, dueOn: day });
 export const TaskRef = z.object({ taskId: id });
 
 export const Assign = z.object({ id, userId: optional(id) });
@@ -126,5 +130,5 @@ export const SetCustomField = z.object({ id, key: z.string().regex(/^[a-z][a-z0-
 const ids = z.array(z.uuid()).min(1, "Choose some leads first.").max(500, "At most 500 at once.");
 export const BulkMove = z.object({ items: z.array(z.object({ id: z.uuid(), from: z.enum(STAGE_KEYS), to: z.enum(STAGE_KEYS) })).min(1).max(500) });
 export const BulkAssign = z.object({ ids, userId: z.uuid().nullable() });
-export const BulkTag = z.object({ ids, name: z.string().trim().min(1, "Name the tag.").max(60) });
+export const BulkTag = z.object({ ids, name: z.string().trim().min(1, "Name the tag.").max(60), sure: z.boolean().optional() });
 export const BulkIds = z.object({ ids });

@@ -276,8 +276,11 @@ async function sendOne(deps: DispatchDeps, row: Row): Promise<SendOutcome> {
   return deps.providers.sms.send({ id: row.id, to: row.to_address, body: row.body_text });
 }
 
-/** A person's first message to a lead counts as the first contact, and moves a New lead along. */
-/** A person on the team reached the lead (a message of theirs went, or a call of theirs connected). */
+/**
+ * A person on the team reached the lead (a message of theirs went, or a call of theirs connected):
+ * the first one is the first contact, and moves a New lead to Contacted. A reply typed in Gmail
+ * counts by its own rule (`answersThem` in inbound.ts).
+ */
 export async function countAsContact(tx: Tx, row: Pick<Row, "person_id" | "sender_id" | "purpose"> & { channel: Row["channel"] | "call" }) {
   if (!row.person_id || !row.sender_id || row.purpose !== "conversation") return;
   const [p] = await tx.query<{ stage: string }>(

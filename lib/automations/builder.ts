@@ -130,6 +130,8 @@ export async function archiveAutomation(db: Db, key: string, actorId: string): P
   if (a.source !== "custom") return { ok: false, error: "Automations from the library can be switched Off, not archived." };
   const off = await setMode(db, key, "off", actorId);
   if (!off.ok) return off;
-  await db.query("update spiral.automations set archived_at = now() where key = $1", [key]);
+  // Only while it's still Off: someone switching it on between the two would otherwise leave it running unlisted.
+  const done = await db.query("update spiral.automations set archived_at = now() where key = $1 and mode = 'off' and archived_at is null returning id", [key]);
+  if (!done.length) return { ok: false, error: "Someone switched it on just now, so it wasn't archived. Switch it off and try again." };
   return { ok: true };
 }

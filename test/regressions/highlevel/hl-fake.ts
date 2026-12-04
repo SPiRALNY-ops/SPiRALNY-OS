@@ -76,7 +76,10 @@ export function fakeHighLevel(world: World) {
     const notesMatch = /^\/contacts\/([^/]+)\/notes$/.exec(path);
     if (notesMatch) return json({ notes: world.notes[notesMatch[1]] ?? [] });
     if (path === "/conversations/messages/export") {
-      let list = world.messages.filter((m) => (q.get("channel") === "Email" ? m.messageType === "TYPE_EMAIL" : m.messageType !== "TYPE_EMAIL"));
+      // One channel when asked for (Email, SMS, Call), as HighLevel filters; else everything but email.
+      const only: Record<string, string> = { Email: "TYPE_EMAIL", SMS: "TYPE_SMS", Call: "TYPE_CALL" };
+      const channel = q.get("channel");
+      let list = world.messages.filter((m) => (channel ? m.messageType === only[channel] : m.messageType !== "TYPE_EMAIL"));
       if (q.get("contactId")) list = list.filter((m) => m.contactId === q.get("contactId"));
       if (q.get("startDate")) list = list.filter((m) => (m.dateAdded ?? "") >= q.get("startDate")!);
       list.sort((a, b) => String(a.dateAdded).localeCompare(String(b.dateAdded)));

@@ -21,6 +21,10 @@ export const metadata: Metadata = { title: { absolute: "SPiRALNY" }, robots: { i
 export default function FormPage(props: PageProps<"/f/[slug]">) {
   return (
     <main className="force-light min-h-svh">
+      {/* A dark device or a dark Spiral OS choice puts `color-scheme: dark` on <html> (next-themes, inline): the
+          form's page stays light all the way out, its scrollbars and fields included, and an embed never gets the
+          opaque dark box a browser paints behind a frame whose scheme differs from the page around it. */}
+      <style>{`html,body{color-scheme:light!important}`}</style>
       <Suspense fallback={<div className="min-h-svh" />}>
         <Body {...props} />
       </Suspense>
@@ -65,7 +69,7 @@ async function Body({ params, searchParams }: PageProps<"/f/[slug]">) {
       <p className="text-muted-foreground">{notice.body}</p>
     </div>
   ) : (
-    <PublicForm slug={slug} definition={form.definition} stamp={pageStamp(key!)} token={form.kind === "welcome" ? token : ""} prefill={prefill} embed={embed} />
+    <PublicForm slug={slug} definition={form.definition} stamp={pageStamp(key!)} token={form.kind === "welcome" ? token : ""} prefill={prefill} embed={embed} needsContact={form.kind !== "welcome"} />
   );
 
   // Embedded in a page of spiralny.com: a comfortable reading width, never edge to edge, and no
@@ -73,7 +77,7 @@ async function Body({ params, searchParams }: PageProps<"/f/[slug]">) {
   if (embed)
     return (
       <div className="mx-auto w-full max-w-2xl px-4 py-3">
-        {seeThrough && <style>{`html,body,main.force-light{background:transparent!important;color-scheme:light}`}</style>}
+        {seeThrough && <style>{`html,body,main.force-light{background:transparent!important;color-scheme:light!important}`}</style>}
         {content}
       </div>
     );

@@ -97,12 +97,28 @@ export const LIMITS = [
  * others that went before, so no more than the limit ever pass.
  */
 export async function allowTry(db: Tx, address: string, key: Buffer, now = new Date()): Promise<boolean> {
-  const k = createHmac("sha256", derive(key, "form address")).update(address).digest("hex").slice(0, 32);
+  const k = hitKey(address, key);
   await db.query("insert into spiral.form_hits (key, at) values ($1, $2)", [k, now.toISOString()]);
+  const counts = await hitCounts(db, k, now);
+  if (Math.random() < 0.02) await db.query("delete from spiral.form_hits where at < $1", [new Date(now.getTime() - 2 * LIMITS[1].ms).toISOString()]);
+  return counts.recent <= LIMITS[0].max && counts.day <= LIMITS[1].max;
+}
+
+/**
+ * Already at the limit, before the body is read (nothing is written): a sender over it is turned
+ * away without Spiral OS reading another 12 MB from them. `allowTry` still counts the tries that pass.
+ */
+export async function overLimit(db: Tx, address: string, key: Buffer, now = new Date()): Promise<boolean> {
+  const counts = await hitCounts(db, hitKey(address, key), now);
+  return counts.recent >= LIMITS[0].max || counts.day >= LIMITS[1].max;
+}
+
+const hitKey = (address: string, key: Buffer) => createHmac("sha256", derive(key, "form address")).update(address).digest("hex").slice(0, 32);
+
+async function hitCounts(db: Tx, k: string, now: Date) {
   const [counts] = await db.query<{ recent: number; day: number }>(
     `select count(*) filter (where at > $2)::int as recent, count(*)::int as day from spiral.form_hits where key = $1 and at > $3`,
     [k, new Date(now.getTime() - LIMITS[0].ms).toISOString(), new Date(now.getTime() - LIMITS[1].ms).toISOString()],
   );
-  if (Math.random() < 0.02) await db.query("delete from spiral.form_hits where at < $1", [new Date(now.getTime() - 2 * LIMITS[1].ms).toISOString()]);
-  return counts.recent <= LIMITS[0].max && counts.day <= LIMITS[1].max;
+  return counts;
 }

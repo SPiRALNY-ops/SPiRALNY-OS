@@ -5,49 +5,70 @@
  * meanwhile, or left Leads, is counted as skipped, never overwritten.
  */
 import type { Db } from "@/lib/db/types";
+import { automationsByTag } from "@/lib/automations/queries";
 import { addTag } from "./messaging";
 import { assign, moveStage, removeLead, restoreLead } from "./mutations";
 import type { ActionResult, Stage } from "./types";
 
-export type BulkResult = ActionResult<{ done: number; skipped: number }>;
+/** `changed`: the leads this call really changed, so an Undo puts back only those. */
+export type BulkResult = ActionResult<{ done: number; skipped: number; changed: string[] }>;
 
 /** Each lead to its stage, only from the stage it was in when it was chosen. */
 export async function bulkMove(db: Db, actorId: string, input: { items: { id: string; from: Stage; to: Stage }[] }): Promise<BulkResult> {
-  let done = 0;
-  for (const it of input.items) {
-    if (it.from === it.to) continue;
+  const changed: string[] = [];
+  const items = input.items.filter((i) => i.from !== i.to);
+  for (const it of items) {
     const r = await moveStage(db, actorId, it);
-    if (r.ok) done++;
+    if (r.ok) changed.push(it.id);
   }
-  return { ok: true, done, skipped: input.items.filter((i) => i.from !== i.to).length - done };
+  return { ok: true, done: changed.length, skipped: items.length - changed.length, changed };
 }
 
 export async function bulkAssign(db: Db, actorId: string, input: { ids: string[]; userId: string | null }): Promise<BulkResult> {
-  let done = 0;
+  const changed: string[] = [];
   for (const id of input.ids) {
     const r = await assign(db, actorId, { id, userId: input.userId });
     if (!r.ok && r.error === "That teammate can't be found.") return r;
-    if (r.ok) done++;
+    if (r.ok) changed.push(id);
   }
-  return { ok: true, done, skipped: input.ids.length - done };
+  return { ok: true, done: changed.length, skipped: input.ids.length - changed.length, changed };
 }
 
-export async function bulkTag(db: Db, actorId: string, input: { ids: string[]; name: string }): Promise<BulkResult> {
-  let done = 0;
+/**
+ * Tagging many with a tag that starts an automation that's On asks first (`code: "starts"`), here and
+ * not only in the browser, so a tag list that hadn't loaded, a new tag, or an automation started by
+ * any tag never skips the question. `sure` is the yes.
+ */
+export async function bulkTag(db: Db, actorId: string, input: { ids: string[]; name: string; sure?: boolean }): Promise<BulkResult> {
+  if (!input.sure && input.ids.length > 1) {
+    const live = (await automationsByTag(db)).get(input.name).filter((a) => a.mode === "on");
+    if (live.length) return { ok: false, code: "starts", error: "This tag starts an automation that's On.", starts: live.map((a) => a.name) };
+  }
+  const changed: string[] = [];
   for (const id of input.ids) {
     const r = await addTag(db, actorId, { id, name: input.name });
     if (!r.ok && r.error === "Name the tag.") return r;
-    if (r.ok) done++;
+    if (r.ok) changed.push(id);
   }
-  return { ok: true, done, skipped: input.ids.length - done };
+  return { ok: true, done: changed.length, skipped: input.ids.length - changed.length, changed };
 }
 
+/** A lead someone else removed first is skipped (and so never brought back by this Undo). */
 export async function bulkRemove(db: Db, actorId: string, input: { ids: string[] }): Promise<BulkResult> {
-  for (const id of input.ids) await removeLead(db, actorId, { id });
-  return { ok: true, done: input.ids.length, skipped: 0 };
+  const changed: string[] = [];
+  for (const id of input.ids) {
+    const r = await removeLead(db, actorId, { id });
+    if (r.ok && r.changed) changed.push(id);
+  }
+  return { ok: true, done: changed.length, skipped: input.ids.length - changed.length, changed };
 }
 
+/** Remove's Undo: only leads this person removed. */
 export async function bulkRestore(db: Db, actorId: string, input: { ids: string[] }): Promise<BulkResult> {
-  for (const id of input.ids) await restoreLead(db, actorId, { id });
-  return { ok: true, done: input.ids.length, skipped: 0 };
+  const changed: string[] = [];
+  for (const id of input.ids) {
+    const r = await restoreLead(db, actorId, { id, onlyMine: true });
+    if (r.ok && r.changed) changed.push(id);
+  }
+  return { ok: true, done: changed.length, skipped: input.ids.length - changed.length, changed };
 }

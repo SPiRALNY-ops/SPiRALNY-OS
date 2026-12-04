@@ -5,13 +5,16 @@ import { useRouter } from "next/navigation";
 import { CircleAlert, Laptop, Loader2, MousePointerClick } from "lucide-react";
 import { toast } from "sonner";
 import { archiveAction, discardDraftAction, publishAction, saveDraftAction } from "@/app/(os)/settings/automation-actions";
-import { InfoTip } from "@/components/analytics/info-tip";
+import { TipLabel } from "@/components/analytics/info-tip";
 import { ModeSwitch, runCounts } from "@/components/settings/automations-section";
+import { Panel as SettingsPanel } from "@/components/settings/section";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { panelId, tabId, UnderlineTabs } from "@/components/ui/underline-tabs";
+import { actionFailed } from "@/components/leads/use-lead-action";
+import { setLeaveGuard } from "@/components/shell/leave-guard";
 import type { Draft } from "@/lib/automations/builder";
 import { EXITS, type Definition, type Exit, type Step } from "@/lib/automations/definition";
 import { describeStep, describeTrigger } from "@/lib/automations/describe";
@@ -99,11 +102,49 @@ export function AutomationWorkspace({
     return m;
   }, [problems, d.steps]);
 
-  // Leaving with unsaved changes asks first: the browser asks on a reload or a closed tab, and a
-  // link inside Spiral OS (the sidebar, a breadcrumb) waits for "Leave without saving?".
-  const [leaving, setLeaving] = useState<string | null>(null);
+  // Leaving with unsaved changes asks first: the browser asks on a reload or a closed tab; a link
+  // inside Spiral OS (the sidebar, a breadcrumb), Quick find, Sign out (`leave`) and Back wait for
+  // "Leave without saving?". Back: while there are changes, a copy of this page's history entry sits
+  // on top, so Back lands on this same page, takes the copy off and asks.
+  const [leaving, setLeaving] = useState<{ go: () => void } | null>(null);
+  const copyOnTop = useRef(false);
+  const afterPop = useRef<(() => void) | null>(null);
+  const putCopy = () => {
+    if (copyOnTop.current) return;
+    history.pushState(history.state, "", location.href);
+    copyOnTop.current = true;
+  };
+  /** Takes the copy off first (so Back from where they go is one step), then goes. */
+  const leaveNow = (go: () => void) => {
+    if (!copyOnTop.current) return go();
+    copyOnTop.current = false;
+    afterPop.current = go;
+    history.back();
+  };
+  const stay = () => {
+    setLeaving(null);
+    if (dirty) putCopy();
+  };
+  useEffect(() => {
+    const pop = () => {
+      const go = afterPop.current;
+      afterPop.current = null;
+      if (go) return go();
+      if (!copyOnTop.current) return;
+      copyOnTop.current = false;
+      setLeaving({ go: () => history.back() });
+    };
+    addEventListener("popstate", pop);
+    return () => removeEventListener("popstate", pop);
+  }, []);
   useEffect(() => {
     if (!dirty) return;
+    const here = location.href;
+    if (!copyOnTop.current) {
+      history.pushState(history.state, "", here);
+      copyOnTop.current = true;
+    }
+    const off = setLeaveGuard((go) => setLeaving({ go }));
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     const click = (e: MouseEvent) => {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -113,15 +154,22 @@ export function AutomationWorkspace({
       if (url.origin !== location.origin || (url.pathname === location.pathname && url.search === location.search)) return;
       e.preventDefault();
       e.stopPropagation(); // before Next's own link handler sees it
-      setLeaving(url.pathname + url.search + url.hash);
+      const to = url.pathname + url.search + url.hash;
+      setLeaving({ go: () => router.push(to) });
     };
     addEventListener("beforeunload", warn);
     document.addEventListener("click", click, true);
     return () => {
+      off();
       removeEventListener("beforeunload", warn);
       document.removeEventListener("click", click, true);
+      // Saved or discarded here (nothing to ask about now): the copy comes off, so Back is one step.
+      if (copyOnTop.current && !afterPop.current && location.href === here) {
+        copyOnTop.current = false;
+        history.back();
+      }
     };
-  }, [dirty]);
+  }, [dirty, router]);
 
   const setDef = (next: Definition) => setDoc((x) => ({ ...x, definition: next }));
   const setSteps = (steps: Step[]) => setDef({ ...d, steps });
@@ -130,17 +178,27 @@ export function AutomationWorkspace({
 
   const save = (then?: () => Promise<void>) =>
     start(async () => {
-      const r = await saveDraftAction({ key: summary.key, draft: doc });
-      if (!r.ok) return void toast.error(r.error);
-      setSaved(doc);
-      setSavedAt("just now");
-      if (then) await then();
-      else toast.success("Draft saved", { description: "It isn't live until it's published." });
-      router.refresh();
+      try {
+        await saveThen(then);
+      } catch (error) {
+        // The connection dropped or Spiral OS was updated: a toast, and every edit stays on screen.
+        actionFailed(error);
+      }
     });
+  const saveThen = async (then?: () => Promise<void>) => {
+    const r = await saveDraftAction({ key: summary.key, draft: doc });
+    if (!r) return; // a redirect (signed out): the router is on its way
+    if (!r.ok) return void toast.error(r.error);
+    setSaved(doc);
+    setSavedAt("just now");
+    if (then) await then();
+    else toast.success("Draft saved", { description: "It isn't live until it's published." });
+    router.refresh();
+  };
   const publish = () =>
     save(async () => {
       const r = await publishAction({ key: summary.key });
+      if (!r) return;
       if (!r.ok) return void toast.error(r.error);
       setLive(doc);
       setSaved(null);
@@ -148,13 +206,18 @@ export function AutomationWorkspace({
     });
   const discard = () =>
     start(async () => {
-      const r = await discardDraftAction({ key: summary.key });
-      if (!r.ok) return void toast.error(r.error);
-      setSaved(null);
-      setDoc(live!);
-      setSelected(null);
-      toast("Draft discarded", { description: "Back to what's published." });
-      router.refresh();
+      try {
+        const r = await discardDraftAction({ key: summary.key });
+        if (!r) return;
+        if (!r.ok) return void toast.error(r.error);
+        setSaved(null);
+        setDoc(live!);
+        setSelected(null);
+        toast("Draft discarded", { description: "Back to what's published." });
+        router.refresh();
+      } catch (error) {
+        actionFailed(error);
+      }
     });
   const goTo = (p: string) => {
     const n = /^Step (\d+) /.exec(p);
@@ -166,7 +229,7 @@ export function AutomationWorkspace({
 
   return (
     <div ref={root} className="flex flex-col gap-5">
-      <Dialog open={leaving !== null} onOpenChange={(open) => !open && setLeaving(null)}>
+      <Dialog open={leaving !== null} onOpenChange={(open) => !open && stay()}>
         <DialogContent showCloseButton={false} className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Leave without saving?</DialogTitle>
@@ -179,7 +242,7 @@ export function AutomationWorkspace({
                 const to = leaving!;
                 save(async () => {
                   setLeaving(null);
-                  router.push(to);
+                  leaveNow(to.go);
                 });
               }}
             >
@@ -193,12 +256,12 @@ export function AutomationWorkspace({
                 const to = leaving!;
                 setLeaving(null);
                 setDoc(baseline!); // nothing unsaved now, so nothing asks again
-                router.push(to);
+                leaveNow(to.go);
               }}
             >
               Leave without saving
             </Button>
-            <Button variant="ghost" onClick={() => setLeaving(null)}>
+            <Button variant="ghost" onClick={stay}>
               Stay
             </Button>
           </DialogFooter>
@@ -206,14 +269,10 @@ export function AutomationWorkspace({
       </Dialog>
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <div className="flex items-start gap-1">
-            <h1 className="brand-underline w-fit text-2xl leading-tight font-bold tracking-tight break-words">{doc.name || "Untitled automation"}</h1>
-            {doc.description && (
-              <span className="pt-1">
-                <InfoTip label="What it's for">{doc.description}</InfoTip>
-              </span>
-            )}
-          </div>
+          {/* The "?" (what it's for) rides on the title's last word, so on a phone it stays beside the title. */}
+          <h1 className="brand-underline text-2xl leading-tight font-bold tracking-tight break-words">
+            <TipLabel label={doc.name || "Untitled automation"} info={doc.description || undefined} />
+          </h1>
           <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
             {doc.folder && <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">{doc.folder}</span>}
             <span className="rounded-full border px-2 py-0.5 text-xs font-semibold">
@@ -436,7 +495,7 @@ function Outline({ definition: d }: { definition: Definition }) {
     <div className="flex flex-col gap-4 lg:hidden">
       <p className="flex items-start gap-2 rounded-xl border px-3 py-2 text-sm">
         <Laptop aria-hidden className="mt-0.5 size-4 shrink-0" />
-        To change the steps, open this on a computer (or a tablet held sideways). Settings, Try it and the history all work here.
+        To change the steps, open this on a computer (or a tablet held sideways). Details, Try it and the history all work here.
       </p>
       <div className="flex flex-col gap-3 rounded-2xl border bg-card p-4">
         <p className="text-sm font-semibold">{describeTrigger(d)}:</p>
@@ -467,61 +526,69 @@ function SettingsTab({
   const d = doc.definition;
   const setDef = (next: Definition) => setDoc((x) => ({ ...x, definition: next }));
   const exits = new Set(d.exits);
+  // The Settings pages' pattern: a surface per group (Panel), rows divided by hairlines.
   return (
-    <div className="grid gap-8 lg:grid-cols-2">
-      <section aria-labelledby="about" className="flex flex-col gap-4">
-        <h2 id="about" className="text-lg font-bold">
-          About it
-        </h2>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="a-name" className="text-sm font-semibold">
-            Name
-          </label>
-          <Input id="a-name" value={doc.name} maxLength={120} onChange={(e) => setDoc((x) => ({ ...x, name: e.target.value }))} />
+    <div className="grid items-start gap-6 lg:grid-cols-2">
+      <h2 className="sr-only">Settings</h2>
+      <SettingsPanel id="about" title="About it">
+        <div className="flex flex-col gap-4 px-5 py-4">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="a-name" className="text-sm font-semibold">
+              Name
+            </label>
+            <Input id="a-name" value={doc.name} maxLength={120} onChange={(e) => setDoc((x) => ({ ...x, name: e.target.value }))} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="a-desc" className="text-sm font-semibold">
+              What it&apos;s for <span className="font-normal text-muted-foreground">(optional)</span>
+            </label>
+            <Textarea id="a-desc" value={doc.description} maxLength={600} rows={3} onChange={(e) => setDoc((x) => ({ ...x, description: e.target.value }))} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="a-folder" className="text-sm font-semibold">
+              Folder <span className="font-normal text-muted-foreground">(optional)</span>
+            </label>
+            <FolderPicker id="a-folder" value={doc.folder} folders={folders} onChange={(folder) => setDoc((x) => ({ ...x, folder: folder?.trim() ? folder : null }))} />
+          </div>
+          <p className="text-sm text-muted-foreground">
+            {summary.source === "custom"
+              ? "Made in Spiral OS."
+              : summary.customized
+                ? "It came with Spiral OS and has been changed here, so it no longer follows the version in the code."
+                : "It came with Spiral OS (rebuilt from HighLevel). Once a change here is published, it's yours to keep."}
+          </p>
         </div>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="a-desc" className="text-sm font-semibold">
-            What it&apos;s for <span className="font-normal text-muted-foreground">(optional)</span>
-          </label>
-          <Textarea id="a-desc" value={doc.description} maxLength={600} rows={3} onChange={(e) => setDoc((x) => ({ ...x, description: e.target.value }))} />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="a-folder" className="text-sm font-semibold">
-            Folder <span className="font-normal text-muted-foreground">(optional)</span>
-          </label>
-          <FolderPicker id="a-folder" value={doc.folder} folders={folders} onChange={(folder) => setDoc((x) => ({ ...x, folder: folder?.trim() ? folder : null }))} />
-        </div>
-        <p className="text-sm text-muted-foreground">
-          {summary.source === "custom"
-            ? "Made in Spiral OS."
-            : summary.customized
-              ? "It came with Spiral OS and has been changed here, so it no longer follows the version in the code."
-              : "It came with Spiral OS (rebuilt from HighLevel). Once a change here is published, it's yours to keep."}
-        </p>
         {canArchive && (
-          <div className="mt-2 flex flex-col gap-2 border-t pt-4">
-            <h3 className="font-semibold">Archive it</h3>
+          <div className="flex flex-col gap-2 px-5 py-4">
+            <h4 className="text-sm font-semibold">Archive it</h4>
             <p className="text-sm text-muted-foreground">It switches Off, anyone in it stops, and it leaves the list. Its history stays on each lead.</p>
             {archiving ? (
               <div role="group" aria-label="Archive this automation" className="flex flex-wrap items-center gap-2 text-sm">
                 Archive {doc.name}?
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() =>
-                    start(async () => {
-                      const r = await archiveAction({ key: summary.key });
-                      if (!r.ok) return void toast.error(r.error);
-                      toast("Archived");
-                      router.push("/settings/automations");
-                    })
-                  }
-                >
-                  Archive
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => setArchiving(false)}>
-                  Keep it
-                </Button>
+                <span className="flex shrink-0 gap-2">
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() =>
+                      start(async () => {
+                        try {
+                          const r = await archiveAction({ key: summary.key });
+                          if (!r) return;
+                          if (!r.ok) return void toast.error(r.error);
+                          toast("Archived");
+                          router.push("/settings/automations");
+                        } catch (error) {
+                          actionFailed(error);
+                        }
+                      })
+                    }
+                  >
+                    Archive
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setArchiving(false)}>
+                    Keep it
+                  </Button>
+                </span>
               </div>
             ) : (
               <Button variant="outline" size="sm" className="self-start" onClick={() => setArchiving(true)}>
@@ -530,24 +597,23 @@ function SettingsTab({
             )}
           </div>
         )}
-      </section>
+      </SettingsPanel>
 
-      <section aria-labelledby="start" className="flex flex-col gap-6">
-        <div className="flex flex-col gap-4">
-          <h2 id="start" className="text-lg font-bold">
-            What starts it, and what stops it
-          </h2>
+      <SettingsPanel id="start" title="What starts it, and what stops it">
+        <div className="px-5 py-4">
           <TriggerEditor definition={d} onChange={setDef} tags={tags} />
         </div>
-        <label className="flex items-start gap-3 text-sm">
-          <input type="checkbox" checked={d.oncePerPerson} onChange={(e) => setDef({ ...d, oncePerPerson: e.target.checked })} className="mt-0.5 size-4 accent-[var(--primary)]" />
-          <span>
-            <span className="font-semibold">Only once for each person, ever</span>
-            <span className="block text-muted-foreground">For a welcome: it never starts again for someone it already ran for.</span>
-          </span>
-        </label>
-        <fieldset className="flex flex-col gap-2">
-          <legend className="text-sm font-semibold">It stops early for a lead if</legend>
+        <div className="px-5 py-4">
+          <label className="flex items-start gap-3 text-sm">
+            <input type="checkbox" checked={d.oncePerPerson} onChange={(e) => setDef({ ...d, oncePerPerson: e.target.checked })} className="mt-0.5 size-4 accent-[var(--primary)]" />
+            <span>
+              <span className="font-semibold">Only once for each person, ever</span>
+              <span className="block text-muted-foreground">For a welcome: it never starts again for someone it already ran for.</span>
+            </span>
+          </label>
+        </div>
+        <fieldset className="flex flex-col gap-2 px-5 py-4">
+          <legend className="float-left mb-2 w-full text-sm font-semibold">It stops early for a lead if</legend>
           {(Object.keys(EXITS) as Exit[]).map((x) => (
             <label key={x} className="inline-flex min-h-6 items-center gap-2 text-sm">
               <input
@@ -561,7 +627,7 @@ function SettingsTab({
           ))}
           <p className="text-xs text-muted-foreground">Checked the moment it happens, and again right before every email or text.</p>
         </fieldset>
-      </section>
+      </SettingsPanel>
     </div>
   );
 }

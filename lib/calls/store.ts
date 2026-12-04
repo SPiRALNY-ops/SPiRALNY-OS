@@ -19,6 +19,7 @@ import { countAsContact } from "@/lib/messaging/outbox";
 import { allowlist, readSettings, type MessagingSettings } from "@/lib/messaging/settings";
 import { SUPPRESSION_LABELS, type SendMode, type SuppressionReason } from "@/lib/messaging/types";
 import { isAutomatedSender, toE164 } from "@/lib/phone";
+import { unshout } from "@/lib/leads/format";
 
 type Tx = Pick<Db, "query">;
 
@@ -107,12 +108,13 @@ export async function dialEnded(db: Tx, messageId: string, p: { status: string |
   );
   if (!m) return "done";
   const voicemail = m.direction === "in" && result !== "answered";
-  await db.query("update spiral.messages set call_result = $2, call_seconds = $3, call_state = $4, updated_at = now() where id = $1", [
-    messageId,
-    result,
-    secs,
-    voicemail ? "voicemail" : "ended",
-  ]);
+  // A call in that someone answered was heard as it happened: it isn't left unread.
+  await db.query(
+    `update spiral.messages set call_result = $2, call_seconds = $3, call_state = $4, updated_at = now(),
+            read_at = case when direction = 'in' and $2 = 'answered' then coalesce(read_at, now()) else read_at end
+      where id = $1`,
+    [messageId, result, secs, voicemail ? "voicemail" : "ended"],
+  );
   if (m.direction === "out" && result === "answered") await countAsContact(db, { person_id: m.person_id, sender_id: m.sender_id, purpose: "conversation", channel: "call" });
   return voicemail ? "voicemail" : "done";
 }
@@ -145,7 +147,7 @@ export async function voicemailEnded(db: Db, messageId: string, p: { duration: s
       await alertTeam(tx, { personId: null, text: `Spiral OS: missed call from ${who}${left}.${base ? ` ${base}${HIDDEN_CALLS_PATH}` : ""}` });
       return;
     }
-    const who = m.full_name ?? fmtPhone(m.from_address);
+    const who = m.full_name ? unshout(m.full_name) : fmtPhone(m.from_address);
     await alertTeam(tx, { personId: m.person_id, text: `Spiral OS: missed call from ${who}${left}.${base ? ` ${base}/leads/${m.person_id}` : ""}` });
   });
 }

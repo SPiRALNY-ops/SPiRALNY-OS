@@ -1,6 +1,6 @@
 import { getDb } from "@/lib/db";
-import { checkAnswers, PHOTO_MAX_BYTES, type FileInfo } from "@/lib/forms/answers";
-import { allowTry, checkStamp, clientAddress, HONEYPOT, readWelcomeToken } from "@/lib/forms/security";
+import { checkAnswers, NO_CONTACT, PHOTO_MAX_BYTES, type FileInfo } from "@/lib/forms/answers";
+import { allowTry, checkStamp, clientAddress, HONEYPOT, overLimit, readWelcomeToken } from "@/lib/forms/security";
 import { ensureForms, formKey } from "@/lib/forms/server";
 import { formBySlug, submitEntry, type Upload } from "@/lib/forms/store";
 import { env } from "@/lib/env";
@@ -28,6 +28,12 @@ export async function POST(request: Request, ctx: RouteContext<"/api/forms/[slug
   const key = formKey();
   if (!key) return json({ error: "This form isn't set up yet." }, 503);
 
+  // (Under `next dev` every try comes from this computer, so checks and tests aren't rate-limited there.)
+  const limited = process.env.NODE_ENV !== "development";
+  const tooMany = () => json({ error: "That's a lot of tries. Wait a few minutes, then send it again." }, 429);
+  // A sender already over the limit isn't read at all (nothing is counted for it either).
+  if (limited && (await overLimit(db, clientAddress(request.headers), key))) return tooMany();
+
   // Counted as it arrives, so a chunked upload (no Content-Length) can't run past the limit either.
   const data = await readForm(request, MAX_BODY);
   if (data === "too-large") return json({ error: "That's too large to send. Use a photo under 10 MB." }, 413);
@@ -44,9 +50,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/forms/[slug
   if (stamp === "bad") return json({ error: "This page is out of date. Reload it and send the form again." }, 409);
   if (stamp === "stale") return json({ error: "This page was open for a long time. Reload it and send the form again." }, 409);
 
-  // (Under `next dev` every try comes from this computer, so checks and tests aren't rate-limited there.)
-  if (process.env.NODE_ENV !== "development" && !(await allowTry(db, clientAddress(request.headers), key)))
-    return json({ error: "That's a lot of tries. Wait a few minutes, then send it again." }, 429);
+  if (limited && !(await allowTry(db, clientAddress(request.headers), key))) return tooMany();
 
   let link: { personId: string; nonce: string } | undefined;
   if (form.kind === "welcome") {
@@ -66,7 +70,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/forms/[slug
       if (file && file.size <= PHOTO_MAX_BYTES) uploads.push({ key: f.key, name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
     } else input[f.key] = typeof v === "string" ? v : null;
   }
-  const checked = checkAnswers(form.definition, input);
+  const checked = checkAnswers(form.definition, input, { needsContact: form.kind !== "welcome" });
   if (!checked.ok) return json({ errors: checked.errors }, 422);
 
   const page = data.get("_page");
@@ -85,6 +89,10 @@ export async function POST(request: Request, ctx: RouteContext<"/api/forms/[slug
       return json({ error: "This link has already been used to send the form. If something needs changing, reply to Spiral NY's email." }, 409);
     case "unknown_person":
       return json({ error: "This link is no longer valid. Ask Spiral NY for a new one." }, 410);
+    case "no_contact": {
+      const f = form.definition.fields.find((x) => x.target === "email" || x.target === "phone");
+      return f ? json({ errors: { [f.key]: NO_CONTACT } }, 422) : json({ error: NO_CONTACT }, 422);
+    }
     case "bad_photo":
       return json({ errors: { [result.field!]: "That file isn't a picture we can read. Add a JPEG, PNG or WebP photo." } }, 422);
     case "no_storage":

@@ -19,5 +19,5 @@ async function Content() {
   const { manager } = await settingsViewer();
   const db = await getDb();
   const [tags, starts] = await Promise.all([allTags(db), automationsByTag(db)]);
-  return <TagsSection tags={tags.map((t) => ({ ...t, starts: starts.get(t.name.trim().toLowerCase()) ?? [] }))} canEdit={manager} />;
+  return <TagsSection tags={tags.map((t) => ({ ...t, starts: starts.get(t.name) }))} canEdit={manager} />;
 }

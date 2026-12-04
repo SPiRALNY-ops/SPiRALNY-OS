@@ -1,11 +1,18 @@
 "use client";
 
 import { startTransition, useEffect, useOptimistic, useRef, useState } from "react";
-import { CalendarClock, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { CalendarClock, CalendarPlus, MoreHorizontal, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
-import { addTask, completeTask, deleteTask, reopenTask } from "@/app/(os)/leads/actions";
+import { addTask, completeTask, deleteTask, editTask, moveTask, reopenTask } from "@/app/(os)/leads/actions";
 import { Button } from "@/components/ui/button";
 import { ChoiceSelect, choiceValue } from "@/components/ui/choice-select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import type { Person, TaskItem } from "@/lib/leads/types";
 import { todayIn } from "@/lib/analytics/range";
@@ -13,6 +20,8 @@ import { dayInWords } from "@/lib/leads/format";
 import { addDaysTo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { actionFailed, holdRefresh, useLeadAction } from "../use-lead-action";
+
+const TZ = "America/New_York";
 
 /** Follow-ups for this lead: what to do, by when, and who does it. Tick one off when it's done. */
 export function TasksPanel({ id, tasks, team, viewerId }: { id: string; tasks: TaskItem[]; team: Person[]; viewerId: string }) {
@@ -43,7 +52,7 @@ export function TasksPanel({ id, tasks, team, viewerId }: { id: string; tasks: T
       {open.length === 0 && <p className="text-sm text-muted-foreground">No open tasks.</p>}
       <ul className="flex flex-col gap-1 empty:hidden">
         {open.map((t) => (
-          <TaskRow key={t.id} task={t} onToggle={() => flip(t)} />
+          <TaskRow key={t.id} task={t} team={team} viewerId={viewerId} onToggle={() => flip(t)} />
         ))}
       </ul>
       <AddTask id={id} team={team} viewerId={viewerId} />
@@ -60,7 +69,7 @@ export function TasksPanel({ id, tasks, team, viewerId }: { id: string; tasks: T
           {showDone && (
             <ul className="mt-2 flex flex-col gap-1">
               {done.map((t) => (
-                <TaskRow key={t.id} task={t} onToggle={() => flip(t)} />
+                <TaskRow key={t.id} task={t} team={team} viewerId={viewerId} onToggle={() => flip(t)} />
               ))}
             </ul>
           )}
@@ -70,41 +79,200 @@ export function TasksPanel({ id, tasks, team, viewerId }: { id: string; tasks: T
   );
 }
 
-function TaskRow({ task, onToggle }: { task: TaskItem; onToggle: () => void }) {
-  const { run } = useLeadAction();
+/** Quick moves from a task's menu: the day changes, its time of day stays. */
+const MOVES = [
+  { label: "Move to tomorrow", days: 1 },
+  { label: "Move to next week", days: 7 },
+] as const;
+
+/**
+ * One task: the box ticks it off; the words open it to change (same form as Add); the ⋯ menu moves it
+ * to tomorrow or next week, or deletes it after asking.
+ */
+function TaskRow({ task, team, viewerId, onToggle }: { task: TaskItem; team: Person[]; viewerId: string; onToggle: () => void }) {
+  const { pending, run } = useLeadAction();
+  const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const late = !task.done && task.due === "overdue";
-  const inputId = `task-${task.id}`;
-  return (
-    <li className="group flex items-start gap-3 rounded-lg px-1 py-1.5 hover:bg-muted/50">
-      {/* A 24px tap target around the box. */}
-      <span className="flex size-6 shrink-0 items-center justify-center">
-        <input id={inputId} type="checkbox" checked={Boolean(task.done)} onChange={onToggle} className="size-4 accent-[var(--primary)]" />
+  const boxId = `task-${task.id}`;
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+  // What the menu opened ("edit" or "delete"): it takes the focus there, not back to ⋯.
+  const next = useRef<"edit" | "delete" | null>(null);
+  useEffect(() => (editing ? holdRefresh() : undefined), [editing]);
+  useEffect(() => {
+    if (deleting) keep.current?.focus();
+  }, [deleting]);
+  const today = todayIn(TZ);
+  const backToMenu = () =>
+    requestAnimationFrame(() => {
+      if (!document.activeElement || document.activeElement === document.body) menuButton.current?.focus();
+    });
+
+  if (editing) {
+    return (
+      <li>
+        <TaskForm
+          idBase={`edit-${task.id}`}
+          team={team}
+          viewerId={viewerId}
+          initial={{ title: task.title, dueOn: task.dueOn ?? "", dueTime: task.dueTime ?? "", assignedTo: task.assigned?.id ?? "", assignedName: task.assigned?.name }}
+          submitLabel="Save"
+          pendingLabel="Saving…"
+          pending={pending}
+          onSubmit={(v) =>
+            run(() => editTask({ taskId: task.id, ...v }), {
+              onOk: () => {
+                setEditing(false);
+                backToMenu();
+              },
+            })
+          }
+          onCancel={() => {
+            setEditing(false);
+            backToMenu();
+          }}
+        />
+      </li>
+    );
+  }
+
+  const words = (
+    <>
+      <span className={cn("font-medium break-words", task.done && "text-muted-foreground line-through")}>{task.title}</span>
+      <span className={cn("mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs", late ? "text-bad" : "text-muted-foreground")}>
+        {task.done ? (
+          <span>
+            Done by {task.done.by}
+            {task.done.label ? `, ${task.done.label}` : ""}
+          </span>
+        ) : (
+          <>
+            {late ? <TriangleAlert aria-hidden className="size-3.5" /> : <CalendarClock aria-hidden className="size-3.5" />}
+            <span className={late ? "font-semibold" : ""}>{task.dueLabel}</span>
+            {task.assigned && <span className="text-muted-foreground">for {task.assigned.name}</span>}
+          </>
+        )}
       </span>
-      <label htmlFor={inputId} className="min-w-0 flex-1 cursor-pointer pt-0.5 text-sm">
-        <span className={cn("font-medium break-words", task.done && "text-muted-foreground line-through")}>{task.title}</span>
-        <span className={cn("mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs", late ? "text-bad" : "text-muted-foreground")}>
-          {task.done ? (
-            <span>
-              Done by {task.done.by}
-              {task.done.label ? `, ${task.done.label}` : ""}
-            </span>
-          ) : (
-            <>
-              {late ? <TriangleAlert aria-hidden className="size-3.5" /> : <CalendarClock aria-hidden className="size-3.5" />}
-              <span className={late ? "font-semibold" : ""}>{task.dueLabel}</span>
-              {task.assigned && <span className="text-muted-foreground">for {task.assigned.name}</span>}
-            </>
-          )}
+    </>
+  );
+
+  return (
+    <li className="rounded-lg hover:bg-muted/50">
+      <div className="flex items-start gap-3 px-1 py-1.5">
+        {/* A 24px tap target around the box. */}
+        <span className="flex size-6 shrink-0 items-center justify-center">
+          <input
+            id={boxId}
+            type="checkbox"
+            checked={Boolean(task.done)}
+            onChange={onToggle}
+            aria-label={task.done ? `Done: ${task.title}` : task.title}
+            className="size-4 accent-[var(--primary)]"
+          />
         </span>
-      </label>
-      <button
-        type="button"
-        aria-label={`Delete the task “${task.title}”`}
-        onClick={() => run(() => deleteTask({ taskId: task.id }), { onOk: () => toast("Task deleted") })}
-        className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-      >
-        <Trash2 aria-hidden className="size-4" />
-      </button>
+        {task.done ? (
+          <label htmlFor={boxId} className="min-w-0 flex-1 cursor-pointer pt-0.5 text-sm">
+            {words}
+          </label>
+        ) : (
+          <button
+            type="button"
+            title="Change this task"
+            onClick={() => setEditing(true)}
+            className="flex min-w-0 flex-1 flex-col items-start rounded pt-0.5 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            {words}
+          </button>
+        )}
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <button
+              ref={menuButton}
+              type="button"
+              aria-label={`More for the task “${task.title}”`}
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <MoreHorizontal aria-hidden className="size-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="w-52"
+            onCloseAutoFocus={(e) => {
+              // The form or the question takes the focus (each focuses itself), not ⋯ again.
+              if (next.current) e.preventDefault();
+              next.current = null;
+            }}
+          >
+            {!task.done && (
+              <>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    next.current = "edit";
+                    setEditing(true);
+                  }}
+                >
+                  <Pencil aria-hidden />
+                  Change
+                </DropdownMenuItem>
+                {MOVES.map((m) => {
+                  const day = addDaysTo(today, m.days);
+                  if (task.dueOn === day) return null;
+                  return (
+                    <DropdownMenuItem
+                      key={m.days}
+                      onSelect={() => run(() => moveTask({ taskId: task.id, dueOn: day }), { onOk: () => toast(`Moved to ${dayInWords(day, today)}`) })}
+                    >
+                      <CalendarPlus aria-hidden />
+                      {m.label}
+                    </DropdownMenuItem>
+                  );
+                })}
+                <DropdownMenuSeparator />
+              </>
+            )}
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={() => {
+                next.current = "delete";
+                setDeleting(true);
+              }}
+            >
+              <Trash2 aria-hidden />
+              Delete…
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {deleting && (
+        <div role="group" aria-label="Delete this task" className="flex flex-wrap items-center gap-2 px-1 pb-2 pl-10 text-sm">
+          <span>Delete this task?</span>
+          <span className="flex shrink-0 gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={pending}
+              onClick={() => run(() => deleteTask({ taskId: task.id }), { onOk: () => toast("Task deleted") })}
+            >
+              Delete
+            </Button>
+            <Button
+              ref={keep}
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setDeleting(false);
+                menuButton.current?.focus();
+              }}
+            >
+              Keep it
+            </Button>
+          </span>
+        </div>
+      )}
     </li>
   );
 }
@@ -117,25 +285,28 @@ const PRESETS = [
   { label: "Next week", days: 7 },
 ] as const;
 
+type TaskValues = { title: string; dueOn: string; dueTime: string; assignedTo: string; assignedName?: string };
+
 function AddTask({ id, team, viewerId }: { id: string; team: Person[]; viewerId: string }) {
   const [open, setOpen] = useState(false);
   const [round, setRound] = useState(0);
-  const [due, setDue] = useState("");
-  const [time, setTime] = useState("");
-  const today = todayIn("America/New_York");
   const release = useRef<(() => void) | null>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
   const { pending, run } = useLeadAction();
   useEffect(() => () => release.current?.(), []); // closed with the lead mid-way: let the page refresh again
   const close = () => {
     release.current?.();
     release.current = null;
     setOpen(false);
-    setDue("");
-    setTime("");
+    // The form is gone: focus goes back to "Add a task" (ready for the next one), not to the page.
+    requestAnimationFrame(() => {
+      if (!document.activeElement || document.activeElement === document.body) addButton.current?.focus();
+    });
   };
   if (!open) {
     return (
       <Button
+        ref={addButton}
         variant="outline"
         className="self-start"
         onClick={() => {
@@ -149,48 +320,90 @@ function AddTask({ id, team, viewerId }: { id: string; team: Person[]; viewerId:
     );
   }
   return (
-    <form
+    <TaskForm
       key={round}
+      idBase={`new-${id}`}
+      team={team}
+      viewerId={viewerId}
+      initial={{ title: "", dueOn: "", dueTime: "", assignedTo: team.some((t) => t.id === viewerId) ? viewerId : "" }}
+      submitLabel="Add task"
+      pendingLabel="Adding…"
+      pending={pending}
+      onSubmit={(v) =>
+        run(() => addTask({ id, ...v }), {
+          onOk: () => {
+            setRound((n) => n + 1);
+            close();
+          },
+        })
+      }
+      onCancel={close}
+    />
+  );
+}
+
+/** Adding and changing a task: what, when (quick days, an optional New York time) and who for. */
+function TaskForm({
+  idBase,
+  team,
+  viewerId,
+  initial,
+  submitLabel,
+  pendingLabel,
+  pending,
+  onSubmit,
+  onCancel,
+}: {
+  idBase: string;
+  team: Person[];
+  viewerId: string;
+  initial: TaskValues;
+  submitLabel: string;
+  pendingLabel: string;
+  pending: boolean;
+  onSubmit: (v: { title: FormDataEntryValue | null; dueOn: FormDataEntryValue | null; dueTime: string | null; assignedTo: FormDataEntryValue | null }) => void;
+  onCancel: () => void;
+}) {
+  const [due, setDue] = useState(initial.dueOn);
+  const [time, setTime] = useState(initial.dueTime);
+  const today = todayIn(TZ);
+  return (
+    <form
       className="@container flex flex-col gap-3 rounded-xl border p-3"
       onKeyDown={(e) => {
         // Not an Escape that closed the "For" menu (drawn elsewhere in the page; it already handled it).
         if (e.key !== "Escape" || e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;
         e.preventDefault();
-        close();
+        onCancel();
       }}
       // onSubmit, not action: a form action empties the fields even when the save fails.
       onSubmit={(e) => {
         e.preventDefault();
         const form = new FormData(e.currentTarget);
-        run(() => addTask({ id, title: form.get("title"), dueOn: form.get("dueOn"), dueTime: due ? time || null : null, assignedTo: choiceValue(form.get("assignedTo")) }), {
-          onOk: () => {
-            setRound((n) => n + 1);
-            close();
-          },
-        });
+        onSubmit({ title: form.get("title"), dueOn: form.get("dueOn"), dueTime: due ? time || null : null, assignedTo: choiceValue(form.get("assignedTo")) });
       }}
     >
-      <label className="flex flex-col gap-1.5 text-sm font-medium" htmlFor={`new-task-${id}`}>
+      <label className="flex flex-col gap-1.5 text-sm font-medium" htmlFor={`${idBase}-title`}>
         What needs doing
-        <Input id={`new-task-${id}`} name="title" required maxLength={200} autoFocus placeholder="Call back about the 90% plan" />
+        <Input id={`${idBase}-title`} name="title" required maxLength={200} autoFocus defaultValue={initial.title} placeholder="Call back about the 90% plan" />
       </label>
       <div className="grid gap-3 @[26rem]:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-1.5">
-          <label htmlFor={`due-${id}`} className="text-sm font-medium">
+          <label htmlFor={`${idBase}-due`} className="text-sm font-medium">
             Due
           </label>
           <Input
-            id={`due-${id}`}
+            id={`${idBase}-due`}
             name="dueOn"
             type="date"
             value={due}
             onChange={(e) => setDue(e.target.value)}
-            aria-describedby={due ? `due-words-${id}` : undefined}
+            aria-describedby={due ? `${idBase}-due-words` : undefined}
             className="h-9 w-full min-w-0"
           />
           {/* The day in words (the field itself shows the browser's own date order). */}
           {/^\d{4}-\d{2}-\d{2}$/.test(due) && (
-            <p id={`due-words-${id}`} className="text-xs text-muted-foreground">
+            <p id={`${idBase}-due-words`} className="text-xs text-muted-foreground">
               {dayInWords(due, today)}
             </p>
           )}
@@ -216,41 +429,48 @@ function AddTask({ id, team, viewerId }: { id: string; team: Person[]; viewerId:
           {/* A time is optional, and only with a day (New York time). */}
           {due && (
             <div className="mt-1 flex items-center gap-2">
-              <label htmlFor={`due-time-${id}`} className="shrink-0 text-sm text-muted-foreground">
+              <label htmlFor={`${idBase}-time`} className="shrink-0 text-sm text-muted-foreground">
                 At
               </label>
               <Input
-                id={`due-time-${id}`}
+                id={`${idBase}-time`}
                 type="time"
                 step={900}
                 value={time}
                 onChange={(e) => setTime(e.target.value)}
-                aria-describedby={`due-time-hint-${id}`}
+                aria-describedby={`${idBase}-time-hint`}
                 className="h-9 w-36 min-w-0"
               />
-              <span id={`due-time-hint-${id}`} className="text-xs text-muted-foreground">
+              <span id={`${idBase}-time-hint`} className="text-xs text-muted-foreground">
                 optional
               </span>
             </div>
           )}
         </div>
         <div className="flex min-w-0 flex-col gap-1.5">
-          <label htmlFor={`for-${id}`} className="text-sm font-medium">
+          <label htmlFor={`${idBase}-for`} className="text-sm font-medium">
             For
           </label>
           <ChoiceSelect
-            id={`for-${id}`}
+            id={`${idBase}-for`}
             name="assignedTo"
-            defaultValue={team.some((t) => t.id === viewerId) ? viewerId : ""}
-            choices={[{ value: "", label: "Anyone" }, ...team.map((t) => ({ value: t.id, label: t.id === viewerId ? `${t.name} (you)` : t.name }))]}
+            defaultValue={initial.assignedTo}
+            choices={[
+              { value: "", label: "Anyone" },
+              ...team.map((t) => ({ value: t.id, label: t.id === viewerId ? `${t.name} (you)` : t.name })),
+              // For someone no longer on the team: kept as a choice, so saving other changes doesn't take it off.
+              ...(initial.assignedTo && initial.assignedName && !team.some((t) => t.id === initial.assignedTo)
+                ? [{ value: initial.assignedTo, label: initial.assignedName }]
+                : []),
+            ]}
           />
         </div>
       </div>
       <div className="flex gap-2">
         <Button type="submit" disabled={pending}>
-          {pending ? "Adding…" : "Add task"}
+          {pending ? pendingLabel : submitLabel}
         </Button>
-        <Button type="button" variant="outline" onClick={close}>
+        <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
       </div>

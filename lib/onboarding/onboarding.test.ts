@@ -234,6 +234,22 @@ describe("set-ups", () => {
     ]);
   });
 
+  it("their own email opted out: nothing is sent to it, and the team is told to let them know", async () => {
+    const { personId, onboardingId } = await sendWelcome();
+    await db.query("insert into spiral.suppressions (channel, address, reason) values ('email', 'jane.personal@example.com', 'unsubscribed')");
+    expect(await approveOnboarding(db, onboardingId, { googleEmail: "janeroe@spiralny.com" }, ME, "spiralny.com")).toEqual({ ok: true });
+    expect(await runOnboardings(deps(fakeGoogle(), fakeWordPress()))).toEqual({ claimed: 1, done: 1, failed: 0 });
+    // The signature still goes to their new address; nothing to the opted-out one.
+    expect(await db.query("select to_address, subject from spiral.messages where channel = 'email' order by created_at")).toEqual([
+      { to_address: "janeroe@spiralny.com", subject: "Your SPiRALNY signature" },
+      { to_address: "info@spiralny.com", subject: "New website profile: Jane Roe" },
+    ]);
+    const [o] = await db.query<{ steps: { emails: { note: string } } }>("select steps from spiral.onboardings");
+    expect(o.steps.emails.note).toBe("jane.personal@example.com is opted out of email (unsubscribed), so Spiral OS didn't send where to sign in: tell them yourself.");
+    const alerts = await db.query<{ body_text: string }>("select body_text from spiral.messages where purpose = 'alert' and person_id = $1 order by created_at", [personId]);
+    expect(alerts.at(-1)?.body_text).toContain("Jane Roe is set up, but jane.personal@example.com is opted out of email");
+  });
+
   it("a reply lost while creating: the retry finds the account it made and carries on", async () => {
     const g = fakeGoogle();
     const wp = fakeWordPress();

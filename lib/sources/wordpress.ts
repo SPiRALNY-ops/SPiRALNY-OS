@@ -33,17 +33,20 @@ export function wordpress(fetchFn: Fetch, cfg: WordPressConfig) {
       const list = await requestJson<WordPressUser[]>(fetchFn, `${site}/wp-json/wp/v2/users?search=${encodeURIComponent(email)}&context=edit&per_page=100`, {
         service: SERVICE,
         headers,
+        redirects: "refuse",
       });
+      if (!Array.isArray(list)) throw new Error(`${SERVICE} didn't answer with a list of logins.`);
       return list.find((u) => u.email?.toLowerCase() === email.toLowerCase()) ?? null;
     },
 
     /** Creates the login; "exists" when the username or email is already used. */
     async createUser(u: { username: string; email: string; firstName: string; lastName: string; role: string }): Promise<WordPressUser | "exists"> {
       try {
-        return await requestJson<WordPressUser>(fetchFn, `${site}/wp-json/wp/v2/users`, {
+        const made = await requestJson<WordPressUser>(fetchFn, `${site}/wp-json/wp/v2/users`, {
           service: SERVICE,
           method: "POST",
           headers,
+          redirects: "refuse",
           json: {
             username: u.username,
             email: u.email,
@@ -55,6 +58,9 @@ export function wordpress(fetchFn: Fetch, cfg: WordPressConfig) {
           },
           retries: 0,
         });
+        // Only a login WordPress just made has a number; anything else (a list, a page) is not one.
+        if (Array.isArray(made) || typeof made?.id !== "number") throw new Error(`${SERVICE} didn't say it made the login.`);
+        return made;
       } catch (error) {
         if (error instanceof HttpError && /"code"\s*:\s*"existing_user_(login|email)"/.test(error.body)) return "exists";
         // WP_REST_Users_Controller::check_role_update: a role the site doesn't have, or may not give.

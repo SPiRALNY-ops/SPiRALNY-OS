@@ -65,7 +65,7 @@ export function UserButton({ name, detail, initials }: { name: string; detail: s
           <DropdownMenuItem asChild>
             <Link href="/settings/you">
               <Settings2 aria-hidden />
-              Your alerts and signature
+              Alerts and signature
             </Link>
           </DropdownMenuItem>
           <DropdownMenuSeparator />

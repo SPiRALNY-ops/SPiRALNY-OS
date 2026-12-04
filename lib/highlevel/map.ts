@@ -178,7 +178,8 @@ export function mergeFacts(a: Facts, b: Facts): Facts {
   const out: Facts = {
     ...(forms.length ? { forms } : {}),
     ...(a.welcome || b.welcome ? { welcome: true } : {}),
-    ...(a.opp || b.opp ? { opp: !a.opp ? b.opp : !b.opp ? a.opp : a.opp.at >= b.opp.at ? a.opp : b.opp } : {}),
+    // The newer opportunity; on a tie, the one just read (b), which may say it was won since.
+    ...(a.opp || b.opp ? { opp: !a.opp ? b.opp : !b.opp ? a.opp : a.opp.at > b.opp.at ? a.opp : b.opp } : {}),
   };
   const set = (k: "met" | "appt" | "booked" | "lastOut" | "tried" | "lastIn" | "lastMail", v?: string) => v && (out[k] = v);
   set("met", max(a.met, b.met));

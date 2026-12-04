@@ -299,6 +299,37 @@ function TextFields({ s, set, ctx }: { s: Extract<Step, { type: "text" }>; set: 
   );
 }
 
+/**
+ * A whole number typed in place: the box keeps exactly what's typed (empty, or on the way to "15"),
+ * and the step changes only when it reads as a number in range, so clearing it never saves 1 first.
+ */
+function AmountInput({ value, min, max, onCommit, ...props }: { value: number; min: number; max: number; onCommit: (n: number) => void } & Omit<React.ComponentProps<typeof Input>, "value" | "onChange" | "min" | "max" | "type">) {
+  const [text, setText] = useState(String(value));
+  const [shown, setShown] = useState(value);
+  if (shown !== value) {
+    // Changed from outside (Undo, another control): show the new number.
+    setShown(value);
+    if (Number(text) !== value) setText(String(value));
+  }
+  return (
+    <Input
+      {...props}
+      type="number"
+      inputMode="numeric"
+      min={min}
+      max={max}
+      value={text}
+      onChange={(e) => {
+        const t = e.target.value;
+        setText(t);
+        const n = Number(t);
+        if (t.trim() !== "" && Number.isInteger(n) && n >= min && n <= max) onCommit(n);
+      }}
+      onBlur={() => setText(String(value))}
+    />
+  );
+}
+
 type WaitMode = "for" | "until" | "days_then";
 type Unit = "minutes" | "hours" | "days";
 
@@ -337,7 +368,14 @@ function WaitFields({ s, onChange }: { s: Extract<Step, { type: "wait" }>; onCha
             <label htmlFor={`amount-${s.id}`} className={label}>
               How long
             </label>
-            <Input id={`amount-${s.id}`} type="number" min={1} max={366} value={mode === "days_then" ? (s.days ?? 1) : amount} onChange={(e) => put(mode, Number(e.target.value) || 1, mode === "days_then" ? "days" : unit, s.at)} className="w-24" />
+            <AmountInput
+              id={`amount-${s.id}`}
+              min={1}
+              max={366}
+              value={mode === "days_then" ? (s.days ?? 1) : amount}
+              onCommit={(n) => put(mode, n, mode === "days_then" ? "days" : unit, s.at)}
+              className="w-24"
+            />
           </div>
           {mode === "for" ? (
             <select aria-label="Minutes, hours or days" value={unit} onChange={(e) => put("for", amount, e.target.value as Unit, undefined)} className={cn(select, "w-auto")}>
@@ -366,8 +404,13 @@ function WaitFields({ s, onChange }: { s: Extract<Step, { type: "wait" }>; onCha
 
 function MeetingWait({ s, set }: { s: Extract<Step, { type: "before_appointment" }>; set: (p: Partial<Step>) => void }) {
   const abs = Math.abs(s.minutes);
-  const unit: Unit = abs && abs % 1440 === 0 ? "days" : abs && abs % 60 === 0 ? "hours" : "minutes";
-  const per = unit === "days" ? 1440 : unit === "hours" ? 60 : 1;
+  const derived: Unit = abs && abs % 1440 === 0 ? "days" : abs && abs % 60 === 0 ? "hours" : "minutes";
+  // The unit chosen stays while the number changes (0 hours is still hours), unless the minutes
+  // can't be said in it.
+  const [chosen, setChosen] = useState<Unit>(derived);
+  const perOf = (u: Unit) => (u === "days" ? 1440 : u === "hours" ? 60 : 1);
+  const unit: Unit = abs % perOf(chosen) === 0 ? chosen : derived;
+  const per = perOf(unit);
   const amount = abs / per;
   const after = s.minutes < 0;
   const put = (a: number, u: Unit, isAfter: boolean) => set({ minutes: Math.round(a * (u === "days" ? 1440 : u === "hours" ? 60 : 1)) * (isAfter ? -1 : 1) });
@@ -375,8 +418,16 @@ function MeetingWait({ s, set }: { s: Extract<Step, { type: "before_appointment"
     <div className="flex flex-col gap-1.5">
       <p className={label}>Wait until</p>
       <div className="flex flex-wrap items-center gap-2">
-        <Input aria-label="How long" type="number" min={0} max={10080} value={amount} onChange={(e) => put(Math.max(0, Number(e.target.value) || 0), unit, after)} className="w-24" />
-        <select aria-label="Minutes, hours or days" value={unit} onChange={(e) => put(amount, e.target.value as Unit, after)} className={cn(select, "w-auto")}>
+        <AmountInput aria-label="How long" min={0} max={10080} value={amount} onCommit={(n) => put(n, unit, after)} className="w-24" />
+        <select
+          aria-label="Minutes, hours or days"
+          value={unit}
+          onChange={(e) => {
+            setChosen(e.target.value as Unit);
+            put(amount, e.target.value as Unit, after);
+          }}
+          className={cn(select, "w-auto")}
+        >
           <option value="minutes">minutes</option>
           <option value="hours">hours</option>
           <option value="days">days</option>

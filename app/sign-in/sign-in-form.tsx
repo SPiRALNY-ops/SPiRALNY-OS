@@ -27,7 +27,7 @@ export function SignInForm({ localDev }: { localDev: boolean }) {
       )}
       <div className="grid gap-1.5">
         <Label htmlFor="email">Email</Label>
-        <Input id="email" name="email" type="email" autoComplete="email" required />
+        <Input id="email" name="email" type="email" autoComplete="email" required defaultValue={state.email} />
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor="password">Password</Label>

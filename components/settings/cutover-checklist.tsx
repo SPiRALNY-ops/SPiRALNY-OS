@@ -21,7 +21,7 @@ export function CutoverChecklist({ stages, sideBySide: sbs, canTick, lastMarketi
   const done = all.filter((i) => i.done).length;
   return (
     <div className="flex flex-col gap-6">
-      <section aria-label="How far along" className="hero-band rounded-2xl bg-[#252526] p-5 text-sidebar-foreground shadow-sm ring-1 ring-white/5 sm:p-7">
+      <section aria-label="How far along" className="hero-band rounded-2xl bg-[#252526] p-5 text-sidebar-foreground shadow-sm ring-1 ring-white/5 sm:p-7 dark:bg-[#323234] dark:ring-white/15">
         <p className="text-sm font-semibold">How far along</p>
         <p className="mt-1 text-5xl font-bold tracking-tight">
           {done} <span className="text-2xl font-semibold">of {all.length} steps done</span>

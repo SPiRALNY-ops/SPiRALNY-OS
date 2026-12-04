@@ -26,6 +26,12 @@ export type RequestOptions = {
   form?: Record<string, string>;
   retries?: number;
   timeoutMs?: number;
+  /**
+   * "refuse": a redirect is an error, never followed. fetch turns a redirected POST into a GET (and
+   * drops the Authorization header on another host), so a moved address could answer a different
+   * question than the one asked: a create could come back as a list and look like it worked.
+   */
+  redirects?: "follow" | "refuse";
   /** Test hook: how long to wait before retry n (ms). */
   backoffMs?: (attempt: number, retryAfter: number | null) => number;
 };
@@ -48,11 +54,15 @@ export async function requestJson<T>(fetchFn: Fetch, url: string, opts: RequestO
   for (let attempt = 0; ; attempt++) {
     let res: Response;
     try {
-      res = await fetchFn(url, { method, headers, body, signal: AbortSignal.timeout(timeoutMs) });
+      res = await fetchFn(url, { method, headers, body, signal: AbortSignal.timeout(timeoutMs), redirect: opts.redirects === "refuse" ? "manual" : "follow" });
     } catch (error) {
       if (attempt >= retries) throw new Error(`${service} could not be reached: ${(error as Error).message}`);
       await sleep(backoffMs(attempt, null));
       continue;
+    }
+    if (opts.redirects === "refuse" && (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400))) {
+      const to = res.headers.get("location");
+      throw new HttpError(service, res.status, `It answered with a redirect${to ? ` to ${to}` : ""}: use the address it ends at.`);
     }
     if (res.ok) {
       const text = await res.text();

@@ -24,6 +24,7 @@ import {
 } from "@/lib/leads/types";
 import { selectClass } from "../add-lead-dialog";
 import { useLeadAction } from "../use-lead-action";
+import { cn } from "@/lib/utils";
 import { useInlineEdit } from "./inline-edit";
 
 type Choice = { value: string; label: string };
@@ -55,51 +56,25 @@ export function DetailsPanel({
   fields?: LeadField[];
 }) {
   const c = rec.card;
-  const [problem, setProblem] = useState<{ error: string; id?: string } | null>(
-    null,
-  );
   // Fields with nothing in them wait behind "Show empty fields", so what's known reads at a glance.
   const [showEmpty, setShowEmpty] = useState(false);
   const filled = fields.filter((f) => f.value);
   const empty = fields.filter((f) => !f.value);
   return (
     <div className="@container flex flex-col divide-y">
-      {problem && (
-        <p role="alert" className="px-4 py-3 text-sm text-bad">
-          {problem.error}{" "}
-          {problem.id && (
-            <Link href={`/leads/${problem.id}`} className="inline-flex min-h-6 items-center font-semibold underline underline-offset-4">
-              Open them
-            </Link>
-          )}
-        </p>
-      )}
       <Group title="Contact" id={`contact-${c.id}`}>
-        <Editable id={c.id} field="full_name" label="Name" value={c.name === "No name yet" ? "" : c.name} onProblem={setProblem} />
+        <Editable id={c.id} field="full_name" label="Name" value={c.name === "No name yet" ? "" : c.name} show={atBreak} />
         <Editable
           id={c.id}
           field="email"
           label="Email"
           value={c.email ?? ""}
           type="email"
-          onProblem={setProblem}
-          show={(v) => {
-            // A long address breaks before the "@" rather than mid-word.
-            const at = v.lastIndexOf("@");
-            return (
-              <a href={`mailto:${v}`} className="underline-offset-4 [overflow-wrap:anywhere] hover:underline">
-                {at > 0 ? (
-                  <>
-                    {v.slice(0, at)}
-                    <wbr />
-                    {v.slice(at)}
-                  </>
-                ) : (
-                  v
-                )}
-              </a>
-            );
-          }}
+          show={(v) => (
+            <a href={`mailto:${v}`} className="underline-offset-4 hover:underline">
+              {atBreak(v)}
+            </a>
+          )}
         />
         <Editable
           id={c.id}
@@ -107,7 +82,6 @@ export function DetailsPanel({
           label="Phone"
           value={c.phone ?? ""}
           type="tel"
-          onProblem={setProblem}
           show={(v) => (
             <a href={`tel:${v.length === 10 ? `+1${v}` : v}`} className="underline-offset-4 hover:underline">
               {formatPhone(v)}
@@ -118,15 +92,14 @@ export function DetailsPanel({
         {reach && c.phone && <OptOutRow id={c.id} channel="sms" info={reach.sms} canLift={canLift} />}
       </Group>
       <Group title="Details" id={`details-${c.id}`}>
-        <Editable id={c.id} field="plan" label="Plan" value={c.plan ?? ""} onProblem={setProblem} />
-        <Editable id={c.id} field="state" label="State" value={c.state ?? ""} onProblem={setProblem} />
-        <Editable id={c.id} field="license_number" label="License" value={rec.licenseNumber ?? ""} onProblem={setProblem} />
+        <Editable id={c.id} field="plan" label="Plan" value={c.plan ?? ""} />
+        <Editable id={c.id} field="state" label="State" value={c.state ?? ""} />
+        <Editable id={c.id} field="license_number" label="License" value={rec.licenseNumber ?? ""} />
         <Editable
           id={c.id}
           field="source"
           label="Source"
           value={c.source}
-          onProblem={setProblem}
           show={(v) => (
             <>
               {sourceLabel(v)}
@@ -188,12 +161,32 @@ export function Row({ label, children, action, edit }: { label: string; children
         <span className="min-w-0 flex-1 pt-1 leading-5 break-words">{children}</span>
         {action}
         {edit && (
-          <span className="shrink-0 [@media(hover:hover)]:absolute [@media(hover:hover)]:top-1 [@media(hover:hover)]:right-2 [@media(hover:hover)]:rounded-full [@media(hover:hover)]:bg-card">
+          // With a mouse the pencil floats over the row's edge (values keep their width); its disc is
+          // drawn only while the row is hovered or focused, so it never hides letters at rest.
+          <span className="shrink-0 transition-opacity [@media(hover:hover)]:absolute [@media(hover:hover)]:top-1 [@media(hover:hover)]:right-2 [@media(hover:hover)]:rounded-full [@media(hover:hover)]:bg-card [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
             {edit}
           </span>
         )}
       </dd>
     </div>
+  );
+}
+
+/** A long address (or a name that is one) breaks before the "@" rather than mid-word. */
+function atBreak(v: string): React.ReactNode {
+  const at = v.lastIndexOf("@");
+  return (
+    <span className="[overflow-wrap:anywhere]">
+      {at > 0 ? (
+        <>
+          {v.slice(0, at)}
+          <wbr />
+          {v.slice(at)}
+        </>
+      ) : (
+        v
+      )}
+    </span>
   );
 }
 
@@ -226,7 +219,6 @@ function Editable({
   value,
   type = "text",
   show,
-  onProblem,
 }: {
   id: string;
   field: EditableField;
@@ -234,15 +226,17 @@ function Editable({
   value: string;
   type?: "text" | "email" | "tel";
   show?: (v: string) => React.ReactNode;
-  onProblem: (p: { error: string; id?: string } | null) => void;
 }) {
-  const { editing, open, close, formProps, triggerRef } = useInlineEdit(`${id}:${field}`);
+  const { editing, open, close, saving, formProps, triggerRef } = useInlineEdit(`${id}:${field}`);
   const { pending, run } = useLeadAction();
+  // Said under the field itself, in words (what was typed stays, to be put right).
+  const [problem, setProblem] = useState<{ error: string; id?: string } | null>(null);
   const options = choices[field];
   const inputId = `${field}-${id}`;
+  const problemId = `${inputId}-problem`;
   const shown = options ? options.find((o) => o.value === value)?.label : value;
   const save = (next: unknown) => {
-    onProblem(null);
+    setProblem(null);
     run(() => updateField({ id, field, value: next }), {
       onOk: () => {
         close(false);
@@ -252,13 +246,13 @@ function Editable({
             action: { label: "Undo", onClick: () => run(() => updateField({ id, field, value })) },
           });
       },
-      onError: (r) => onProblem({ error: r.error, id: r.code === "exists" ? r.id : undefined }),
+      onError: (r) => setProblem({ error: r.error, id: r.code === "exists" ? r.id : undefined }),
     });
   };
 
   if (!editing) {
     return (
-      <Row label={label} edit={<EditButton ref={triggerRef} label={label} onClick={open} />}>
+      <Row label={label} edit={<EditButton ref={triggerRef} label={label} onClick={() => (setProblem(null), open())} />}>
         {value ? (
           show ? (
             show(value)
@@ -275,12 +269,29 @@ function Editable({
     <div className="px-4 py-2.5">
       <dt className="sr-only">{label}</dt>
       <dd>
-        <form {...formProps} className="flex flex-col gap-2" action={(form) => save(form.get("value"))}>
+        <form
+          {...formProps}
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save(new FormData(e.currentTarget).get("value"));
+          }}
+        >
           <label htmlFor={inputId} className="text-xs text-muted-foreground">
             {label}
           </label>
           {options ? (
-            <select id={inputId} name="value" defaultValue={value} className={selectClass} autoFocus disabled={pending} onChange={(e) => save(e.target.value)}>
+            <select
+              id={inputId}
+              name="value"
+              defaultValue={value}
+              className={selectClass}
+              autoFocus
+              onChange={(e) => {
+                saving();
+                save(e.target.value);
+              }}
+            >
               {options.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -292,6 +303,8 @@ function Editable({
               id={inputId}
               name="value"
               type={type}
+              aria-invalid={problem ? true : undefined}
+              aria-describedby={problem ? problemId : undefined}
               defaultValue={
                 type === "tel" && value ? formatPhone(value) : value
               }
@@ -299,13 +312,23 @@ function Editable({
               className="h-9"
             />
           )}
+          {problem && (
+            <p id={problemId} role="alert" className="text-sm text-bad">
+              {problem.error}{" "}
+              {problem.id && (
+                <Link href={`/leads/${problem.id}`} className="inline-flex min-h-6 items-center font-semibold underline underline-offset-4">
+                  Open their lead
+                </Link>
+              )}
+            </p>
+          )}
           <div className="flex shrink-0 gap-2">
             {!options && (
               <Button type="submit" size="sm" disabled={pending}>
                 Save
               </Button>
             )}
-            <Button type="button" size="sm" variant="outline" onClick={() => close()}>
+            <Button type="button" size="sm" variant="outline" onClick={() => (setProblem(null), close())}>
               Cancel
             </Button>
           </div>
@@ -334,23 +357,25 @@ function OptOutRow({ id, channel, info, canLift }: { id: string; channel: "email
     <Row
       label={channel === "email" ? "Emails" : "Texts"}
       action={
-        !out ? (
+        !out && (
           <button type="button" disabled={pending} onClick={() => set(true)} className={link}>
             Stop {what}
-          </button>
-        ) : out.reason === "stop" || !canLift || asking ? null : (
-          <button type="button" disabled={pending} onClick={() => (theirChoice ? setAsking(true) : set(false))} className={link}>
-            Allow {what} again
           </button>
         )
       }
     >
       {out ? (
         <>
-          <span>
-            Stopped {out.since === "Today" || out.since === "Yesterday" ? out.since.toLowerCase() : `on ${out.since}`}
+          {/* The status, then (on its own line, so a narrow column doesn't squeeze it) the way back. */}
+          <span className="block">
+            Stopped {out.since === "Today" || out.since === "Yesterday" ? out.since.toLowerCase() : out.since.replace(/^[A-Z][a-z]{2}, /, "")}
             <span className="text-muted-foreground"> ({out.label})</span>
           </span>
+          {out.reason !== "stop" && canLift && !asking && (
+            <button type="button" disabled={pending} onClick={() => (theirChoice ? setAsking(true) : set(false))} className={cn(link, "mt-0.5")}>
+              Allow {what} again
+            </button>
+          )}
           {asking && (
             <span role="group" aria-label={`Allow ${what} again`} className="mt-2 flex flex-col gap-2 rounded-lg border bg-muted/40 p-2.5 text-[13px]">
               <span>They {out.label} themselves. Allow {what} again only if they&apos;ve asked to hear from Spiral NY.</span>

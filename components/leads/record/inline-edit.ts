@@ -7,6 +7,7 @@ import { holdRefresh } from "../use-lead-action";
  * Editing a value in place on a lead's page, the way the team edits all day: Escape cancels (focus
  * goes back to the pencil), and only one editor is open at a time: opening another saves this one
  * if it was changed, else just closes it. While one is open the page doesn't auto-refresh under it.
+ * Forms using it submit through onSubmit (never `action`), so a save that fails keeps what was typed.
  */
 const listeners = new Set<(key: string) => void>();
 
@@ -42,10 +43,15 @@ export function useInlineEdit(key: string) {
     setEditing(false);
     if (refocus) requestAnimationFrame(() => triggerRef.current?.focus());
   };
+  /** A choice from a list is saving as it was picked: opening another editor needn't send it again. */
+  const saving = () => {
+    dirty.current = false;
+  };
   const formProps = {
     ref: formRef,
     onKeyDown: (e: React.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      // Not an Escape a menu inside already handled (a menu is drawn elsewhere in the page).
+      if (e.key !== "Escape" || e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;
       e.preventDefault();
       e.stopPropagation();
       close();
@@ -54,5 +60,5 @@ export function useInlineEdit(key: string) {
       dirty.current = true;
     },
   };
-  return { editing, open, close, formProps, triggerRef };
+  return { editing, open, close, saving, formProps, triggerRef };
 }

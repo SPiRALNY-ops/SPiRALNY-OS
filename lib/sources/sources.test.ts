@@ -12,6 +12,7 @@ import { SPIRAL_FORMS, normalizePhone, notificationMessage, parseAmountCents, pa
 import { ABANDONED_HTML, COMPLETE_TEXT, LEAD_SHEET_TABS_FIXTURE } from "@/test/fixtures";
 import { normalizePlan, parseLeadSheetTab, parseSheetDate, sourceFromHowFound, sourceFromSignupNote, tabRule } from "./lead-sheet";
 import { readTabs } from "./sheets";
+import { wordpress } from "./wordpress";
 import { pickSpiralSite } from "./gsc";
 
 type Call = { url: string; method: string; body: string | undefined; headers: Record<string, string> };
@@ -445,5 +446,26 @@ describe("Search Console property", () => {
     expect(pickSpiralSite([site("https://spiralny.com/"), site("sc-domain:spiralny.com")])).toBe("sc-domain:spiralny.com");
     expect(pickSpiralSite([site("http://spiralny.com/"), site("https://spiralny.com/")])).toBe("https://spiralny.com/");
     expect(pickSpiralSite([site("sc-domain:spiralny.com", "SITE_UNVERIFIED_USER"), site("sc-domain:other.com")])).toBeNull();
+  });
+});
+
+describe("WordPress logins", () => {
+  const cfg = { siteUrl: "https://spiralny.com", username: "ops", appPassword: "abcd efgh" };
+  it("never follows a redirect: a moved address could turn the create into a list", async () => {
+    const seen: RequestInit[] = [];
+    const fetchFn = (async (_url: string, init: RequestInit) => {
+      seen.push(init);
+      return new Response(null, { status: 301, headers: { location: "https://www.spiralny.com/wp-json/wp/v2/users" } });
+    }) as unknown as Fetch;
+    const wp = wordpress(fetchFn, cfg);
+    await expect(wp.createUser({ username: "jane", email: "jane@example.com", firstName: "Jane", lastName: "Roe", role: "agent" })).rejects.toThrow(/redirect to https:\/\/www\.spiralny\.com/);
+    expect(seen[0].redirect).toBe("manual");
+    await expect(wp.findByEmail("jane@example.com")).rejects.toThrow(/redirect/);
+  });
+  it("only counts a login WordPress says it made", async () => {
+    const fetchFn = (async () => new Response("[]", { status: 200 })) as unknown as Fetch;
+    await expect(wordpress(fetchFn, cfg).createUser({ username: "jane", email: "jane@example.com", firstName: "Jane", lastName: "Roe", role: "agent" })).rejects.toThrow(/didn't say it made/);
+    const ok = (async () => new Response(JSON.stringify({ id: 42 }), { status: 201 })) as unknown as Fetch;
+    expect(await wordpress(ok, cfg).createUser({ username: "jane", email: "jane@example.com", firstName: "Jane", lastName: "Roe", role: "agent" })).toEqual({ id: 42 });
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Braces, Mail, MessageSquareText, Plus } from "lucide-react";
+import { Mail, MessageSquareText, Plus, TextCursorInput } from "lucide-react";
 import { toast } from "sonner";
 import { deleteTemplate, saveTemplate } from "@/app/(os)/settings/actions";
 import { selectClass } from "@/components/leads/add-lead-dialog";
@@ -51,7 +51,8 @@ export function TemplatesSection({ templates }: { templates: TemplateRow[] }) {
         )
       }
     >
-      {editing && <Editor draft={editing} onDone={() => setEditing(null)} />}
+      {/* Keyed: choosing another template while one is open shows that one's words, not the first's. */}
+      {editing && <Editor key={editing.id ?? `new-${editing.channel}`} draft={editing} onDone={() => setEditing(null)} />}
       {templates.length === 0 && !editing ? (
         <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No templates yet. Make one for a text or email the team sends often; it shows up under Templates when writing to a lead.</p>
       ) : (
@@ -161,7 +162,7 @@ function Editor({ draft, onDone }: { draft: Draft; onDone: () => void }) {
             <Popover>
               <PopoverTrigger asChild>
                 <Button type="button" variant="outline" size="sm">
-                  <Braces aria-hidden />
+                  <TextCursorInput aria-hidden />
                   Insert a field
                 </Button>
               </PopoverTrigger>

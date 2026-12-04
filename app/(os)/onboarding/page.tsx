@@ -16,7 +16,7 @@ export const metadata: Metadata = { title: "Onboarding" };
 /** New agents: their sent Welcome forms waiting for the team's yes, then their accounts being set up. */
 export default function OnboardingPage() {
   return (
-    <div className="w-full max-w-[1760px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <PageHeader
         className="mb-6"
         title="Onboarding"

@@ -56,10 +56,11 @@ describe("the conversation", () => {
     expect(live("out", "calling_them")).toBe("Calling them…");
     expect(live("in", "ringing")).toBe("Ringing the team…");
     expect(live("in", "voicemail")).toBe("Leaving a voicemail…");
-    expect(live("out", "ended")).toBe("Call");
+    expect(live("out", "ended")).toBe("Outgoing call");
+    expect(callLabel({ direction: "in", call: { seconds: 95, result: null } })).toBe("Incoming call, 1 min 35 s");
     expect(callLabel({ direction: "in", call: { seconds: 0, result: "voicemail", state: "voicemail" } })).toBe("Missed call, went to voicemail");
     expect(call("out", "failed")).toBe("Call didn't go through");
     expect(call("in", "canceled")).toBe("Missed call (they hung up)");
-    expect(call("out", null, 30)).toBe("Call, 30 s");
+    expect(call("out", null, 30)).toBe("Outgoing call, 30 s");
   });
 });

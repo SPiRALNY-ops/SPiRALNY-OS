@@ -109,34 +109,35 @@ export function startScheduler(): void {
   const checkOnboarding = async () => {
     if (onboardingBusy) return;
     onboardingBusy = true;
-    try {
-      await callSelf("/api/cron/onboarding", 120_000);
-      await callSelf("/api/cron/calendar", 120_000);
-      await callSelf("/api/cron/calls", 120_000);
-    } catch {
-      // Tried again in a minute; the routes log real failures themselves.
-    } finally {
-      onboardingBusy = false;
-    }
+    // Each on its own: one failing never skips the others. Tried again in a minute; the routes log
+    // real failures themselves.
+    for (const path of ["/api/cron/onboarding", "/api/cron/calendar", "/api/cron/calls"] as const)
+      await callSelf(path, 120_000).catch(() => undefined);
+    onboardingBusy = false;
   };
 
-  const boot = async (attempt = 1): Promise<void> => {
+  // Analytics' cache is warmed first after a start, then its syncs begin; sending, reading mail,
+  // automations, HighLevel, onboarding, the calendar and calls never wait for that warm-up.
+  const warm = async (attempt = 1): Promise<void> => {
     try {
       const res = await callSelf("/api/cron/warm");
       if (!res?.ok) throw new Error(`HTTP ${res?.status}`);
       log(`cache warmed: ${JSON.stringify(await res.json())}`);
     } catch (error) {
       // The server may not be listening yet right after start; try again shortly.
-      if (attempt < 10) return void setTimeout(() => void boot(attempt + 1), 3000);
+      if (attempt < 10) return void setTimeout(() => void warm(attempt + 1), 3000);
       log(`warm-up gave up: ${error instanceof Error ? error.message : String(error)}`);
     }
     await checkDue();
     setInterval(() => void checkDue(), CHECK_EVERY_MS).unref();
+  };
+  const boot = () => {
+    void warm();
     setInterval(() => void checkForms(), FORMS_EVERY_MS).unref();
     setInterval(() => void checkMessages(), MESSAGES_EVERY_MS).unref();
     setInterval(() => void checkHighLevel(), HIGHLEVEL_EVERY_MS).unref();
     setInterval(() => void checkAutomations(), AUTOMATIONS_EVERY_MS).unref();
     setInterval(() => void checkOnboarding(), ONBOARDING_EVERY_MS).unref();
   };
-  setTimeout(() => void boot(), 1500).unref();
+  setTimeout(boot, 1500).unref();
 }

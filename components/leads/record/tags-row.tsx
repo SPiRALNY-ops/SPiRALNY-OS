@@ -4,8 +4,9 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { Plus, X } from "lucide-react";
 import { addLeadTag, removeLeadTag } from "@/app/(os)/leads/message-actions";
-import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import type { TagChoice } from "@/lib/leads/types";
+import { TagPicker } from "../tag-picker";
 import { useLeadAction } from "../use-lead-action";
 
 type Tag = { id: string; name: string };
@@ -17,23 +18,16 @@ const SHOWN = 2;
  * The lead's tags (as in HighLevel: "100% benefits", "referral agent"), added and removed in place.
  * `collapse` (the header): below 2xl only the first two show, then "+N" shows the rest.
  */
-export function TagsRow({ personId, tags, choices, collapse = false }: { personId: string; tags: Tag[]; choices: (Tag & { people: number })[]; collapse?: boolean }) {
+export function TagsRow({ personId, tags, choices, collapse = false }: { personId: string; tags: Tag[]; choices: TagChoice[]; collapse?: boolean }) {
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
   const hiding = collapse && !all && tags.length > SHOWN;
-  const [text, setText] = useState("");
   const { pending, run } = useLeadAction();
   const have = new Set(tags.map((t) => t.id));
-  const q = text.trim().toLowerCase();
-  const suggestions = choices.filter((c) => !have.has(c.id) && (!q || c.name.toLowerCase().includes(q))).slice(0, 8);
-  const exact = choices.some((c) => c.name.toLowerCase() === q);
 
   const add = (name: string) =>
     run(() => addLeadTag({ id: personId, name }), {
-      onOk: () => {
-        setText("");
-        setOpen(false);
-      },
+      onOk: () => setOpen(false),
     });
 
   return (
@@ -75,46 +69,8 @@ export function TagsRow({ personId, tags, choices, collapse = false }: { personI
             {tags.length ? "Tag" : "Add a tag"}
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-64">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (q) add(text);
-            }}
-            className="flex flex-col gap-2"
-          >
-            <label htmlFor={`tag-${personId}`} className="text-xs font-semibold">
-              Tag
-            </label>
-            <Input id={`tag-${personId}`} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Type to find or make one" maxLength={60} className="h-9" />
-            <ul className="flex max-h-52 flex-col overflow-y-auto">
-              {suggestions.map((s) => (
-                <li key={s.id}>
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() => add(s.name)}
-                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    {s.name}
-                    <span className="text-xs text-muted-foreground tabular">{s.people}</span>
-                  </button>
-                </li>
-              ))}
-              {q && !exact && (
-                <li>
-                  <button
-                    type="submit"
-                    disabled={pending}
-                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-semibold hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    <Plus aria-hidden className="size-3.5" />
-                    Make “{text.trim()}”
-                  </button>
-                </li>
-              )}
-            </ul>
-          </form>
+        <PopoverContent align="start" className="w-72">
+          <TagPicker id={`tag-${personId}`} label="Tag" choices={choices} exclude={have} pending={pending} onPick={(name) => add(name)} />
         </PopoverContent>
       </Popover>
     </div>

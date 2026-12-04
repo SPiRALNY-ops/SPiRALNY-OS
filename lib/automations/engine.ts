@@ -25,7 +25,7 @@ import { readSettings } from "@/lib/messaging/settings";
 import { unsubscribeToken, unsubscribeUrls } from "@/lib/messaging/unsubscribe";
 import { stageLabel } from "@/lib/leads/types";
 import { toE164 } from "@/lib/phone";
-import { acquireLease, readMarker, releaseLease } from "@/lib/sync/lease";
+import { acquireLease, readMarker, releaseLease, renewLease } from "@/lib/sync/lease";
 import { welcomeToken } from "@/lib/forms/security";
 import { addDaysTo, addWallDays, clockLabel, wallTime, zonedInstant } from "@/lib/time";
 import { automationValues, composeEmail, composeText } from "./compose";
@@ -205,21 +205,39 @@ export async function processEvents(deps: EngineDeps, limit = 500): Promise<Even
   const lease = await acquireLease(db, { key: "automation_events_lease", minutes: 2 });
   if (!lease) return { status: "busy", processed: 0, started: 0, stopped: 0 };
   const out: EventsResult = { status: "ok", processed: 0, started: 0, stopped: 0 };
+  // An event that fails isn't tried again in this call (the next tick does), and after 3 ticks it's
+  // set aside with its error: one bad event never holds up the rest.
+  const failed: string[] = [];
   try {
     while (out.processed < limit) {
-      const events = await db.query<EventRow>("select * from spiral.automation_events where processed_at is null order by id limit 100");
+      const events = await db.query<EventRow>(
+        "select * from spiral.automation_events where processed_at is null and not (id::text = any($1::text[])) order by id limit 100",
+        [failed],
+      );
       if (!events.length) break;
       // Read per batch, and each start checks the mode again under a lock (`stillLive`).
       const autos = await liveAutomations(db);
       for (const e of events) {
-        await db.transaction(async (tx) => {
-          const r = await handleEvent(tx, deps, e, autos);
-          out.started += r.started;
-          out.stopped += r.stopped;
-          await tx.query("update spiral.automation_events set processed_at = now() where id = $1", [e.id]);
-        });
+        try {
+          await db.transaction(async (tx) => {
+            const r = await handleEvent(tx, deps, e, autos);
+            out.started += r.started;
+            out.stopped += r.stopped;
+            await tx.query("update spiral.automation_events set processed_at = now(), error = null where id = $1", [e.id]);
+          });
+        } catch (error) {
+          failed.push(String(e.id));
+          const message = (error as Error).message.slice(0, 500);
+          console.error(`Automations: event ${e.id} (${e.type}) couldn't be handled:`, error);
+          await db.query(
+            "update spiral.automation_events set attempts = attempts + 1, error = $2, processed_at = case when attempts + 1 >= 3 then now() end where id = $1",
+            [e.id, message],
+          );
+        }
         out.processed++;
       }
+      // A long batch keeps its lease (two servers never handle the same events).
+      if (!(await renewLease(db, lease))) break;
     }
   } finally {
     await releaseLease(db, lease);
@@ -272,12 +290,27 @@ async function handleEvent(tx: Tx, deps: EngineDeps, e: EventRow, autos: LiveAut
       const startsAt = typeof e.data.startsAt === "string" ? e.data.startsAt : null;
       if (!startsAt) continue;
       const context = { ...run.context, startsAt, ...(typeof e.data.place === "string" ? { place: e.data.place } : {}) };
+      // Moved later, past a reminder that already went out ("1 hour before"): back to that reminder,
+      // so it and the ones after it go out again for the new time (the confirmation isn't repeated).
+      const now = (deps.now ?? (() => new Date()))();
+      const again = run.program.findIndex(
+        (ins, i) => i < run.pc - 1 && ins.op === "step" && ins.step.type === "before_appointment" && Date.parse(startsAt) - ins.step.minutes * 60_000 > now.getTime(),
+      );
+      if (again >= 0) {
+        await tx.query("update spiral.automation_runs set context = $2::jsonb, pc = $3, next_run_at = $4, due_at = null where id = $1", [
+          run.id,
+          JSON.stringify(context),
+          again,
+          now.toISOString(),
+        ]);
+        await log(tx, run.id, null, "waiting", `The appointment moved to ${moment(new Date(startsAt), deps.timeZone)}: its reminders go out again for the new time.`);
+        continue;
+      }
       // Waiting on "N minutes before"? Re-time the wait.
       const prev = run.program[run.pc - 1];
       const waitingOn = prev?.op === "step" && prev.step.type === "before_appointment" ? prev.step.minutes : null;
       if (waitingOn !== null) {
         const target = new Date(Date.parse(startsAt) - waitingOn * 60_000);
-        const now = (deps.now ?? (() => new Date()))();
         await tx.query("update spiral.automation_runs set context = $2::jsonb, next_run_at = $3, due_at = $4 where id = $1", [
           run.id,
           JSON.stringify(context),
@@ -315,13 +348,30 @@ async function handleEvent(tx: Tx, deps: EngineDeps, e: EventRow, autos: LiveAut
     }
     if (!(await stillLive(tx, a, e.at))) continue;
     const subject = a.definition.subjectKey ? String(e.data[a.definition.subjectKey] ?? "") : "";
-    const context: RunContext = { ...e.data, eventType: e.type, stageAtStart: state.stage, kindAtStart: state.kind };
+    // The run is as of the moment it was triggered, not the moment this tick got to it: the stage
+    // the event moved them to, and its own time (so what happened in between counts).
+    const stageAtStart = e.type === "stage.changed" && typeof e.data.to === "string" ? e.data.to : state.stage;
+    const context: RunContext = { ...e.data, eventType: e.type, stageAtStart, kindAtStart: state.kind };
+    // Something that already happened since the trigger (a sign-up finished, a reply, the card moved
+    // back) stops it before it starts.
+    if (await alreadyExited(tx, e, a.definition.exits ?? [], context)) continue;
     const [run] = await tx.query<{ id: string }>(
       `insert into spiral.automation_runs (automation_id, version_id, person_id, subject_key, test, context, depth, event_id, next_run_at, started_at)
-       values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $9)
+       values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)
        on conflict (automation_id, person_id, subject_key) where status = 'active' do nothing
        returning id`,
-      [a.id, a.version_id, e.person_id, subject, a.mode === "test", JSON.stringify(context), e.depth, e.id, (deps.now ?? (() => new Date()))().toISOString()],
+      [
+        a.id,
+        a.version_id,
+        e.person_id,
+        subject,
+        a.mode === "test",
+        JSON.stringify(context),
+        e.depth,
+        e.id,
+        (deps.now ?? (() => new Date()))().toISOString(),
+        new Date(e.at).toISOString(),
+      ],
     );
     if (!run) continue;
     started++;
@@ -333,6 +383,20 @@ async function handleEvent(tx: Tx, deps: EngineDeps, e: EventRow, autos: LiveAut
       ]);
   }
   return { started, stopped };
+}
+
+/**
+ * Whether an event already handled for this lead, from the trigger's moment on, would have ended a
+ * run started by `e` (events are handled in order, so these came first but happened after it).
+ */
+async function alreadyExited(tx: Tx, e: EventRow, exits: Exit[], context: RunContext): Promise<boolean> {
+  if (!exits.length) return false;
+  const later = await tx.query<EventRow>(
+    "select * from spiral.automation_events where person_id = $1 and id <> $2 and at >= $3 and processed_at is not null order by id",
+    [e.person_id, e.id, new Date(e.at).toISOString()],
+  );
+  const pending = { id: "", started_at: e.at, context };
+  return later.some((x) => eventExit(x, pending, exits) !== null);
 }
 
 /**

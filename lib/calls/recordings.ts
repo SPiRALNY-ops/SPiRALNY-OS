@@ -33,6 +33,8 @@ export async function storeRecordings(deps: RecordingDeps, limit = 5): Promise<R
     [now.toISOString(), limit, new Date(now.getTime() + CLAIM_MS).toISOString()],
   );
   for (const r of due) {
+    // Kept in this pass: a later failure (deleting Twilio's copy) is only about the delete.
+    let kept = r.status === "stored";
     try {
       if (r.status === "queued") {
         const bytes = await recordingAudio(deps.fetch, deps.voice, r.recording_sid);
@@ -47,6 +49,7 @@ export async function storeRecordings(deps: RecordingDeps, limit = 5): Promise<R
           );
           await tx.query("update spiral.call_recordings set status = 'stored', attachment_id = $2, last_error = null, updated_at = now() where recording_sid = $1", [r.recording_sid, a.id]);
         });
+        kept = true;
         out.stored++;
       }
       await deleteRecording(deps.fetch, deps.voice, r.recording_sid);
@@ -54,9 +57,11 @@ export async function storeRecordings(deps: RecordingDeps, limit = 5): Promise<R
       out.deleted++;
     } catch (error) {
       const attempts = r.attempts + 1;
-      const giveUp = r.status === "queued" && attempts > BACKOFF_MIN.length;
+      // Only a download that keeps failing gives up; a recording already kept never becomes "failed"
+      // (deleting Twilio's copy is simply tried again later).
+      const giveUp = !kept && attempts > BACKOFF_MIN.length;
       await deps.db.query(
-        `update spiral.call_recordings set attempts = $2, last_error = $3, status = case when $4 then 'failed' else status end, next_try_at = $5, updated_at = now() where recording_sid = $1`,
+        `update spiral.call_recordings set attempts = $2, last_error = $3, status = case when $4 and status = 'queued' then 'failed' else status end, next_try_at = $5, updated_at = now() where recording_sid = $1`,
         [r.recording_sid, attempts, (error as Error).message.slice(0, 300), giveUp, new Date(now.getTime() + BACKOFF_MIN[Math.min(attempts - 1, BACKOFF_MIN.length - 1)] * 60_000).toISOString()],
       );
       out.failed++;

@@ -184,7 +184,7 @@ describe("merge fields", () => {
   it("fills every field", () => {
     expect(merge("Hi {{first_name}} {{last_name}} ({{full_name}}, {{email}}, {{phone}}), {{plan}}. {{my_first_name}} / {{my_name}}", ctx)).toEqual({
       ok: true,
-      text: "Hi Jane Doe (Jane Q Doe, jane@x.com, 9175550134), 100% plan. Marcel / Marcel Bellucci",
+      text: "Hi Jane Doe (Jane Q Doe, jane@x.com, (917) 555-0134), 100% plan. Marcel / Marcel Bellucci",
     });
   });
 

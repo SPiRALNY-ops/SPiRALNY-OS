@@ -419,6 +419,10 @@ export async function queueResend(db: Db, actorId: string, input: { messageId: s
       [input.messageId],
     );
     if (!m) return { ok: false, error: "That message can't be sent again." };
+    // Sent again once (a second click, or a teammate at the same moment, finds it already done); and
+    // only emails and texts: a call is placed again with Call.
+    if (m.error_code === "resent") return { ok: false, error: "That message was already sent again." };
+    if (m.channel !== "email" && m.channel !== "sms") return { ok: false, error: "A call can't be sent again: use Call." };
     if (m.direction !== "out" || !["failed", "unknown", "held"].includes(m.status) || m.error_code === "bounced") {
       return { ok: false, error: m.status === "sent" || m.status === "delivered" ? "That message already went out." : "That message can't be sent again." };
     }

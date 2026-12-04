@@ -79,7 +79,16 @@ export function AddLeadDialog({ team, viewerId, children }: { team: Person[]; vi
           <DialogTitle>Add a lead</DialogTitle>
           <DialogDescription>Someone who called, was referred, or reached out another way. Add an email or a phone number.</DialogDescription>
         </DialogHeader>
-        <form key={round} action={submit} className="flex flex-col gap-4" noValidate>
+        {/* onSubmit, not action: a form action empties the fields even when the save fails. */}
+        <form
+          key={round}
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit(new FormData(e.currentTarget));
+          }}
+          className="flex flex-col gap-4"
+          noValidate
+        >
           <Field label="Name" htmlFor="lead-name">
             <Input id="lead-name" name="fullName" autoComplete="off" maxLength={120} autoFocus />
           </Field>

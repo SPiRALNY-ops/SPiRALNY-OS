@@ -88,28 +88,41 @@ export async function archiveAction(input: unknown): Promise<ActionResult> {
 
 /** Leads to try an automation on: by name, email or phone. */
 export async function findLeadsAction(input: unknown): Promise<ActionResult<{ leads: { id: string; name: string; detail: string }[] }>> {
-  await requireUser();
+  const user = await requireUser();
   const p = parse(z.object({ q: z.string().trim().max(80) }), input);
   if (!p.ok) return p;
   const q = p.data.q;
   const digits = q.replace(/\D/g, "");
   type Row = { id: string; full_name: string | null; email: string | null; phone: string | null; stage: string };
   const db = await getDb();
-  // Nothing typed: the five leads most recently worked on, to pick from in one click.
+  const esc = (t: string) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
+  // Nothing typed: the five leads this person worked on last (their own moves, notes, tasks and
+  // edits; imports and syncs touch leads too, so "changed lately" isn't "worked on"), to pick in one click.
   const rows =
     q.length < 2
       ? await db.query<Row>(
-          "select id, full_name, email, phone, stage from spiral.people where removed_at is null and origin <> 'lead_sheet' order by updated_at desc limit 5",
+          `select p.id, p.full_name, p.email, p.phone, p.stage
+             from (select person_id, max(at) as at from spiral.lead_events where actor_id = $1 group by person_id order by max(at) desc limit 20) e
+             join spiral.people p on p.id = e.person_id
+            where p.removed_at is null and p.origin <> 'lead_sheet'
+            order by e.at desc limit 5`,
+          [user.id],
         )
       : await db.query<Row>(
           `select id, full_name, email, phone, stage from spiral.people
             where removed_at is null and (full_name ilike $1 or email ilike $1 or ($2 <> '' and phone like $2))
-            order by (full_name ilike $3) desc, updated_at desc limit 8`,
-          [`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`, digits.length >= 3 ? `%${digits}%` : "", `${q}%`],
+            order by coalesce(full_name ilike $3, false) desc, coalesce(full_name ilike $4, false) desc, coalesce(email ilike $3, false) desc,
+                     (full_name is not null) desc, updated_at desc
+            limit 8`,
+          [`%${esc(q)}%`, digits.length >= 3 ? `%${digits}%` : "", `${esc(q)}%`, `% ${esc(q)}%`],
         );
   return {
     ok: true,
-    leads: rows.map((r) => ({ id: r.id, name: r.full_name ?? r.email ?? r.phone ?? "Unnamed lead", detail: [r.email, r.phone ? formatPhone(r.phone) : null, stageLabel(r.stage as Stage)].filter(Boolean).join(", ") })),
+    leads: rows.map((r) => ({
+      id: r.id,
+      name: r.full_name ?? r.email ?? (r.phone ? formatPhone(r.phone) : "Unnamed lead"),
+      detail: [r.full_name ? r.email : null, r.phone ? formatPhone(r.phone) : null, stageLabel(r.stage as Stage)].filter(Boolean).join(", "),
+    })),
   };
 }
 

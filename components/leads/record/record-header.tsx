@@ -32,6 +32,7 @@ import { lastBoard } from "../board-memory";
 import { STAGE_MARKS } from "../stage-series";
 import { actionFailed, useLeadAction } from "../use-lead-action";
 import { openComposer } from "../conversation/compose-bus";
+import type { TagChoice } from "@/lib/leads/types";
 import { TagsRow } from "./tags-row";
 
 const ORIGIN: Record<string, string> = {
@@ -59,7 +60,7 @@ export function RecordHeader({
   viewerId,
 }: {
   rec: LeadRecord;
-  tagChoices: { id: string; name: string; people: number }[];
+  tagChoices: TagChoice[];
   /** Calls through Spiral NY's number: connected here, and the viewer's own cell (rung first). */
   calling?: { ready: boolean; myCell: string | null };
   team: Person[];
@@ -73,7 +74,8 @@ export function RecordHeader({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-0 flex-1 basis-48 items-center gap-2.5">
           <span aria-hidden className="hidden size-8 shrink-0 place-items-center rounded-full bg-brand-soft text-xs font-bold text-foreground sm:grid">
-            {card.name === "No name yet" || /[@\d]/.test(card.name.charAt(0)) ? "?" : initials(card.name)}
+            {/* Someone known only by an email or a number: a person, not a stray letter. */}
+            {card.name === "No name yet" || /[@\d(+]/.test(card.name) || initials(card.name) === "?" ? <UserRound className="size-4" /> : initials(card.name)}
           </span>
           <h1 className="min-w-0 truncate text-lg leading-tight font-bold tracking-tight sm:text-xl" title={card.name}>
             {card.name}
@@ -107,7 +109,7 @@ export function PhoneLeadDetails({
   viewerId,
 }: {
   rec: LeadRecord;
-  tagChoices: { id: string; name: string; people: number }[];
+  tagChoices: TagChoice[];
   team: Person[];
   viewerId: string;
 }) {

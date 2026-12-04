@@ -17,11 +17,12 @@ const text = (max: number) =>
     .nullable()
     .transform((v) => v || null);
 /** A value that may be left blank: "", null or left out = null. */
+/**
+ * Blank (nothing, or only spaces) means "not known"; anything else must pass `schema`, and its own
+ * words come back ("That phone number doesn't look right."), not a union's "Invalid input".
+ */
 const optional = <T extends z.ZodType>(schema: T) =>
-  z
-    .union([z.literal(""), z.null(), schema])
-    .optional()
-    .transform((v) => (v === "" || v === undefined ? null : v));
+  z.preprocess((v) => (v === undefined || v === null || (typeof v === "string" && v.trim() === "") ? null : v), schema.nullable());
 
 export const emailSchema = z
   .string()

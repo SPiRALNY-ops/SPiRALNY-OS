@@ -6,7 +6,11 @@
  * re-renders the page (refresh: Leads is read fresh, never cached), so the change shows at once.
  * Expected problems come back as { ok: false, error } for the page to show; only a missing login throws.
  */
-import { run } from "@/lib/leads/action-kit";
+import { z } from "zod";
+import { getDb } from "@/lib/db";
+import { leadsUser, parse, run } from "@/lib/leads/action-kit";
+import { parseLeadsParams } from "@/lib/leads/params";
+import { MATCHING_CAP, matchingLeads } from "@/lib/leads/queries";
 import * as bulk from "@/lib/leads/bulk";
 import * as change from "@/lib/leads/mutations";
 import { setLeadField } from "@/lib/leads/custom-fields";
@@ -70,6 +74,18 @@ export async function bulkAssignLeads(input: unknown) {
 }
 export async function bulkTagLeads(input: unknown) {
   return run(S.BulkTag, input, bulk.bulkTag);
+}
+/**
+ * "Choose all that match": every lead the list's address (its filters and order) matches, at most
+ * MATCHING_CAP, for the bulk bar to work through.
+ */
+export async function matchingLeadsAction(input: unknown) {
+  const user = await leadsUser();
+  const p = parse(z.object({ query: z.string().max(2000) }), input);
+  if (!p.ok) return p;
+  const view = parseLeadsParams(Object.fromEntries(new URLSearchParams(p.data.query)));
+  const rows = await matchingLeads(await getDb(), view.filters, user.id, view.sort);
+  return { ok: true as const, rows, capped: rows.length >= MATCHING_CAP };
 }
 export async function bulkRemoveLeads(input: unknown) {
   return run(S.BulkIds, input, bulk.bulkRemove);

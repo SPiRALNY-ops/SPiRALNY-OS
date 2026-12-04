@@ -7,7 +7,8 @@ import { query } from "@/lib/db";
 import { supabaseAuthConfigured } from "@/lib/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
-export type SignInState = { error?: string };
+/** `email` comes back so the form (which React empties after its action) shows it again. */
+export type SignInState = { error?: string; email?: string };
 
 const credentials = z.object({
   email: z.string().trim().email("Enter your email address."),
@@ -21,7 +22,8 @@ export async function signIn(_prev: SignInState, formData: FormData): Promise<Si
     password: formData.get("password"),
     next: formData.get("next") ?? undefined,
   });
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check your details." };
+  const typed = String(formData.get("email") ?? "").slice(0, 200);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check your details.", email: typed };
 
   if (!supabaseAuthConfigured()) redirect(safeNext(parsed.data.next));
 
@@ -30,7 +32,7 @@ export async function signIn(_prev: SignInState, formData: FormData): Promise<Si
     email: parsed.data.email,
     password: parsed.data.password,
   });
-  if (error) return { error: "That email and password don't match. Try again." };
+  if (error) return { error: "That email and password don't match. Try again.", email: typed };
   const [profile] = data.user ? await query<{ role: string }>("select role from spiral.profiles where user_id = $1", [data.user.id]) : [];
   redirect(safeNext(parsed.data.next, profile?.role));
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Braces, Code, Link2 } from "lucide-react";
+import { Code, Link2, TextCursorInput } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -58,6 +58,7 @@ export function TokenEditor({
   describedBy?: string;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const textArea = useRef<HTMLTextAreaElement>(null);
   const emitted = useRef<string | null>(null); // the value this editor last sent up: no redraw for that
   const sel = useRef<{ start: number; end: number } | null>(null);
   const caretAfter = useRef<number | null>(null);
@@ -125,6 +126,18 @@ export function TokenEditor({
 
   /** Puts `text` where the caret was (or at the end), then the caret after it. */
   const insertAt = (text: string) => {
+    if (asText) {
+      // "Edit as text": the textarea's own caret.
+      const ta = textArea.current;
+      const start = ta?.selectionStart ?? value.length;
+      const end = ta?.selectionEnd ?? value.length;
+      onChange(value.slice(0, start) + text + value.slice(end));
+      requestAnimationFrame(() => {
+        ta?.focus();
+        ta?.setSelectionRange(start + text.length, start + text.length);
+      });
+      return;
+    }
     const at = sel.current && sel.current.end <= value.length ? sel.current : { start: value.length, end: value.length };
     const next = value.slice(0, at.start) + text + value.slice(at.end);
     caretAfter.current = at.start + text.length;
@@ -158,7 +171,7 @@ export function TokenEditor({
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs">
-                  <Braces aria-hidden />
+                  <TextCursorInput aria-hidden />
                   Insert a field
                   {!multiline && <span className="sr-only"> into the {label.toLowerCase()}</span>}
                 </Button>
@@ -190,7 +203,7 @@ export function TokenEditor({
       </div>
 
       {asText ? (
-        <Textarea id={id} value={value} rows={rows} aria-describedby={describedBy} onChange={(e) => onChange(e.target.value)} className="font-mono text-[13px]" />
+        <Textarea ref={textArea} id={id} value={value} rows={rows} aria-describedby={describedBy} onChange={(e) => onChange(e.target.value)} className="font-mono text-[13px]" />
       ) : (
         <div
           ref={root}
@@ -310,7 +323,9 @@ function FieldInspector({
   onRemove: () => void;
   onDone: () => void;
 }) {
-  const mode = segment.fallback === null ? "stop" : segment.fallback === "" ? "omit" : "words";
+  // The choice is kept here: emptying the words on the way to new ones is still "write these words"
+  // (the field keeps its last words until there are new ones), never a switch to "Leave it out".
+  const [mode, setMode] = useState<"stop" | "omit" | "words">(segment.fallback === null ? "stop" : segment.fallback === "" ? "omit" : "words");
   const [words, setWords] = useState(segment.fallback ?? "");
   const first = useRef<HTMLSelectElement>(null);
   useEffect(() => first.current?.focus(), []);
@@ -327,9 +342,10 @@ function FieldInspector({
           ref={first}
           value={mode}
           onChange={(e) => {
-            const m = e.target.value;
-            onChange(m === "stop" ? null : m === "omit" ? "" : words || "there");
-            if (m === "words" && !words) setWords("there");
+            const m = e.target.value as typeof mode;
+            setMode(m);
+            onChange(m === "stop" ? null : m === "omit" ? "" : words.trim() ? words : "there");
+            if (m === "words" && !words.trim()) setWords("there");
           }}
           className="h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm font-normal"
         >
@@ -346,7 +362,10 @@ function FieldInspector({
             maxLength={60}
             onChange={(e) => {
               setWords(e.target.value);
-              onChange(e.target.value);
+              if (e.target.value.trim()) onChange(e.target.value);
+            }}
+            onBlur={() => {
+              if (!words.trim()) setWords(segment.fallback || "there");
             }}
             className="h-9 font-normal"
           />

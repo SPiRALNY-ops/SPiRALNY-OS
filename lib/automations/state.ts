@@ -64,6 +64,9 @@ export function eventExit(e: EventRow, run: RunForExit, exits: Exit[]): Exit | n
   if (e.cause_run_id === run.id || new Date(e.at) < new Date(run.started_at)) return null;
   const want = new Set(exits);
   const d = e.data ?? {};
+  // Not something that just happened: a meeting booked long ago, started late for one automation
+  // ("Start it for them"), or the calendar's first read filling in what's already there.
+  if (d.forAutomation || d.fillIn) return null;
   const pick = (x: Exit) => (want.has(x) ? x : null);
   switch (e.type) {
     case "message.received":
@@ -75,7 +78,8 @@ export function eventExit(e: EventRow, run: RunForExit, exits: Exit[]): Exit | n
     case "lead.removed":
       return pick("removed");
     case "opted_out":
-      return pick("opted_out");
+      // "Do not call" leaves their emails and texts alone.
+      return d.channel === "call" ? null : pick("opted_out");
     case "form.submitted":
       return d.entryType === "complete" && d.formKind === "signup" ? pick("signed") : null;
     case "stage.changed":
@@ -129,7 +133,10 @@ export async function stateExit(tx: Tx, run: RunForExit, exits: Exit[], s: LeadS
       case "opted_out": {
         const addresses = [s.email?.toLowerCase(), toE164(s.phone)].filter(Boolean);
         if (!addresses.length) break;
-        const [r] = await tx.query("select 1 from spiral.suppressions where address = any($1::text[]) and created_at > $2 limit 1", [addresses, since]);
+        const [r] = await tx.query(
+          "select 1 from spiral.suppressions where address = any($1::text[]) and channel in ('email', 'sms') and created_at > $2 limit 1",
+          [addresses, since],
+        );
         if (r) return x;
         break;
       }

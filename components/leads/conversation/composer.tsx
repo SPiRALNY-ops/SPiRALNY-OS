@@ -1,5 +1,7 @@
 "use client";
 
+import { todayIn } from "@/lib/analytics/range";
+import { dayInWords, timeOfDay } from "@/lib/leads/format";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { CalendarClock, FileText, IdCard, Mail, MessageSquareText, Send, X } from "lucide-react";
@@ -238,6 +240,13 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                   id={`subject-${info.personId}`}
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Enter moves on to the words (a lone Enter would submit the form and send it).
+                    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                    e.preventDefault();
+                    if (e.metaKey || e.ctrlKey) trySend();
+                    else bodyRef.current?.focus();
+                  }}
                   placeholder="Subject"
                   maxLength={200}
                   aria-invalid={missing ? true : undefined}
@@ -504,6 +513,12 @@ function SchedulePicker({ sendAt, onChange, timeZone }: { sendAt: Date | null; o
           Another day and time (New York time)
           <Input type="datetime-local" value={custom} onChange={(e) => setCustom(e.target.value)} className="h-9 text-sm text-foreground" />
         </label>
+        {/* What was chosen, in words (the field shows the browser's own date order). */}
+        {/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(custom) && (
+          <p className="-mt-1 text-xs text-muted-foreground">
+            {dayInWords(custom.slice(0, 10), todayIn(timeZone))}, {timeOfDay(custom.slice(11, 16))}, New York time
+          </p>
+        )}
         <Button type="button" size="sm" onClick={apply} disabled={!custom}>
           Use this time
         </Button>

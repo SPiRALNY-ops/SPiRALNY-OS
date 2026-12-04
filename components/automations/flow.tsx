@@ -45,13 +45,14 @@ export function Flow({
         onClick={() => onSelect("trigger")}
         aria-pressed={selected === "trigger"}
         className={cn(
-          "flex items-start gap-3 rounded-2xl bg-sidebar p-4 text-left text-sidebar-foreground transition-shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+          // A calm tinted card (not a charcoal block, which read as a pressed button), the orange mark its accent.
+          "flex items-start gap-3 rounded-2xl border border-brand/30 bg-brand-soft p-4 text-left text-foreground transition-shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
           selected === "trigger" && "ring-2 ring-brand ring-offset-2 ring-offset-background",
         )}
       >
         <Zap aria-hidden className="mt-0.5 size-5 shrink-0 text-brand" />
         <span className="min-w-0">
-          <span className="block text-xs font-semibold tracking-wide text-sidebar-foreground">Starts</span>
+          <span className="block text-xs font-semibold tracking-wide text-muted-foreground">Starts</span>
           <span className="block font-semibold break-words">{describeTrigger(d)}</span>
         </span>
       </button>
@@ -235,23 +236,28 @@ function AddStep({ label, meeting, onPick }: { label: string; meeting: boolean; 
             <Plus aria-hidden className="size-4" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="center" className="w-72">
-          {STEP_GROUPS.map((g, gi) => (
-            <DropdownMenuGroup key={g.label}>
-              {gi > 0 && <DropdownMenuSeparator />}
-              <DropdownMenuLabel className="text-xs text-muted-foreground">{g.label}</DropdownMenuLabel>
-              {g.steps
-                .filter((s) => s.type !== "before_appointment" || meeting)
-                .map((s) => (
-                  <DropdownMenuItem key={s.type} onSelect={() => onPick(s.type)} className="items-start gap-2.5">
-                    <s.Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
-                    <span className="flex flex-col">
-                      <span className="font-semibold">{s.label}</span>
-                      {s.hint && <span className="text-xs text-muted-foreground">{s.hint}</span>}
-                    </span>
-                  </DropdownMenuItem>
-                ))}
-            </DropdownMenuGroup>
+        {/* Two columns (Send and Wait; Decide and Change), so all ten fit above a laptop's fold. */}
+        <DropdownMenuContent align="center" collisionPadding={12} className="grid w-[min(36rem,calc(100vw-2rem))] grid-cols-2 gap-x-1">
+          {[STEP_GROUPS.slice(0, 2), STEP_GROUPS.slice(2)].map((column, ci) => (
+            <div key={ci} className="flex min-w-0 flex-col">
+              {column.map((g, gi) => (
+                <DropdownMenuGroup key={g.label}>
+                  {gi > 0 && <DropdownMenuSeparator />}
+                  <DropdownMenuLabel className="text-xs text-muted-foreground">{g.label}</DropdownMenuLabel>
+                  {g.steps
+                    .filter((s) => s.type !== "before_appointment" || meeting)
+                    .map((s) => (
+                      <DropdownMenuItem key={s.type} onSelect={() => onPick(s.type)} className="items-start gap-2.5">
+                        <s.Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
+                        <span className="flex min-w-0 flex-col">
+                          <span className="font-semibold">{s.label}</span>
+                          {s.hint && <span className="text-xs text-muted-foreground">{s.hint}</span>}
+                        </span>
+                      </DropdownMenuItem>
+                    ))}
+                </DropdownMenuGroup>
+              ))}
+            </div>
           ))}
         </DropdownMenuContent>
       </DropdownMenu>

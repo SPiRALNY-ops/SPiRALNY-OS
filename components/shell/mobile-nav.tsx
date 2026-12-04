@@ -33,8 +33,9 @@ export function MobileNav({ footer, nav }: { footer: React.ReactNode; nav?: Reac
           <SheetDescription className="sr-only">Go to a Spiral OS tool</SheetDescription>
           <Image src="/brand/spiralny-logo@2x.png" alt="SPiRALNY Real Estate" width={156} height={53} style={{ width: 156, height: 53, objectFit: "contain" }} />
         </SheetHeader>
-        {/* Following any link in the menu closes it. */}
-        <div className="flex-1 overflow-y-auto px-3 py-4" onClickCapture={(e) => (e.target as Element).closest("a") && setOpen(false)}>
+        {/* Following any link in the menu closes it. The nav takes the room left under Find (not the
+            whole box), so Settings at its foot is never pushed below the scroll edge. */}
+        <div className="flex flex-1 flex-col overflow-y-auto px-3 py-4 [&>nav]:h-auto [&>nav]:flex-1" onClickCapture={(e) => (e.target as Element).closest("a") && setOpen(false)}>
           <div className="pb-3" onClickCapture={() => setOpen(false)}>
             <QuickFindButton />
           </div>

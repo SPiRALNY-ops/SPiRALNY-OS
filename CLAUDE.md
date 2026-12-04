@@ -75,9 +75,11 @@ don't build it until asked (user's call, 2026-12-03).
   lists of panels flow into two columns from `2xl` (`2xl:columns-2`). `3xl` (1800px, `app/globals.css`) is the
   ultrawide step: six board columns, wider lead and builder columns. Never `min-[…]:` beside `lg:`/`xl:` on the same
   property: Tailwind writes arbitrary breakpoints first, so the named one wins.
-- Sidebar (232px): a one-row logo (`BrandLogo`), Find (⌘K or "/", `components/shell/quick-find.tsx`: leads and pages),
+- Sidebar (232px): a one-row logo (`BrandLogo`), Find (⌘K or "/", `components/shell/quick-find.tsx`: leads and pages; a name that starts
+  with the words first, never a nameless lead first; Enter waits for the answer to the words typed, never opening an
+  older search's lead),
   live tools first (Leads with its unread count), the plan's later tools folded under "Coming soon",
-  Settings at the bottom (straight to Sending for Marcel/OpsLabs, to "Your alerts and signature" for the team), then
+  Settings at the bottom (straight to Sending for Marcel/OpsLabs, to "Alerts and signature" for the team), then
   the person's menu (`user-button.tsx`: the look, alerts and signature, Sign out; never a one-click Sign out).
   From `lg` it folds to a 64px rail of icons (`components/shell/rail-toggle.tsx`: the choice in localStorage and on
   `<html data-rail>`, put back before the first paint by `RAIL_SCRIPT`; with no choice yet a window under 1440 starts
@@ -120,15 +122,17 @@ With Cache Components: anything that reads cookies, search params or the databas
   from `lib/leads/attention.ts` (waiting = New with no first contact since `leads_live_at`; unread = their messages
   nobody opened; reply = their last word is unanswered (`NEEDS_REPLY`: an email or text, or a missed call; a call of
   ours counts as an answer only if they picked up; ⋯ "No reply needed" clears it); due = open tasks due today or
-  earlier; a chip with nothing hides; short labels below 2xl; on phones Board/List sits beside the search). Cards show
+  earlier; a chip with nothing hides; short labels below 3xl (the words not shown are display:none, so a chip's name is
+  what it shows, the full sentence its tooltip; no sr-only text inside the scrolling row: it widened phones); the search is narrow below 3xl so four chips fit; on phones Board/List
+  sits beside the search). Cards show
   the name (all-capitals names shown in title case, `unshout`, never saved), an unread
   dot, the last message (`LAST_MESSAGE_JOINS`: emails, texts and calls, not alerts, tests, held or auto-replies;
   a person's own message before an automated one; calls in words like "Missed call") with who sent it (`by`: "You", a
   teammate's first name; an automation's message has a lightning mark and shows its email subject, never its
   greeting) and its age, then days in stage (only when `stageKnown`: an
   imported lead's stage date is the import, so it shows nothing until someone moves it), the next task and the
-  assignee. A stage with nobody in it takes a narrower column (full width while a card is dragged; "Drop here" only
-  then). A search or filter that finds nobody says so (`no-matches.tsx`), never six empty columns; on phones it opens
+  assignee. A stage with nobody in it (or nobody a search found) is a narrow 10.5rem column; column widths never change
+  while a card is dragged ("Drop here" shows inside them), and long stage names wrap. A search or filter that finds nobody says so (`no-matches.tsx`), never six empty columns; on phones it opens
   the first stage with matches and lists only those stages. Signed and Not interested put unread rows first (above
   the 6-row cut) with the dot and initials. The board
   fills the screen and each column scrolls (Signed and Not interested share the fifth column, 6 rows each, below
@@ -138,8 +142,12 @@ With Cache Components: anything that reads cookies, search params or the databas
   query picks the shown ids first, then joins last message and unread for those only. The list (`lead-list.tsx`) is
   a fixed-column table from `xl` (plan, source and state from `2xl`; those, next task and assignee only when any row
   has them; every row two lines tall), a list below. Rows can be chosen (`list-selection.tsx`: a box per row and one
-  for the page) for Move to, Assign, Tag, Export (`/api/leads/export`, CSV, formula-safe) and Remove, each through the
-  single-lead change (`lib/leads/bulk.ts`), with Undo.
+  for the page, then "Choose all N that match": `matchingLeadsAction` reads the list's own address, at most
+  `MATCHING_CAP` = 2,000) for Move to, Assign, Tag, Export (`/api/leads/export`, CSV, formula-safe) and Remove, each
+  through the single-lead change (`lib/leads/bulk.ts`), sent 500 at a time, asking first above 100, with Undo. Tags are
+  picked with `TagPicker` (`components/leads/tag-picker.tsx`, on a lead and in bulk): each tag shows its count and the
+  automations it starts (`TagChoice.starts`, from `automationsByTag`); tagging many with one that starts an automation
+  that's On asks first.
   A lead's page (`components/leads/record/`, `loading.tsx` shows `RecordSkeleton` at once): `RecordLayout` = exactly
   the window's height (the page never scrolls, each column does), header (a back icon, then row 1: name; stage and
   assignee as menus (dots, initials, "Assign to me"), Call, Text, Email (icons only on phones), ⋯ (log a contact made
@@ -147,7 +155,9 @@ With Cache Components: anything that reads cookies, search params or the databas
   row 2 from `sm`: how they came in and the tags (two below 2xl, then "+N"); on phones those and the assignee are under
   About, `PhoneLeadDetails`), then from `xl` three
   columns, each scrolling on its own: About (`details-panel.tsx`, labels beside values by container width, the pencil
-  over the row's edge so values keep their width; edited in place with `useInlineEdit`: Escape cancels, one editor at
+  over the row's edge so values keep their width (its disc drawn only on hover or focus, so it never hides letters);
+  About is 20rem from xl, 22rem from 2xl; an error shows under its field in the field's own words (`optional()` in
+  `schemas.ts` never says "Invalid input"); edited in place with `useInlineEdit`: Escape cancels, one editor at
   a time, a choice from a list saves as it's picked with Undo; opt-outs (anyone can stop; only Marcel/OpsLabs can
   allow again, and an unsubscribe or spam report only after
   "They asked": `liftProblem` code `they_asked`), custom fields with empty ones folded), the conversation (chat-style,
@@ -195,7 +205,10 @@ With Cache Components: anything that reads cookies, search params or the databas
   against `APP_URL` + path (`webhooks.ts`), a new number takes `pg_advisory_xact_lock` before making a lead
   (origin "phone"; a teammate's own cell never becomes one, `teamCell`), duplicate SIDs are dropped, STOP/START
   (OptOutType or the keywords; never "YES") update the opt-outs, delivery reports only move forward. Team alerts: a
-  text to the assignee's (or everyone's) cell, at most one per lead per 10 minutes (none for a removed lead). Unsubscribe: HKDF-signed token of the message id; `/u/<token>` page (GET
+  text to the assignee's cell, else Settings → Calls' chosen person, else everyone's, at most one per lead per 10
+  minutes (none for a removed lead; `oneOff` alerts, a set-up stuck or finished, always go). Bounces: `bounceKind`
+  (a delay report changes nothing; a bad address opts out; any other refusal marks the email not delivered, no
+  opt-out). A text from a number two records share goes to the one on the board (`personForPhone`). Unsubscribe: HKDF-signed token of the message id; `/u/<token>` page (GET
   changes nothing) and `/api/unsubscribe/<token>` (POST, RFC 8058 one-click). Automated/marketing email gets
   List-Unsubscribe + the postal address. `/api/cron/messages` (scheduler, every 20 s) = dispatch + reconcile +
   mail import. `/api/dev/messages` simulates an incoming text/email locally (404 outside `next dev`).
@@ -211,7 +224,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   (`settingsViewer()` in `components/settings/settings-page.tsx`): you, sending, templates, calls, automations,
   forms, tags, fields, opt-outs, highlevel, cutover. `/settings` opens Sending for Marcel/OpsLabs and You for the
   team; old `/settings#automations`-style links go to their page (`OLD_HASHES`). Sending's Off/Test/On and Pause save
-  at once on their own (`setSendingMode`, `setSendingPaused`; On asks first), the rest with Save. Tags: one row each
+  at once on their own (`setSendingMode`, `setSendingPaused`; On asks first), the rest with Save (`saveSending`
+  never touches the switches, so a page opened before someone paused can't un-pause). Tags: one row each
   with its leads (a link to `/leads?tag=`) and the automations it starts (`automationsByTag`); rename and delete say
   first that a renamed tag no longer starts them. Lead fields: each says how many leads have it, and HighLevel's code names ("Multi Line 5i5q") ask to be renamed.
   Automations: a panel per folder, two columns from 2xl. Opt-outs: one row per person (`listOptOuts` groups by lead, else
@@ -258,7 +272,13 @@ With Cache Components: anything that reads cookies, search params or the databas
   before; a failed copy waits (10 minutes, then an hour; `retry_at`, `0022_retries.sql`) and gives up after 3, and
   "Read everything again" tries those again; a refused address fails at once, for good (attempts 99). A message the
   team sent by hand counts as contact only if it reached them (`reachedThem`: not failed; a call only if answered);
-  a try that didn't still brings them over (`tried`) but leaves them New.
+  a try that didn't still brings them over (`tried`) but leaves them New. A full read gathers its facts apart
+  (`facts_next`, `0025_highlevel_staged_facts.sql`) and swaps them in only when its signals finish, so a stopped read
+  never leaves the change checks without reasons; a contact HighLevel no longer has (a 4xx) is counted `failed` and
+  skipped; a meeting moved or canceled in HighLevel emits `appointment.changed/canceled` (`starts: false`); an
+  opportunity's time is its newest change; a DND lift keeps an opt-out another HighLevel contact with that address
+  still has; imported conversations are marked done only up to the first unanswered reply Spiral OS read itself;
+  a phone-only person takes the same advisory lock a text does.
   `lib/storage` = file bytes (`.data/files` locally; production returns null until Supabase Storage is added, and
   copies wait). Never stored: "Create your Password" or any field/answer named like a password, PIN or SSN.
 - Automations (Leads v2 R3): `lib/automations/`. An automation is a zod-checked JSON definition (`definition.ts`:
@@ -269,9 +289,12 @@ With Cache Components: anything that reads cookies, search params or the databas
   code by `syncLibrary` (new ones start Off; a changed definition publishes a new version). Events: `emit(tx, …)` in
   the same transaction as the change (`events.ts`; people, forms, Leads mutations, tags, opt-outs, texts and mail in,
   HighLevel replies); `starts: false` for imports and syncs; a run's own events carry `cause` + depth (an automation
-  never starts itself, chains stop at 3). `engine.ts`: `processEvents` (one at a time under a lease) stops runs whose
-  exit happened, re-times or ends appointment runs, and starts runs only from events at or after the automation was
-  switched to Test/On; `runDue` claims due runs (`for update skip locked` + a 2-minute `locked_until`), one transaction
+  never starts itself, chains stop at 3). `engine.ts`: `processEvents` (one at a time under a lease, renewed per batch;
+  an event that fails is tried on the next ticks, then set aside with its error, `0024_event_errors.sql`, never holding
+  up the rest) stops runs whose exit happened, re-times or ends appointment runs (a meeting moved earlier sends its
+  reminders again for the new time), and starts runs only from events at or after the automation was switched to
+  Test/On (a run starts at its event's time and skips the start when an exit already happened after it; catch-up and
+  fill-in events never end other runs; a "do not call" never ends an email or text run); `runDue` claims due runs (`for update skip locked` + a 2-minute `locked_until`), one transaction
   per step, checks the exits again before every action, defers a stop-on-reply send 60 s if info@ wasn't read in the
   last 90 s, skips a send past its `maxLateMinutes` ("missed"), and retries a failing step every 5 minutes, 3 times
   (counted per step). The mode is checked again under a lock where it matters: a run starts only if its automation
@@ -333,13 +356,17 @@ With Cache Components: anything that reads cookies, search params or the databas
   and SPiRALNY email; to that address when they have one) and "New website profile" to `ONBOARDING_NOTIFY`, and
   `kind = 'agent'`; 3 tries then "Needs a look" + team text; one set-up claimed at a time for 15 minutes, and only
   the claim's holder may record a step or the outcome; a role WordPress refuses waits for the team, saying so;
-  a stuck set-up's password hash also goes after 30 days; declining says which accounts already made stay),
+  a stuck set-up's password hash also goes after 30 days; declining says which accounts already made stay; their own
+  email opted out: nothing is sent to it, the emails step says so and the team gets a text; WordPress calls refuse
+  redirects (`requestJson` `redirects: "refuse"`: a redirected POST becomes a GET) and a login counts as made only
+  with an id),
   `server.ts` (env connections, `/api/cron/onboarding` every minute, `kickOnboarding` after approval). `/onboarding`
   (the tool is live): needs a look, waiting for your yes (editable address, what will be made), being set up (refreshes
   itself), the last 10 finished (however old). Calendar: `lib/calendar/sync.ts` reads `CALENDAR_OWNER`'s primary calendar as them
   (after Google's 410, a meeting still to come that the full read no longer lists is canceled: `cancelMissing`)
   (`calendar.events.readonly`, domain-wide delegation) with a sync token (`/api/cron/calendar` every minute; a 410
-  reads everything again and reports only real changes; the first read ever starts nothing); meetings with known
+  reads everything again and reports only real changes; the first read ever starts nothing, and its events are
+  `fillIn`, so they end nothing either; a meeting keeps Google's own created time); meetings with known
   people (by email; Spiral NY's own addresses, strangers and all-day entries ignored; only meetings the owner organises
   or with a place or a video link, `ourMeeting`, since anyone can put an invitation on a calendar) become `appointments`
   (source google, `<eventId>|<email>`) and `appointment.booked/changed/canceled` events. The record shows Google's copy
@@ -375,7 +402,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   "Changes not published") and "New automation" (name, what starts it, folder → a custom automation, Off, with a starter
   email, as a draft). `/settings/automations/<key>` (`components/automations/workspace.tsx`): header (version, Off/Test/On
   once published), a sticky change bar (not saved / draft saved; the first problem in words links to its step; Save
-  draft, Publish (owner/OpsLabs; anyone on the team drafts), Undo, Discard; leaving unsaved asks), and tabs: Builder
+  draft, Publish (owner/OpsLabs; anyone on the team drafts), Undo, Discard; leaving unsaved asks: a reload or closed tab through the browser, a link inside Spiral OS with
+  "Leave without saving?" (Save draft and leave, Leave without saving, Stay)), and tabs: Builder
   (`flow.tsx`: the start card, step cards, a "+" between steps shown on hover or focus (always on touch) with the step
   menu from `config.ts`, if/otherwise as two paths side by side, each as tall as its own steps, one selection style,
   problems on their card; `step-panel.tsx` beside: each step's fields in plain words, the words in
@@ -416,6 +444,12 @@ With Cache Components: anything that reads cookies, search params or the databas
   editor and composer paints within two frames. Keep it so: indexes for anything a list or tick filters on
   (`0018_speed.sql`), memoized cards where one change would redraw many (`flow.tsx` StepCard with stable handlers),
   previews that catch up after typing pauses (the builder's email preview), and no remount keyed on text being typed.
+- Forms that save through a Server Action submit with `onSubmit` + `preventDefault`, never `<form action>`: React
+  empties a form after its action even when the save failed (sign-in hands the email back in its state instead).
+  The shell's first Tab stop is "Skip to the page" (`#page`); buttons share the app's 2px orange focus outline; toasts
+  rise above the reply box on a lead's page (`data-lead-page` in `globals.css`). Not-found pages use `NotHere` (one
+  card width; automations and forms in Settings have their own); `/f/<slug>` has its own light, branded one.
+  Regressions found in reviews live in `test/regressions/` (HighLevel ones share `highlevel/hl-fake.ts`).
 - `app/sign-in/` — Supabase email + password sign-in (team logins land on Leads, Marcel and OpsLabs on
   Analytics). `proxy.ts` refreshes the session (`getClaims`) and lets Server Action POSTs through when signed
   out (the action's own `requireUser()` redirects; a proxy redirect would hand the page HTML). `?next=` is followed

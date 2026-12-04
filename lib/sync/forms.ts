@@ -2,6 +2,7 @@
  * Form entries: WPForms "Spiral OS entry" notification emails in Gmail ->
  * spiral.form_entries, plus the person record for each entry.
  */
+import { HttpError } from "@/lib/sources/http";
 import { todayIn } from "@/lib/analytics/range";
 import { upsertPerson } from "@/lib/people";
 import { emit } from "@/lib/automations/events";
@@ -52,78 +53,89 @@ export async function syncForms(ctx: SyncContext): Promise<SourceResult> {
   let unverified = 0;
   const days: string[] = [];
   for (const id of ids.filter((i) => !known.has(i))) {
-    const message = readMessage(await getMessage(ctx.fetch, token, id));
-    const entry = parseSpiralEntry(message.subject, message.text);
-    if (!entry) {
-      ignored++;
-      continue;
-    }
-    if (isTestEntry(entry.email)) {
-      tests++;
-      continue;
-    }
-    // Anyone can send an email with this subject. Only one Gmail confirms came from Spiral NY's own
-    // website may add or move a lead or start an automation; any other still counts in Analytics.
-    const sender = verifiedSender(message.headers, config.formSenders ?? DEFAULT_FORM_SENDERS);
-    if (!sender.verified) unverified++;
-    await db.transaction(async (tx) => {
-      const personId = !sender.verified ? null : await upsertPerson(tx, {
-        fullName: entry.fullName,
-        email: entry.email,
-        phone: entry.phone,
-        licenseNumber: entry.licenseNumber,
-        seenAt: message.receivedAt,
-        signed: entry.entryType === "complete",
-        plan: normalizePlan(entry.plan),
-        origin: "website",
-      });
-      const inserted = await tx.query(
-        `insert into spiral.form_entries
-           (gmail_message_id, form_id, form_name, entry_id, entry_type, received_at, full_name, email, phone,
-            license_number, plan, amount_cents, page_url, fields, person_id, sender, sender_verified)
-         values ($1, $2, $3, $4, $5, $6::timestamptz, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17)
-         on conflict (gmail_message_id) do nothing
-         returning id`,
-        [
-          message.id,
-          entry.formId,
-          entry.formName,
-          entry.entryId,
-          entry.entryType,
-          message.receivedAt.toISOString(),
-          entry.fullName,
-          entry.email,
-          entry.phone,
-          entry.licenseNumber,
-          entry.plan,
-          entry.amountCents,
-          entry.pageUrl,
-          JSON.stringify(entry.fields),
-          personId,
-          sender.from,
-          sender.verified,
-        ],
-      );
-      // A form filled on the website (finished or not) may start automations: welcome emails,
-      // "you didn't finish". Its own time, so an old entry read late never starts anything new.
-      if (inserted.length && personId)
-        await emit(tx, {
-          type: "form.submitted",
-          personId,
-          at: message.receivedAt,
-          data: {
-            formId: entry.formId,
-            formName: entry.formName,
-            formKind: "signup",
-            entryType: entry.entryType,
-            plan: normalizePlan(entry.plan),
-            // Where they filled it ("pick up where you left off" links back there).
-            ...(entry.pageUrl ? { pageUrl: entry.pageUrl } : {}),
-          },
+    // One email that can't be read or stored (anyone can send this subject: a NUL, a broken
+    // character, a value the database refuses) never keeps the real sign-ups after it out; it isn't
+    // stored, so the next check tries it again.
+    try {
+      const read = readMessage(await getMessage(ctx.fetch, token, id));
+      const clean = (v: string) => v.replace(/\u0000/g, "").toWellFormed();
+      const message = { ...read, subject: clean(read.subject), text: clean(read.text) };
+      const entry = parseSpiralEntry(message.subject, message.text);
+      if (!entry) {
+        ignored++;
+        continue;
+      }
+      if (isTestEntry(entry.email)) {
+        tests++;
+        continue;
+      }
+      // Anyone can send an email with this subject. Only one Gmail confirms came from Spiral NY's own
+      // website may add or move a lead or start an automation; any other still counts in Analytics.
+      const sender = verifiedSender(message.headers, config.formSenders ?? DEFAULT_FORM_SENDERS);
+      if (!sender.verified) unverified++;
+      await db.transaction(async (tx) => {
+        const personId = !sender.verified ? null : await upsertPerson(tx, {
+          fullName: entry.fullName,
+          email: entry.email,
+          phone: entry.phone,
+          licenseNumber: entry.licenseNumber,
+          seenAt: message.receivedAt,
+          signed: entry.entryType === "complete",
+          plan: normalizePlan(entry.plan),
+          origin: "website",
         });
-    });
-    written++;
-    days.push(todayIn(config.timezone, message.receivedAt));
+        const inserted = await tx.query(
+          `insert into spiral.form_entries
+             (gmail_message_id, form_id, form_name, entry_id, entry_type, received_at, full_name, email, phone,
+              license_number, plan, amount_cents, page_url, fields, person_id, sender, sender_verified)
+           values ($1, $2, $3, $4, $5, $6::timestamptz, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17)
+           on conflict (gmail_message_id) do nothing
+           returning id`,
+          [
+            message.id,
+            entry.formId,
+            entry.formName,
+            entry.entryId,
+            entry.entryType,
+            message.receivedAt.toISOString(),
+            entry.fullName,
+            entry.email,
+            entry.phone,
+            entry.licenseNumber,
+            entry.plan,
+            entry.amountCents,
+            entry.pageUrl,
+            JSON.stringify(entry.fields),
+            personId,
+            sender.from,
+            sender.verified,
+          ],
+        );
+        // A form filled on the website (finished or not) may start automations: welcome emails,
+        // "you didn't finish". Its own time, so an old entry read late never starts anything new.
+        if (inserted.length && personId)
+          await emit(tx, {
+            type: "form.submitted",
+            personId,
+            at: message.receivedAt,
+            data: {
+              formId: entry.formId,
+              formName: entry.formName,
+              formKind: "signup",
+              entryType: entry.entryType,
+              plan: normalizePlan(entry.plan),
+              // Where they filled it ("pick up where you left off" links back there).
+              ...(entry.pageUrl ? { pageUrl: entry.pageUrl } : {}),
+            },
+          });
+      });
+      written++;
+      days.push(todayIn(config.timezone, message.receivedAt));
+      } catch (error) {
+      // Gmail itself failing (down, a refused token) still fails the check, as before.
+      if (error instanceof HttpError) throw error;
+      console.error(`Form emails: message ${id} couldn't be stored, skipped this time:`, error);
+    }
   }
 
   const note =

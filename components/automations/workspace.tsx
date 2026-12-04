@@ -8,6 +8,7 @@ import { archiveAction, discardDraftAction, publishAction, saveDraftAction } fro
 import { InfoTip } from "@/components/analytics/info-tip";
 import { ModeSwitch, runCounts } from "@/components/settings/automations-section";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { panelId, tabId, UnderlineTabs } from "@/components/ui/underline-tabs";
@@ -97,12 +98,28 @@ export function AutomationWorkspace({
     return m;
   }, [problems, d.steps]);
 
-  // Leaving with unsaved changes asks first.
+  // Leaving with unsaved changes asks first: the browser asks on a reload or a closed tab, and a
+  // link inside Spiral OS (the sidebar, a breadcrumb) waits for "Leave without saving?".
+  const [leaving, setLeaving] = useState<string | null>(null);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    const click = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) return;
+      const url = new URL(a.href, location.href);
+      if (url.origin !== location.origin || (url.pathname === location.pathname && url.search === location.search)) return;
+      e.preventDefault();
+      e.stopPropagation(); // before Next's own link handler sees it
+      setLeaving(url.pathname + url.search + url.hash);
+    };
     addEventListener("beforeunload", warn);
-    return () => removeEventListener("beforeunload", warn);
+    document.addEventListener("click", click, true);
+    return () => {
+      removeEventListener("beforeunload", warn);
+      document.removeEventListener("click", click, true);
+    };
   }, [dirty]);
 
   const setDef = (next: Definition) => setDoc((x) => ({ ...x, definition: next }));
@@ -148,6 +165,44 @@ export function AutomationWorkspace({
 
   return (
     <div ref={root} className="flex flex-col gap-5">
+      <Dialog open={leaving !== null} onOpenChange={(open) => !open && setLeaving(null)}>
+        <DialogContent showCloseButton={false} className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Leave without saving?</DialogTitle>
+            <DialogDescription>Your changes to this automation aren&apos;t saved. Save them as a draft to keep them, or leave them behind.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-wrap gap-2 sm:justify-start">
+            <Button
+              disabled={busy}
+              onClick={() => {
+                const to = leaving!;
+                save(async () => {
+                  setLeaving(null);
+                  router.push(to);
+                });
+              }}
+            >
+              {busy && <Loader2 aria-hidden className="size-4 animate-spin" />}
+              Save draft and leave
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                const to = leaving!;
+                setLeaving(null);
+                setDoc(baseline!); // nothing unsaved now, so nothing asks again
+                router.push(to);
+              }}
+            >
+              Leave without saving
+            </Button>
+            <Button variant="ghost" onClick={() => setLeaving(null)}>
+              Stay
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex items-start gap-1">

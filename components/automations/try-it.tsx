@@ -45,7 +45,7 @@ export function TryIt({ definition, timeZone }: { definition: Definition; timeZo
   const [searching, startSearch] = useTransition();
   const [running, startRun] = useTransition();
 
-  // The leads most recently worked on, to pick from before anything is typed.
+  // The leads this person worked on last, to pick from before anything is typed.
   const [recent, setRecent] = useState<Lead[]>([]);
   useEffect(() => {
     let live = true;
@@ -116,7 +116,7 @@ export function TryIt({ definition, timeZone }: { definition: Definition; timeZo
             <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input id="try-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="A name, email or phone" autoComplete="off" className="pl-9" />
           </div>
-          {q.trim().length < 2 && recent.length > 0 && <p className="mt-1 text-xs font-semibold text-muted-foreground">Recently worked on</p>}
+          {q.trim().length < 2 && recent.length > 0 && <p className="mt-1 text-xs font-semibold text-muted-foreground">You worked on lately</p>}
           {(q.trim().length >= 2 || recent.length > 0) && (
             <ul aria-live="polite" aria-busy={searching} className="flex max-w-md flex-col divide-y rounded-xl border bg-card">
               {q.trim().length >= 2 && leads.length === 0 ? (
@@ -158,9 +158,14 @@ export function TryIt({ definition, timeZone }: { definition: Definition; timeZo
           <ol className="flex flex-col">
             {result.run.steps.map((s, i) => {
               const k = KIND[s.kind];
+              // A wait's time is when it ends, so it goes in its words ("until 5:14 PM"), not the time
+              // column, where it would read as if the wait happened then.
+              const at = when(s.at, timeZone, result.at);
+              const stamp = s.kind === "wait" ? "" : at;
+              const text = s.kind === "wait" ? `${s.text}, until ${at.replace(/^(Today|Tomorrow|Now)\b/, (w) => w.toLowerCase())}` : s.text;
               return (
                 <li key={i} className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3 pb-4 sm:grid-cols-[9rem_1.75rem_minmax(0,1fr)]">
-                  <span className="hidden pt-1 text-right text-xs font-semibold text-muted-foreground sm:block">{when(s.at, timeZone, result.at)}</span>
+                  <span className="hidden pt-1 text-right text-xs font-semibold text-muted-foreground sm:block">{stamp}</span>
                   <span className="relative flex justify-center">
                     <span className="z-10 flex size-7 items-center justify-center rounded-full border bg-card">
                       <k.Icon aria-hidden className={cn("size-3.5", k.tone)} />
@@ -168,8 +173,8 @@ export function TryIt({ definition, timeZone }: { definition: Definition; timeZo
                     {i < result.run.steps.length - 1 && <span aria-hidden className="absolute top-7 bottom-[-1rem] w-px bg-border" />}
                   </span>
                   <div className="min-w-0 pt-0.5">
-                    <p className="text-xs font-semibold text-muted-foreground sm:hidden">{when(s.at, timeZone, result.at)}</p>
-                    <p className={cn("text-sm font-semibold break-words", k.tone)}>{s.text}</p>
+                    {stamp && <p className="text-xs font-semibold text-muted-foreground sm:hidden">{stamp}</p>}
+                    <p className={cn("text-sm font-semibold break-words", k.tone)}>{text}</p>
                     {s.preview && (
                       <div className="mt-2 rounded-xl border bg-muted/50 p-3 text-sm">
                         {s.preview.subject && <p className="mb-2 font-semibold break-words">{s.preview.subject}</p>}

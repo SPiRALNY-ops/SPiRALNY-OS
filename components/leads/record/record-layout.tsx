@@ -56,7 +56,7 @@ export function RecordLayout({
   return (
     // Exactly the window's height (under the phone's top bar): the header stays, each column scrolls
     // on its own, and on a phone the composer sits at the bottom of the screen.
-    <div className="flex h-[calc(100dvh-3.5rem)] flex-col lg:h-dvh">
+    <div data-lead-page className="flex h-[calc(100dvh-3.5rem)] flex-col lg:h-dvh">
       {/* For the keyboard: straight to the reply box, past the header, About and the messages. */}
       <a
         href={`#body-${personId}`}
@@ -87,7 +87,7 @@ export function RecordLayout({
         ]}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 p-3 sm:px-6 sm:py-4 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:p-6 xl:grid-cols-[296px_minmax(0,1fr)_300px] 2xl:grid-cols-[320px_minmax(0,1fr)_360px] 3xl:grid-cols-[minmax(380px,1fr)_minmax(0,2.4fr)_minmax(440px,1.2fr)]">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 p-3 sm:px-6 sm:py-4 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:p-6 xl:grid-cols-[20rem_minmax(0,1fr)_300px] 2xl:grid-cols-[22rem_minmax(0,1fr)_360px] 3xl:grid-cols-[minmax(380px,1fr)_minmax(0,2.4fr)_minmax(440px,1.2fr)]">
         <section
           {...panel("about")}
           className={cn("flex min-h-0 flex-col lg:order-2 xl:order-1", pane !== "about" && "max-lg:hidden", side !== "about" && "lg:max-xl:hidden")}

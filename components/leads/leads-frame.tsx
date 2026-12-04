@@ -58,7 +58,7 @@ export function LeadsFrame({
           }
           actions={
             <>
-              <SearchBox className="hidden w-64 sm:block 2xl:w-80" value={view.filters.q} onSearch={(q) => go(leadsHref(view, { filters: { q }, limit: 0 }))} />
+              <SearchBox className="hidden w-36 sm:block 2xl:w-44 3xl:w-72" value={view.filters.q} onSearch={(q) => go(leadsHref(view, { filters: { q }, limit: 0 }))} />
               <FilterMenu view={view} team={team} onChange={go} />
               <AddLeadDialog team={team} viewerId={viewerId}>
                 <Button className="max-sm:size-9 max-sm:px-0">
@@ -107,9 +107,11 @@ const sinceLabel = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateStr
 function AttentionChips({ view, head, onChange }: { view: LeadsView; head: Headline; onChange: (href: string) => void }) {
   const [ref, fade] = useEdgeFade<HTMLUListElement>();
   const due = head.dueToday + head.overdue;
-  // Each label as words, and where they show: everywhere, in full from 1536 wide (a screen reader always
-  // hears them), or in short below that (where four chips share the row with the search):
-  // "9 to call", "1 unread", "3 to answer", "4 due, 1 late".
+  // Each label as words, and where they show: everywhere, in full from 1800 wide, or in short below
+  // that (where four chips share the row with the search): "9 to call", "1 unread", "3 to answer",
+  // "4 due, 1 late". The words not shown are display:none, so the chip's spoken name is exactly what it
+  // shows (voice control: "click 9 to call"); the full sentence is its tooltip and description. No
+  // sr-only text: inside this scrolling row it reached past the clipping and widened phones.
   type Word = [string, "all" | "wide" | "short"];
   const tasks: Word = [due === 1 ? "task " : "tasks ", "wide"];
   const chips: { key: Attention; n: number; words: Word[]; icon: React.ReactNode }[] = [
@@ -136,15 +138,17 @@ function AttentionChips({ view, head, onChange }: { view: LeadsView; head: Headl
   const shown = chips.filter((c) => c.n > 0 || view.filters.show === c.key);
   if (!shown.length) return <p className="truncate text-sm text-muted-foreground">Nothing is waiting on you.</p>;
   return (
-    <ul ref={ref} aria-label="Waiting on the team" className={cn("no-scrollbar flex min-w-0 gap-1.5 overflow-x-auto py-0.5", fade)}>
+    // `relative`: nothing inside can reach past the row's own clipping and widen a phone's page.
+    <ul ref={ref} aria-label="Waiting on the team" className={cn("no-scrollbar relative flex min-w-0 gap-1.5 overflow-x-auto py-0.5", fade)}>
       {shown.map((c) => {
         const on = view.filters.show === c.key;
+        const full = `${c.n} ${c.words.filter(([, w]) => w !== "short").map(([t]) => t).join("")}`;
         return (
           <li key={c.key} className="shrink-0">
             <button
               type="button"
               aria-pressed={on}
-              title={`${c.n} ${c.words.filter(([, w]) => w !== "short").map(([t]) => t).join("")}`}
+              title={full}
               onClick={() => onChange(leadsHref(view, { filters: { show: on ? null : c.key }, limit: 0 }))}
               className={cn(
                 "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
@@ -154,17 +158,11 @@ function AttentionChips({ view, head, onChange }: { view: LeadsView; head: Headl
               {c.icon}
               <span className="font-semibold tabular">{c.n}</span>
               <span className={on ? "" : "text-muted-foreground"}>
-                {c.words.map(([w, where], i) =>
-                  where === "short" ? (
-                    <span key={i} aria-hidden className="2xl:hidden">
-                      {w}
-                    </span>
-                  ) : (
-                    <span key={i} className={where === "wide" ? "max-2xl:sr-only" : undefined}>
-                      {w}
-                    </span>
-                  ),
-                )}
+                {c.words.map(([w, where], i) => (
+                  <span key={i} className={where === "short" ? "3xl:hidden" : where === "wide" ? "hidden 3xl:inline" : undefined}>
+                    {w}
+                  </span>
+                ))}
               </span>
               {on && <X aria-hidden className="size-3.5" />}
             </button>
@@ -181,8 +179,10 @@ function SearchBox({ value, onSearch, className }: { value: string; onSearch: (q
   const last = useRef(value);
   const timer = useRef<number | undefined>(undefined);
   // A new view from elsewhere (a filter chip, Back) shows its own search.
+  // (Compared trimmed: the address keeps the search without its spaces, so "ui check " coming back
+  // as "ui check" is the same search, and the box mustn't be reset under someone still typing.)
   useEffect(() => {
-    if (value !== last.current) {
+    if (value.trim() !== last.current.trim()) {
       last.current = value;
       setText(value);
     }

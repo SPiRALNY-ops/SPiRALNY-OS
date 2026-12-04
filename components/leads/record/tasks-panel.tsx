@@ -9,6 +9,7 @@ import { ChoiceSelect, choiceValue } from "@/components/ui/choice-select";
 import { Input } from "@/components/ui/input";
 import type { Person, TaskItem } from "@/lib/leads/types";
 import { todayIn } from "@/lib/analytics/range";
+import { dayInWords } from "@/lib/leads/format";
 import { addDaysTo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { actionFailed, holdRefresh, useLeadAction } from "../use-lead-action";
@@ -152,19 +153,22 @@ function AddTask({ id, team, viewerId }: { id: string; team: Person[]; viewerId:
       key={round}
       className="@container flex flex-col gap-3 rounded-xl border p-3"
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          close();
-        }
+        // Not an Escape that closed the "For" menu (drawn elsewhere in the page; it already handled it).
+        if (e.key !== "Escape" || e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;
+        e.preventDefault();
+        close();
       }}
-      action={(form) =>
+      // onSubmit, not action: a form action empties the fields even when the save fails.
+      onSubmit={(e) => {
+        e.preventDefault();
+        const form = new FormData(e.currentTarget);
         run(() => addTask({ id, title: form.get("title"), dueOn: form.get("dueOn"), dueTime: due ? time || null : null, assignedTo: choiceValue(form.get("assignedTo")) }), {
           onOk: () => {
             setRound((n) => n + 1);
             close();
           },
-        })
-      }
+        });
+      }}
     >
       <label className="flex flex-col gap-1.5 text-sm font-medium" htmlFor={`new-task-${id}`}>
         What needs doing
@@ -175,7 +179,21 @@ function AddTask({ id, team, viewerId }: { id: string; team: Person[]; viewerId:
           <label htmlFor={`due-${id}`} className="text-sm font-medium">
             Due
           </label>
-          <Input id={`due-${id}`} name="dueOn" type="date" value={due} onChange={(e) => setDue(e.target.value)} className="h-9 w-full min-w-0" />
+          <Input
+            id={`due-${id}`}
+            name="dueOn"
+            type="date"
+            value={due}
+            onChange={(e) => setDue(e.target.value)}
+            aria-describedby={due ? `due-words-${id}` : undefined}
+            className="h-9 w-full min-w-0"
+          />
+          {/* The day in words (the field itself shows the browser's own date order). */}
+          {/^\d{4}-\d{2}-\d{2}$/.test(due) && (
+            <p id={`due-words-${id}`} className="text-xs text-muted-foreground">
+              {dayInWords(due, today)}
+            </p>
+          )}
           <div role="group" aria-label="Quick due dates" className="flex flex-wrap gap-1">
             {PRESETS.map((p) => {
               const day = addDaysTo(today, p.days);

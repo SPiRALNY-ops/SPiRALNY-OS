@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useEffect, useOptimistic, useState } from "react";
+import { startTransition, useEffect, useOptimistic, useRef, useState } from "react";
 import { toast } from "sonner";
 import { addNote, deleteNote, editNote } from "@/app/(os)/leads/actions";
 import { Button } from "@/components/ui/button";
@@ -17,18 +17,23 @@ function useHoldWhile(active: boolean) {
 /** What the team knows about this lead, newest first. Notes can be changed only by whoever wrote them. */
 export function NotesPanel({ id, notes }: { id: string; notes: NoteItem[] }) {
   const [text, setText] = useState("");
-  const [shown, addPending] = useOptimistic(notes, (list, body: string) => [
-    { id: "pending", body, author: "You", mine: true, at: "", when: "Saving…", edited: false },
+  const [shown, addPending] = useOptimistic(notes, (list, note: { key: string; body: string }) => [
+    { id: note.key, body: note.body, author: "You", mine: true, at: "", when: "Saving…", edited: false },
     ...list,
   ]);
   useHoldWhile(text.trim().length > 0);
+  // The words being saved: a second ⌘+Enter (or click) before the box empties never saves them twice.
+  const saving = useRef<string | null>(null);
+  const count = useRef(0);
 
   const submit = () => {
     const body = text.trim();
-    if (!body) return;
+    if (!body || saving.current === body) return;
+    saving.current = body;
+    setText(""); // at once, outside the transition, so the box is empty before the next key
+    const key = `pending-${++count.current}`;
     startTransition(async () => {
-      addPending(body);
-      setText("");
+      addPending({ key, body });
       try {
         const r = await addNote({ id, body });
         if (r && !r.ok) {
@@ -38,6 +43,8 @@ export function NotesPanel({ id, notes }: { id: string; notes: NoteItem[] }) {
       } catch (error) {
         setText(body);
         actionFailed(error);
+      } finally {
+        saving.current = null;
       }
     });
   };

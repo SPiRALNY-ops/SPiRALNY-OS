@@ -206,6 +206,7 @@ function Card({ o, connections }: { o: Item; connections: Connections }) {
             <Step state={o.steps.emails?.state}>
               {o.personalEmail ? `An email to ${o.personalEmail} saying where to sign in (never a password)` : "No email to them (no address)"}
               {connections.notify.length ? `, and the new website profile to ${connections.notify.join(", ")}` : ""}
+              {o.steps.emails?.note && <span className="mt-0.5 block font-semibold text-bad">{o.steps.emails.note}</span>}
             </Step>
           </ul>
         )}

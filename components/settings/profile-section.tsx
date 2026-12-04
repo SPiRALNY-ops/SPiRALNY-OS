@@ -19,7 +19,7 @@ export function ProfileSection({ profile, email }: { profile: MyProfile; email: 
   const dirty =
     cell !== (profile.cellPhone ? formatE164(profile.cellPhone) : "") || alerts !== profile.textAlerts || signature !== (profile.emailSignature ?? "");
   return (
-    <Section id="me" title="Your alerts and signature" intro={<>Just for you ({email}). The rest of the team set their own.</>}>
+    <Section id="me" title="Alerts and signature" intro={<>Just for you ({email}). The rest of the team set their own.</>}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -37,9 +37,17 @@ export function ProfileSection({ profile, email }: { profile: MyProfile; email: 
                 <input type="checkbox" checked={alerts} onChange={(e) => setAlerts(e.target.checked)} className="size-4 accent-[var(--primary)]" />
                 Text me when a lead texts in
               </label>
+              {/* A note, not an error: a new teammate simply hasn't added it yet. */}
               {alerts && !cell.trim() && (
-                <p role="status" className="mt-1 text-[13px] font-semibold text-bad">
-                  Add your cell above, or these texts have nowhere to go.
+                <p role="status" className="mt-1 text-[13px] text-muted-foreground">
+                  They go to your cell once it&apos;s added.{" "}
+                  <button
+                    type="button"
+                    onClick={() => document.getElementById("my-cell")?.focus()}
+                    className="inline-flex min-h-6 items-center font-semibold text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    Add your cell
+                  </button>
                 </p>
               )}
             </SettingRow>

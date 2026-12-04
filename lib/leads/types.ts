@@ -238,3 +238,6 @@ export type LeadRecord = {
 };
 
 export type ActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; id?: string; code?: string };
+
+/** A tag to pick, with the automations adding it starts (their mode now), so nobody starts one unawares. */
+export type TagChoice = { id: string; name: string; people: number; starts: { name: string; mode: "off" | "test" | "on" }[] };

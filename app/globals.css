@@ -239,6 +239,14 @@
     --chart-5: #898781;
   }
 
+  /* On a lead's page the reply box (and its Send) fills the bottom of the screen: toasts (bottom
+     right) rise above it from a laptop up. Sonner sets the offset inline, hence !important. */
+  @media (min-width: 64rem) {
+    body:has([data-lead-page]) [data-sonner-toaster][data-y-position="bottom"] {
+      --offset-bottom: 11rem !important;
+    }
+  }
+
   /* A sideways-scrolling row fades at the edge that hides more (see useEdgeFade). */
   .fade-r {
     mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);

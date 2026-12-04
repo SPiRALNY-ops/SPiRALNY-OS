@@ -24,7 +24,7 @@ export function PageHeader({
   className?: string;
 }) {
   return (
-    <header className={cn("flex flex-wrap items-end justify-between gap-x-4 gap-y-3", toolbar && "items-center gap-x-6", className)}>
+    <header className={cn("flex flex-wrap items-end justify-between gap-x-4 gap-y-3", toolbar && "items-center gap-x-4", className)}>
       <div className="min-w-0">
         <div className="flex items-center gap-1">
           <h1 className="brand-underline text-2xl leading-tight font-bold tracking-tight">{title}</h1>

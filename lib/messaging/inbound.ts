@@ -21,6 +21,7 @@ import { HttpError } from "@/lib/sources/http";
 import { firstAddress, headerMap, parseAddress, readPayload } from "@/lib/sources/mime";
 import { acquireLease, readMarker, releaseLease, renewLease, writeMarker } from "@/lib/sync/lease";
 import { countAsContact, queueMessage, suppress } from "./outbox";
+import { readSettings } from "./settings";
 import { htmlToText, newPart, snippetOf } from "./render";
 
 type Tx = Pick<Db, "query">;
@@ -60,7 +61,8 @@ export async function personForPhone(tx: Tx, from: string): Promise<{ id: string
   await tx.query("select pg_advisory_xact_lock(hashtext($1))", [`phone:${from}`]);
   const stored = toStoredPhone(from);
   let [person] = await tx.query<{ id: string; full_name: string | null; origin: string; removed_at: Date | null }>(
-    "select id, full_name, origin, removed_at from spiral.people where phone = $1 order by (origin = 'lead_sheet'), first_seen_at limit 1",
+    // Someone on the board first (a removed lead with the same number never takes their messages).
+    "select id, full_name, origin, removed_at from spiral.people where phone = $1 order by (removed_at is not null), (origin = 'lead_sheet'), first_seen_at limit 1",
     [stored],
   );
   if (!person) {
@@ -93,20 +95,31 @@ export async function personForPhone(tx: Tx, from: string): Promise<{ id: string
  * buzz, not five.
  */
 /**
- * A text to the lead's assignee (or everyone with alerts on), at most one per lead per cell in 10
- * minutes. `personId` null is a voicemail no lead belongs to (a hidden number): everyone hears,
- * each time (there's no lead to look at, so every voicemail is its own news).
+ * A text to the lead's assignee, at most one per lead per cell in 10 minutes. When the assignee
+ * can't get one (no cell, alerts off, no longer on the team), the same way a call rings: Settings'
+ * chosen person, else everyone with alerts on. `personId` null is a voicemail no lead belongs to (a
+ * hidden number): everyone hears, each time (there's no lead to look at, so every voicemail is news).
  */
-export async function alertTeam(tx: Tx, a: { personId: string | null; text: string }) {
+/**
+ * `oneOff`: an event that happens once (a set-up finished or stuck), so it always goes; the
+ * 10-minute limit is for messages, which can come in bursts.
+ */
+export async function alertTeam(tx: Tx, a: { personId: string | null; text: string; oneOff?: boolean }) {
   const [p] = a.personId ? await tx.query<{ assigned_to: string | null }>("select assigned_to from spiral.people where id = $1", [a.personId]) : [];
-  const recipients = await tx.query<{ cell_phone: string }>(
-    `select cell_phone from spiral.profiles
-      where cell_phone is not null and text_alerts and role in ('owner', 'team')
-        and ($1::uuid is null or user_id = $1::uuid)`,
-    [p?.assigned_to ?? null],
-  );
+  const reachable = (userId: string | null) =>
+    tx.query<{ cell_phone: string }>(
+      `select cell_phone from spiral.profiles
+        where cell_phone is not null and text_alerts and role in ('owner', 'team') and ($1::uuid is null or user_id = $1::uuid)`,
+      [userId],
+    );
+  let recipients = p?.assigned_to ? await reachable(p.assigned_to) : [];
+  if (!recipients.length && p?.assigned_to) {
+    const chosen = (await readSettings(tx)).calls.ringUserId;
+    if (chosen && chosen !== p.assigned_to) recipients = await reachable(chosen);
+  }
+  if (!recipients.length) recipients = await reachable(null);
   for (const r of recipients) {
-    const [recent] = a.personId
+    const [recent] = a.personId && !a.oneOff
       ? await tx.query("select 1 from spiral.messages where purpose = 'alert' and to_address = $1 and person_id = $2 and created_at > now() - interval '10 minutes' limit 1", [
           r.cell_phone,
           a.personId,
@@ -209,6 +222,12 @@ export type ImportResult = { status: "ok" | "busy" | "started"; checked: number;
 const LEASE = { key: "gmail_import_lease", minutes: 2 };
 const MARKER = "gmail_history_id";
 const FAILURES = "gmail_import_failures";
+/**
+ * The messages already looked at since the history marker (most aren't a lead's, so nothing is
+ * stored for them): a run that runs out of time carries on after them next time, instead of reading
+ * the same backlog again and never reaching what's behind it.
+ */
+const CHECKED = "gmail_import_checked";
 
 /**
  * Reads what's new in info@ since last time (Gmail's history), keeps what belongs to a lead's
@@ -251,10 +270,15 @@ export async function importMail(deps: { db: Db; mailbox: Mailbox; mailAddress: 
     // (an autosaved draft replaced by the next, a message deleted for good) is skipped at once; any
     // other failure is tried again on the next run, and after 3 runs it's skipped too.
     const failures: Record<string, number> = JSON.parse((await readMarker(db, FAILURES)) ?? "{}");
+    const progress = JSON.parse((await readMarker(db, CHECKED)) ?? "null") as { from: string; ids: string[] } | null;
+    const checked = new Set(progress?.from === from ? progress.ids : []);
+    const saveProgress = () => writeMarker(db, CHECKED, JSON.stringify({ from, ids: [...checked] }));
     for (const id of ids) {
-      if (known.has(id)) continue;
+      if (known.has(id) || checked.has(id)) continue;
       if (Date.now() - started > (deps.budgetMs ?? 40_000)) {
-        // Out of time: keep the marker where it was, so the rest is read next time.
+        // Out of time: keep the marker where it was, and what's been looked at, so the next run
+        // carries on from here.
+        await saveProgress();
         return result;
       }
       result.checked++;
@@ -273,10 +297,16 @@ export async function importMail(deps: { db: Db; mailbox: Mailbox; mailAddress: 
       }
       if (outcome === "stored") result.stored++;
       if (outcome === "bounced") result.bounced++;
+      checked.add(id);
+      if (checked.size % 25 === 0) await saveProgress();
       // Ran past the lease and another server took over: it carries on from the marker; this one stops.
-      if (!(await renewLease(db, lease))) return result;
+      if (!(await renewLease(db, lease))) {
+        await saveProgress();
+        return result;
+      }
     }
     await writeMarker(db, FAILURES, "{}");
+    await writeMarker(db, CHECKED, "null");
     await writeMarker(db, MARKER, next);
     await writeMarker(db, "gmail_import_at", new Date().toISOString());
     return result;
@@ -411,20 +441,40 @@ async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }
 }
 
 /**
+ * What a mail server's report says (RFC 3464's Action and Status, or the words Gmail and others use):
+ *  - "delayed": a temporary problem, still being retried (Gmail's "Delivery incomplete"): nothing to do;
+ *  - "address": the address doesn't take mail (5.1.x, 5.2.1, "address not found"): an opt-out;
+ *  - "refused": failed for another reason (a policy or spam block, 5.7.x): not delivered, no opt-out;
+ *  - "unknown": a failure that says no more (an X-Failed-Recipients header alone): treated as an address.
+ */
+export function bounceKind(subject: string, text: string): "delayed" | "address" | "refused" | "unknown" {
+  const action = /^\s*Action:\s*(\w+)/im.exec(text)?.[1]?.toLowerCase();
+  const status = /^\s*Status:\s*([245])\.(\d{1,3})\.(\d{1,3})/im.exec(text);
+  if (action === "delayed" || action === "relayed" || action === "delivered" || action === "expanded") return "delayed";
+  if (status?.[1] === "4") return "delayed";
+  if (!action && !status && (/\bdelay(ed)?\b/i.test(subject) || /temporary problem|will (keep trying|retry)|delivery incomplete/i.test(text))) return "delayed";
+  // RFC 3463: X.1.x is the address (unknown mailbox, bad domain, moved); 5.2.1 a disabled mailbox.
+  if (status?.[1] === "5" && (status[2] === "1" || (status[2] === "2" && status[3] === "1"))) return "address";
+  if (status?.[1] === "2") return "delayed";
+  if (/address (was )?not found|does ?n[o']t exist|user (is )?unknown|unknown user|no such (user|mailbox|recipient)|mailbox (is )?unavailable|invalid recipient|recipient address rejected/i.test(text)) return "address";
+  if (status?.[1] === "5" || action === "failed") return "refused";
+  return "unknown";
+}
+
+/**
  * A bounce: the addresses it names that Spiral OS emailed become opt-outs ("the email bounced"),
  * and the email that bounced is marked as not delivered. Anyone can send info@ something that looks
  * like a bounce, so it only counts for an email it's really about: one in the same Gmail thread (Gmail
- * files a bounce with the email it returns), or one whose Message-ID it quotes.
+ * files a bounce with the email it returns), or one whose Message-ID it quotes. A delay report changes
+ * nothing; a refusal that isn't about the address marks the email not delivered without an opt-out.
  */
 async function handleBounce(deps: { db: Db; mailbox: Mailbox }, meta: GmailFullMessage, h: Map<string, string>): Promise<boolean> {
   const named = (h.get("x-failed-recipients") ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-  let candidates = named;
-  let text = "";
-  if (!candidates.length) {
-    const read = readPayload((await deps.mailbox.full(meta.id)).payload);
-    text = `${read.text ?? ""}\n${read.html ? htmlToText(read.html) : ""}`;
-    candidates = [...new Set(text.toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) ?? [])];
-  }
+  const read = readPayload((await deps.mailbox.full(meta.id)).payload);
+  const text = `${read.text ?? ""}\n${read.html ? htmlToText(read.html) : ""}`;
+  const kind = bounceKind(h.get("subject") ?? "", text);
+  if (kind === "delayed") return true; // handled: a mail server's note, not a lead's message
+  const candidates = named.length ? named : [...new Set(text.toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) ?? [])];
   if (!candidates.length) return false;
   const refs = [...idsIn(h.get("in-reply-to")), ...idsIn(h.get("references")), ...idsIn(text)];
   return deps.db.transaction(async (tx) => {
@@ -439,6 +489,15 @@ async function handleBounce(deps: { db: Db; mailbox: Mailbox }, meta: GmailFullM
       [candidates, meta.threadId, refs],
     );
     for (const hit of hits) {
+      if (kind === "refused") {
+        // Not the address: their server refused this email (a policy or spam block). Not delivered,
+        // and nothing else changes (the next email may well get through).
+        await tx.query("update spiral.messages set status = 'failed', error = $2, error_code = 'refused', updated_at = now() where id = $1", [
+          hit.id,
+          "Their mail server refused this email (often a spam or policy block). Nothing else was changed.",
+        ]);
+        continue;
+      }
       await tx.query("update spiral.messages set status = 'failed', error = $2, error_code = 'bounced', updated_at = now() where id = $1", [
         hit.id,
         "The email bounced: the address doesn't accept mail.",

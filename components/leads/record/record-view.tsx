@@ -104,7 +104,7 @@ function NoConversation() {
 function Notice({ children }: { children: React.ReactNode }) {
   return (
     <div className="p-4 sm:p-6 lg:p-8">
-      <div className="max-w-xl rounded-2xl border bg-card p-5 sm:p-6">{children}</div>
+      <div className="max-w-2xl rounded-2xl border bg-card p-6 sm:p-8">{children}</div>
     </div>
   );
 }

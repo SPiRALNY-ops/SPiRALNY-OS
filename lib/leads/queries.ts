@@ -6,7 +6,7 @@ import type { Db } from "@/lib/db/types";
 import { env } from "@/lib/env";
 import { readMarker } from "@/lib/sync/lease";
 import { wallTime } from "@/lib/time";
-import { personRuns, type PersonRun } from "@/lib/automations/queries";
+import { automationsByTag, personRuns, type PersonRun } from "@/lib/automations/queries";
 import { momentIn } from "./moment";
 import { connections } from "@/lib/messaging/server";
 import { ceilingFrom } from "@/lib/messaging/settings";
@@ -32,6 +32,7 @@ import {
   type NoteItem,
   type Person,
   type Stage,
+  type TagChoice,
   type TaskItem,
 } from "./types";
 
@@ -283,6 +284,26 @@ export async function readList(db: Pick<Db, "query">, filters: Filters, viewerId
     ),
   ]);
   return { rows: rows.map((r) => toCard(r, { ...c, viewerId })), total: count?.n ?? 0 };
+}
+
+/** At most this many leads are chosen by "Choose all that match" (bulk changes go one lead at a time). */
+export const MATCHING_CAP = 2000;
+
+/** Every lead the list's filters match, in the list's order (for bulk changes to all of them). */
+export async function matchingLeads(
+  db: Pick<Db, "query">,
+  filters: Filters,
+  viewerId: string,
+  sort: ListSort,
+): Promise<{ id: string; name: string; stage: Stage; assignedId: string | null }[]> {
+  const ctx = await contextOf(db, todayIn(env().TIMEZONE));
+  const { where, params } = filterSql(filters, viewerId, ctx, 2);
+  const rows = await db.query<{ id: string; name: string; stage: Stage; assigned_to: string | null }>(
+    `select p.id, coalesce(p.full_name, p.email, p.phone, '') as name, p.stage, p.assigned_to from spiral.people p
+      where ${where} order by ${LIST_ORDER[sort]} limit $1`,
+    [MATCHING_CAP, ...params],
+  );
+  return rows.map((r) => ({ id: r.id, name: r.name, stage: r.stage, assignedId: r.assigned_to }));
 }
 
 /** The numbers in the band at the top of the page (never filtered). */
@@ -543,9 +564,15 @@ export async function leadConversation(id: string, viewerId: string): Promise<Co
 }
 
 /** Every tag, for the tag picker (with how many leads have each). */
-export async function tagChoices(): Promise<{ id: string; name: string; people: number }[]> {
+export async function tagChoices(): Promise<TagChoice[]> {
   await connection();
-  return allTags(await getDb());
+  return tagChoicesFrom(await getDb());
+}
+
+/** Every tag, how many leads have it, and the automations it starts. */
+export async function tagChoicesFrom(db: Db): Promise<TagChoice[]> {
+  const [tags, starts] = await Promise.all([allTags(db), automationsByTag(db)]);
+  return tags.map((t) => ({ ...t, starts: (starts.get(t.name.trim().toLowerCase()) ?? []).map((a) => ({ name: a.name, mode: a.mode })) }));
 }
 
 /** Leads with a reply nobody has opened (the count beside Leads in the sidebar). */

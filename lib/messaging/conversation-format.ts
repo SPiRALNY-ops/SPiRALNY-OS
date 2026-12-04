@@ -55,6 +55,7 @@ export function callLabel(m: Pick<ConversationMessage, "direction" | "call">): s
     case "canceled":
       return m.direction === "in" ? "Missed call (they hung up)" : "Call canceled";
     default:
-      return len ? `Call, ${len}` : "Call";
+      // No outcome on record (an imported call): at least which way it went.
+      return `${m.direction === "in" ? "Incoming call" : "Outgoing call"}${len ? `, ${len}` : ""}`;
   }
 }

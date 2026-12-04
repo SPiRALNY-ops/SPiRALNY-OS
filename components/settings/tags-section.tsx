@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { deleteTag, renameTag } from "@/app/(os)/settings/actions";
+import { quoted } from "@/components/leads/tag-picker";
 import { useLeadAction } from "@/components/leads/use-lead-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,7 +46,7 @@ function TagRow({ tag, canEdit }: { tag: TagItem; canEdit: boolean }) {
   const [name, setName] = useState(tag.name);
   const { pending, run } = useLeadAction();
   const starts = tag.starts.length > 0;
-  const startsWords = tag.starts.map((a) => `“${a.name}”`).join(", ");
+  const startsWords = tag.starts.map((a) => quoted(a.name)).join(", ");
   return (
     <li className="group/row grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-0.5 px-5 py-2 text-sm md:grid-cols-[minmax(0,1.2fr)_7rem_minmax(0,1.5fr)_auto]">
       {editing ? (
@@ -69,9 +70,12 @@ function TagRow({ tag, canEdit }: { tag: TagItem; canEdit: boolean }) {
             </Button>
           </div>
           {starts && (
-            <p role="note" className="text-[13px] font-semibold text-bad">
-              {startsWords} {tag.starts.length === 1 ? "starts" : "start"} when someone gets “{tag.name}”. Renamed, it won&apos;t start any more until its
-              trigger is changed to the new name.
+            <p role="note" className="flex items-start gap-1.5 text-[13px] font-semibold">
+              <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              <span>
+                {startsWords} {tag.starts.length === 1 ? "starts" : "start"} when someone gets {quoted(tag.name)}. Renamed, {tag.starts.length === 1 ? "it" : "they"}{" "}
+                won&apos;t start any more until {tag.starts.length === 1 ? "its trigger is" : "their triggers are"} changed to the new name.
+              </span>
             </p>
           )}
         </form>
@@ -109,7 +113,7 @@ function TagRow({ tag, canEdit }: { tag: TagItem; canEdit: boolean }) {
             (confirming ? (
               <span role="group" aria-label={`Delete ${tag.name}`} className="col-span-2 flex flex-col gap-2 md:col-span-4">
                 <span className="text-[13px] font-semibold">
-                  Take “{tag.name}” off {tag.people === 1 ? "1 lead" : `all ${tag.people.toLocaleString("en-US")} leads`}?
+                  Take {quoted(tag.name)} off {tag.people === 1 ? "1 lead" : `all ${tag.people.toLocaleString("en-US")} leads`}?
                   {starts && (
                     <span className="block font-normal text-muted-foreground">
                       {startsWords} {tag.starts.length === 1 ? "stays" : "stay"}, and start again only when someone is given this tag.
@@ -122,7 +126,7 @@ function TagRow({ tag, canEdit }: { tag: TagItem; canEdit: boolean }) {
                     size="sm"
                     variant="destructive"
                     disabled={pending}
-                    onClick={() => run(() => deleteTag({ id: tag.id }), { onOk: () => toast(`Deleted “${tag.name}”`) })}
+                    onClick={() => run(() => deleteTag({ id: tag.id }), { onOk: () => toast(`Deleted ${quoted(tag.name)}`) })}
                   >
                     Delete
                   </Button>

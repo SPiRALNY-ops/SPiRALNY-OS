@@ -109,7 +109,7 @@ export function MessageItem({ m }: { m: ConversationMessage }) {
             a.contentType.startsWith("audio/") ? (
               <li key={a.id} className="w-full max-w-sm">
                 {/* A call's recording plays in place. */}
-                <audio controls preload="none" src={`/api/leads/messages/${m.id}/attachments/${a.id}`} className="h-10 w-full" aria-label={a.filename}>
+                <audio controls preload="none" src={`/api/leads/messages/${m.id}/attachments/${a.id}`} className="h-10 w-full [color-scheme:light] dark:[color-scheme:dark]" aria-label={a.filename}>
                   <a href={`/api/leads/messages/${m.id}/attachments/${a.id}`}>{a.filename}</a>
                 </audio>
               </li>

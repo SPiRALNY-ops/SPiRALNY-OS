@@ -29,7 +29,7 @@ function shown(f: LeadField): React.ReactNode {
 
 /** One custom field on a lead, edited in place like the other details (the input fits the field's kind). */
 export function CustomFieldRow({ id, field }: { id: string; field: LeadField }) {
-  const { editing, open, close, formProps, triggerRef } = useInlineEdit(`${id}:fields.${field.key}`);
+  const { editing, open, close, saving, formProps, triggerRef } = useInlineEdit(`${id}:fields.${field.key}`);
   const [problem, setProblem] = useState<string | null>(null);
   const { pending, run } = useLeadAction();
   const inputId = `field-${field.key}-${id}`;
@@ -59,12 +59,29 @@ export function CustomFieldRow({ id, field }: { id: string; field: LeadField }) 
     <div className="px-3 py-2.5">
       <dt className="sr-only">{field.label}</dt>
       <dd>
-        <form {...formProps} className="flex flex-col gap-2" action={(form) => save(String(form.get("value") ?? ""))}>
+        <form
+          {...formProps}
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save(String(new FormData(e.currentTarget).get("value") ?? ""));
+          }}
+        >
           <label htmlFor={inputId} className="text-sm text-muted-foreground">
             {field.label}
           </label>
           {field.kind === "select" ? (
-            <select id={inputId} name="value" defaultValue={field.value ?? ""} className={selectClass} autoFocus disabled={pending} onChange={(e) => save(e.target.value)}>
+            <select
+              id={inputId}
+              name="value"
+              defaultValue={field.value ?? ""}
+              className={selectClass}
+              autoFocus
+              onChange={(e) => {
+                saving();
+                save(e.target.value);
+              }}
+            >
               <option value="">Not known yet</option>
               {/* A choice since removed in Settings keeps showing until it's changed. */}
               {field.value && !field.options.includes(field.value) && <option value={field.value}>{field.value}</option>}

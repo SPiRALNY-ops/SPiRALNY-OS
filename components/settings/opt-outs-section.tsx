@@ -26,7 +26,8 @@ const CHANNEL: Record<OptChannel, { label: string; what: string }> = {
 const ORDER: OptChannel[] = ["email", "sms", "call"];
 
 const shown = (o: Pick<OptOut, "channel" | "address">) => (o.channel === "email" ? o.address : formatE164(o.address));
-const when = (at: string) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+/** On New York's calendar, the same on the server and in any browser. */
+const when = (at: string) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
 
 /**
  * Everyone who must not get email, texts or calls: one row per person (their name opens the lead),

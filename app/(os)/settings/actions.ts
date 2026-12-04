@@ -30,9 +30,12 @@ async function signedIn() {
 const id = z.uuid();
 const channel = z.enum(["email", "sms"]);
 
+/**
+ * The rules only. Off/Test/On and Pause save on their own (setSendingMode, setSendingPaused): a page
+ * opened before someone paused must never un-pause by saving its rules. (Older pages still send
+ * modes and paused; zod drops them.)
+ */
 const SendingInput = z.object({
-  modes: z.object({ email: z.enum(["outbox", "allowlist", "live"]), sms: z.enum(["outbox", "allowlist", "live"]) }),
-  paused: z.boolean(),
   quietStart: z.coerce.number().int().min(0).max(23),
   quietEnd: z.coerce.number().int().min(1).max(24),
   emailDailyCap: z.coerce.number().int().min(1, "At least 1 a day.").max(2000, "Google allows at most 2,000 a day."),
@@ -51,12 +54,10 @@ export async function saveSending(input: unknown): Promise<ActionResult> {
   if (lines.length > 20) return { ok: false, error: "Keep the test list to 20 addresses." };
   if (p.data.quietEnd <= p.data.quietStart) return { ok: false, error: "Texts must be allowed for at least an hour a day." };
   const db = await getDb();
-  // Everything this form doesn't change (the call settings) stays as it is.
+  // Everything this form doesn't change (the switches, the call settings) stays as it is now.
   const current = await readSettings(db);
   const parsed = MessagingSettings.safeParse({
     ...current,
-    modes: p.data.modes,
-    paused: p.data.paused,
     quietHours: { start: p.data.quietStart, end: Math.min(p.data.quietEnd, 23) },
     emailDailyCap: p.data.emailDailyCap,
     companyAddress: p.data.companyAddress,
@@ -111,7 +112,7 @@ export async function saveCalls(input: unknown): Promise<ActionResult> {
   const db = await getDb();
   if (p.data.ringUserId) {
     const [u] = await db.query<{ cell_phone: string | null }>("select cell_phone from spiral.profiles where user_id = $1 and role in ('owner', 'team')", [p.data.ringUserId]);
-    if (!u?.cell_phone) return { ok: false, error: "That person has no cell in Spiral OS yet: they add it under Your alerts and signature." };
+    if (!u?.cell_phone) return { ok: false, error: "That person has no cell in Spiral OS yet: they add it under Settings, Alerts and signature." };
   }
   const current = await readSettings(db);
   await writeSettings(db, user.id, { ...current, calls: p.data });

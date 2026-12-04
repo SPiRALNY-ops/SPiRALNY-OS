@@ -27,6 +27,8 @@ export type CalendarEvent = {
   attendees?: CalendarAttendee[];
   /** Who made it (Events resource "organizer"; self = the calendar being read). */
   organizer?: { email?: string; self?: boolean };
+  /** When the meeting was made (Events resource "created", RFC 3339). */
+  created?: string;
   eventType?: string;
 };
 export type EventsPage = { items?: CalendarEvent[]; nextPageToken?: string; nextSyncToken?: string };

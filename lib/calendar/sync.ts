@@ -163,22 +163,28 @@ export async function applyEvent(tx: Tx, e: CalendarEvent, starts: boolean, now:
     const place = placeOf(e);
     for (const a of e.attendees ?? []) {
       const email = a.email?.trim().toLowerCase();
-      if (!email || a.self || a.organizer || a.resource || own(email)) continue;
+      // The lead may be the organizer (they invited Marcel, and he accepted): only the calendar's
+      // own owner, rooms and Spiral NY's own addresses are left out.
+      if (!email || a.self || a.resource || own(email)) continue;
       const [person] = await tx.query<{ id: string }>("select id from spiral.people where lower(email) = $1 order by removed_at nulls first limit 1", [email]);
       if (!person) continue; // only people Spiral OS knows: Marcel's other meetings stay his
       const externalId = `${e.id}|${email}`;
       seen.add(externalId);
       const status = statusOf(a.responseStatus);
       const before = existing.find((x) => x.external_id === externalId);
+      // A new row is dated when the meeting was made in Google (not when Spiral OS first read it), so
+      // "booked since this run started" means what it says.
+      const made = e.created && !Number.isNaN(Date.parse(e.created)) ? new Date(Math.min(Date.parse(e.created), now.getTime())).toISOString() : null;
       const [row] = await tx.query<{ id: string }>(
-        `insert into spiral.appointments (person_id, source, external_id, calendar, title, starts_at, ends_at, status, location)
-         values ($1, 'google', $2, 'Google Calendar', $3, $4, $5, $6, $7)
+        `insert into spiral.appointments (person_id, source, external_id, calendar, title, starts_at, ends_at, status, location, created_at)
+         values ($1, 'google', $2, 'Google Calendar', $3, $4, $5, $6, $7, coalesce($8::timestamptz, now()))
          on conflict (source, external_id) do update set person_id = excluded.person_id, title = excluded.title, starts_at = excluded.starts_at,
            ends_at = excluded.ends_at, status = excluded.status, location = excluded.location, updated_at = now()
          returning id`,
-        [person.id, externalId, e.summary?.slice(0, 300) ?? null, startIso, e.end?.dateTime ? new Date(e.end.dateTime).toISOString() : null, status, place],
+        [person.id, externalId, e.summary?.slice(0, 300) ?? null, startIso, e.end?.dateTime ? new Date(e.end.dateTime).toISOString() : null, status, place, made],
       );
-      const data = { appointmentId: row.id, startsAt: startIso, ...(place ? { place } : {}) };
+      // The first read only fills in: its "booked" is history, never a booking that ends a run.
+      const data = { appointmentId: row.id, startsAt: startIso, ...(place ? { place } : {}), ...(starts ? {} : { fillIn: true }) };
       const wasActive = before && before.status !== "canceled";
       if (status === "canceled") {
         if (wasActive) {

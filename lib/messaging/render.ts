@@ -6,6 +6,7 @@
  *  - the branded layout for automated and marketing email, with the unsubscribe footer;
  *  - the new part of an incoming email, without the quoted thread below it.
  */
+import { formatPhone } from "@/lib/leads/format";
 import { PLAN_LABELS, type Plan } from "@/lib/leads/types";
 import { plainName } from "@/lib/names";
 
@@ -61,7 +62,7 @@ function value(key: MergeKey, c: MergeContext): string | null {
     case "email":
       return l?.email ?? null;
     case "phone":
-      return l?.phone ?? null;
+      return l?.phone ? formatPhone(l.phone) : null; // as people write it: (917) 555-0134
     case "plan":
       return l?.plan ? PLAN_LABELS[l.plan] : null;
     case "my_first_name":

@@ -132,11 +132,12 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
           }}
         >
           {/* Six columns from 1800 wide; below, Signed and Not interested share the fifth. A stage with
-              nobody in it takes a narrower column (its title still fits), so the ones with leads get
-              the room; while a card is dragged every column is full width, to drop on. */}
+              nobody in it (or nobody a search or chip found) is a narrow column, so the ones with leads
+              get the room. The widths never change while a card is in the air: a column moving under
+              the pointer drops cards in the wrong stage. */}
           <div
             className="grid min-h-0 flex-1 grid-cols-[var(--open)_minmax(0,0.85fr)] gap-3 3xl:grid-cols-[var(--open)_minmax(0,1fr)_minmax(0,1fr)]"
-            style={{ "--open": OPEN_STAGES.map((s) => (board.counts[s] || active ? "minmax(0,1fr)" : "minmax(0,0.55fr)")).join(" ") } as React.CSSProperties}
+            style={{ "--open": OPEN_STAGES.map((s) => (board.counts[s] ? "minmax(0,1fr)" : "10.5rem")).join(" ") } as React.CSSProperties}
           >
             {OPEN_STAGES.map((stage) => (
               <Column key={stage} stage={stage} count={board.counts[stage]} dragging={Boolean(active)} fill>
@@ -248,9 +249,10 @@ function Column({
         isOver && "border-ring bg-brand-soft dark:bg-brand-soft/10",
       )}
     >
-      <h2 id={`col-${stage}`} className="flex items-center gap-2 px-3.5 pt-3 pb-2 text-sm font-semibold">
-        {color && <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: color }} />}
-        <span className="min-w-0 truncate">{stageLabel(stage)}</span>
+      {/* A long name wraps in a narrow column rather than losing its end. */}
+      <h2 id={`col-${stage}`} className="flex items-start gap-2 px-3.5 pt-3 pb-2 text-sm leading-5 font-semibold">
+        {color && <span aria-hidden className="mt-[5px] size-2.5 shrink-0 rounded-full" style={{ background: color }} />}
+        <span className="min-w-0 break-words">{stageLabel(stage)}</span>
         <span className="ml-auto text-muted-foreground tabular">{count}</span>
       </h2>
       <div

@@ -19,6 +19,7 @@ import { optOutIntent } from "@/lib/messaging/inbound";
 import { acquireLease, readMarker, releaseLease, renewLease, writeMarker } from "@/lib/sync/lease";
 import type { HighLevelClient, HlEvent } from "@/lib/sources/highlevel";
 import { HighLevelAuthError, HighLevelBudgetError, HighLevelRefused } from "@/lib/sources/highlevel";
+import { HttpError } from "@/lib/sources/http";
 import { fileKey, type Storage } from "@/lib/storage";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -47,6 +48,7 @@ import {
   saveNotes,
   saveSubmission,
   settleConversations,
+  swapStagedFacts,
   teamFor,
   upsertImportedPerson,
 } from "./store";
@@ -339,8 +341,10 @@ async function signals(ctx: Ctx): Promise<boolean> {
   const step = run.cursor.step ?? "start";
   const facts = new Map<string, Facts>();
 
+  // A full read gathers facts apart and swaps them in at the end (a stop part-way keeps the old ones).
+  const staged = !since;
   if (step === "start") {
-    if (!since) await db.query("update spiral.highlevel_contacts set facts = '{}' where facts <> '{}'");
+    if (staged) await db.query("update spiral.highlevel_contacts set facts_next = '{}'::jsonb");
     run.cursor.step = "forms";
     run.cursor.page = 1;
     return false;
@@ -352,7 +356,7 @@ async function signals(ctx: Ctx): Promise<boolean> {
       const name = (s.formId && ref.forms[s.formId]) || "a form";
       collect(facts, s.contactId, { forms: [name], ...(/welcome/i.test(name) ? { welcome: true } : {}) });
     }
-    await addFacts(db, facts);
+    await addFacts(db, facts, staged);
     run.progress = { done: (page - 1) * 100 + r.submissions.length, total: r.total };
     if (r.submissions.length < 100) {
       run.cursor.step = "opps";
@@ -364,10 +368,13 @@ async function signals(ctx: Ctx): Promise<boolean> {
     const page = run.cursor.page ?? 1;
     const r = await hl.opportunities({ page, limit: 100 });
     for (const o of r.opportunities) {
-      const at = o.lastStageChangeAt ?? o.updatedAt ?? o.createdAt;
+      // The newest of its stage moving, its status changing (won or lost moves no stage) and any edit.
+      const at = [o.lastStatusChangeAt, o.lastStageChangeAt, o.updatedAt, o.createdAt]
+        .filter((v): v is string => Boolean(v) && !Number.isNaN(Date.parse(v!)))
+        .sort((x, y) => Date.parse(y) - Date.parse(x))[0];
       if (at) collect(facts, o.contactId, { opp: { stage: (o.pipelineStageId && ref.stages[o.pipelineStageId]) || "Unknown stage", status: o.status ?? "open", at: new Date(at).toISOString() } });
     }
-    await addFacts(db, facts);
+    await addFacts(db, facts, staged);
     run.progress = { done: (page - 1) * 100 + r.opportunities.length, total: r.total };
     if (r.opportunities.length < 100) {
       run.cursor.step = "events";
@@ -388,7 +395,7 @@ async function signals(ctx: Ctx): Promise<boolean> {
     }
     const events = await hl.calendarEvents({ calendarId: cals[cal], ...windows[win] });
     for (const e of events) collect(facts, e.contactId, factsFromEvent(e, now, ctx.timeZone));
-    await addFacts(db, facts);
+    await addFacts(db, facts, staged);
     if (win + 1 < windows.length) run.cursor.win = win + 1;
     else {
       run.cursor.cal = cal + 1;
@@ -410,11 +417,13 @@ async function signals(ctx: Ctx): Promise<boolean> {
       touched.add(raw.contactId);
       collect(facts, raw.contactId, factsFromMessage(m, false));
     }
-    await addFacts(db, facts);
+    await addFacts(db, facts, staged);
     if (since && touched.size) await db.query("update spiral.highlevel_contacts set read_at = now() where contact_id = any($1::text[])", [[...touched]]);
     run.progress = { done: (run.progress.done ?? 0) + r.messages.length, total: r.total };
     run.cursor.next = r.nextCursor;
-    return !r.nextCursor || r.messages.length === 0;
+    const finished = !r.nextCursor || r.messages.length === 0;
+    if (finished && staged) await swapStagedFacts(db);
+    return finished;
   }
   // Texts and calls (and the kinds left behind, counted).
   const r = await hl.exportMessages({ cursor: run.cursor.next, limit: 500, startDate: since, sortBy: "createdAt", sortOrder: "asc" });
@@ -423,7 +432,7 @@ async function signals(ctx: Ctx): Promise<boolean> {
     if (!m) continue;
     collect(facts, raw.contactId, factsFromMessage(m, m.channel === "sms" && m.direction === "in" && optOutIntent(null, m.bodyText ?? "") === "stop"));
   }
-  await addFacts(db, facts);
+  await addFacts(db, facts, staged);
   run.progress = { done: (run.progress.done ?? 0) + r.messages.length, total: r.total };
   run.cursor.next = r.nextCursor;
   if (!r.nextCursor || r.messages.length === 0) {
@@ -555,11 +564,29 @@ async function people(ctx: Ctx): Promise<boolean> {
   const rows = await db.query<ArchiveRow>(`select * from spiral.highlevel_contacts where ${where} and contact_id > $1 order by contact_id limit ${PEOPLE_BATCH}`, args);
   if (!rows.length) return true;
 
-  const read = await Promise.all(rows.map((row) => readPerson(hl, row)));
+  // A contact HighLevel no longer has (deleted or merged since: its notes answer 4xx) is counted and
+  // skipped like one that can't be saved; a refused token, the day's budget or a network failure
+  // still stop the step as before.
+  const read = await Promise.all(
+    rows.map((row) =>
+      readPerson(hl, row).catch((e) => {
+        if (e instanceof HttpError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429) return e;
+        throw e;
+      }),
+    ),
+  );
   const team = await teamFor(db, ref);
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    const { notes, emails } = read[i];
+    const got = read[i];
+    if (got instanceof Error) {
+      add(run.counts, "failed");
+      console.error(`HighLevel import: contact ${row.contact_id} couldn't be read (${got.message}); skipped.`);
+      run.cursor.last = row.contact_id;
+      run.progress = { done: (run.progress.done ?? 0) + 1, total: run.progress.total };
+      continue;
+    }
+    const { notes, emails } = got;
     let facts: Facts = row.facts ?? {};
     for (const m of emails) facts = { ...facts, ...mergeEmailFacts(facts, m) };
     const p = placement({ tags: row.tags, lastActivity: row.last_activity ? new Date(row.last_activity).toISOString() : null }, facts, row.opted_out, now, ctx.dayLabel);
@@ -694,6 +721,12 @@ async function records(ctx: Ctx): Promise<boolean> {
         const personId = e.contactId ? people.get(e.contactId) : undefined;
         const startsAt = eventTime(e.startTime, ctx.timeZone);
         if (!personId || !startsAt) continue;
+        const [before] = await tx.query<{ id: string; status: string; starts_at: Date | string; location: string | null }>(
+          "select id, status, starts_at, location from spiral.appointments where source = 'highlevel' and external_id = $1",
+          [e.id],
+        );
+        const status = e.deleted ? "canceled" : appointmentStatus(e.appointmentStatus);
+        const location = e.address?.trim() || null;
         const saved = await saveAppointment(tx, {
           externalId: e.id,
           personId,
@@ -701,11 +734,26 @@ async function records(ctx: Ctx): Promise<boolean> {
           title: e.title?.trim() || null,
           startsAt,
           endsAt: eventTime(e.endTime, ctx.timeZone),
-          status: e.deleted ? "canceled" : appointmentStatus(e.appointmentStatus),
-          location: e.address?.trim() || null,
+          status,
+          location,
           notes: [e.notes, e.description].map((x) => x?.trim()).filter(Boolean).join("\n\n") || null,
         });
         if (saved) add(run.counts, "appointments");
+        // A meeting moved or called off in HighLevel: runs Spiral OS started for it follow it (re-timed
+        // or ended). Never a start (an import never starts an automation).
+        if (saved && before) {
+          const live = (x: string) => x !== "canceled" && x !== "no_show";
+          if (live(before.status) && !live(status)) {
+            await emit(tx, { type: "appointment.canceled", personId, data: { appointmentId: before.id }, starts: false });
+          } else if (live(status) && (new Date(before.starts_at).getTime() !== startsAt.getTime() || (before.location ?? null) !== location)) {
+            await emit(tx, {
+              type: "appointment.changed",
+              personId,
+              data: { appointmentId: before.id, startsAt: startsAt.toISOString(), ...(location ? { place: location } : {}) },
+              starts: false,
+            });
+          }
+        }
       }
     });
     if (win + 1 < windows.length) run.cursor.win = win + 1;
@@ -814,7 +862,14 @@ async function fileName(tx: Pick<Db, "query">, q: { target: { type: string; id: 
     );
     if (row?.name) return row.name;
   }
-  const fromUrl = decodeURIComponent(new URL(q.url).pathname.split("/").pop() ?? "");
+  // The address's last part, decoded when it can be (a bare "%" can't, and is kept as it is).
+  const lastPart = new URL(q.url).pathname.split("/").pop() ?? "";
+  let fromUrl = lastPart;
+  try {
+    fromUrl = decodeURIComponent(lastPart);
+  } catch {
+    // keep it as it was sent
+  }
   // HighLevel names every recording "audio.mp3", whatever it is: name it by what it really is.
   if (q.target.label === "Call recording") return `Call recording.${extensionFor(contentType)}`;
   return (header || (/\.[a-z0-9]{2,5}$/i.test(fromUrl) ? fromUrl : "") || "file").slice(0, 200);

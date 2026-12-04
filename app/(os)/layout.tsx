@@ -23,6 +23,13 @@ export default function OsLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-svh lg:grid lg:grid-cols-[232px_1fr] lg:rail:grid-cols-[64px_1fr]">
+      {/* The first Tab stop: past the sidebar, straight to the page (on a lead's page, then the reply box link). */}
+      <a
+        href="#page"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-full focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-primary-foreground"
+      >
+        Skip to the page
+      </a>
       {/* Puts a folded sidebar back before the first paint (see RailToggle). */}
       <script dangerouslySetInnerHTML={{ __html: RAIL_SCRIPT }} />
       <aside className="sticky top-0 hidden h-svh flex-col bg-sidebar text-sidebar-foreground lg:flex">
@@ -58,7 +65,9 @@ export default function OsLayout({ children }: { children: React.ReactNode }) {
           <BrandBar />
           <QuickFindIcon />
         </header>
-        <main className="min-w-0 flex-1">{children}</main>
+        <main id="page" tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
+          {children}
+        </main>
         <QuickFind />
       </div>
     </div>

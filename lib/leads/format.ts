@@ -26,6 +26,16 @@ export function dayLabel(day: string, today: string): string {
   return Math.abs(diff) <= 6 ? `${WEEKDAYS[d.getUTCDay()]}, ${md}` : md;
 }
 
+/**
+ * A day ("2026-12-05") in words with its weekday, "Fri, Dec 5" ("Fri, Dec 5, 2027" in another year),
+ * so a date field's choice reads the same whatever the browser's own date format.
+ */
+export function dayInWords(day: string, today: string): string {
+  const d = new Date(utc(day));
+  const words = `${WEEKDAYS[d.getUTCDay()]}, ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  return day.slice(0, 4) === today.slice(0, 4) ? words : `${words}, ${day.slice(0, 4)}`;
+}
+
 /** "16:00" as "4:00 PM" (a task's time of day, already New York's). */
 export function timeOfDay(hhmm: string): string {
   const [h, m] = hhmm.split(":").map(Number);
@@ -92,7 +102,8 @@ export function describeLead(card: Pick<LeadCard, "plan" | "source" | "state">):
   return parts.length ? parts.join(", ") : "Plan and source not known yet";
 }
 
+/** Up to two letters for an avatar; "?" when the name has no words (a phone number, "-"). */
 export function initials(name: string): string {
-  const words = name.replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+/).filter(Boolean);
+  const words = name.replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+/).filter((w) => /^\p{L}/u.test(w));
   return ((words[0]?.[0] ?? "") + (words.length > 1 ? words.at(-1)![0] : "")).toUpperCase() || "?";
 }

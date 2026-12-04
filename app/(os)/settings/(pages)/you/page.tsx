@@ -4,7 +4,7 @@ import { SettingsPage, settingsViewer } from "@/components/settings/settings-pag
 import { getDb } from "@/lib/db";
 import { readProfile } from "@/lib/messaging/admin";
 
-export const metadata: Metadata = { title: "Your alerts and signature" };
+export const metadata: Metadata = { title: "Alerts and signature" };
 
 export default function Page() {
   return (

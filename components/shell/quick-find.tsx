@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CornerDownLeft, FileText, Search, UserRound } from "lucide-react";
 import { findLeads, type FoundLead } from "@/app/(os)/find-actions";
@@ -24,6 +24,13 @@ const PAGES: { href: string; label: string; also?: string }[] = [
   ...SETTINGS_GROUPS.flatMap((g) => g.items.map((i) => ({ href: i.href, label: `Settings: ${i.label}`, also: g.title ?? "" }))),
 ];
 
+/** The pages whose names (or the words people use for them) match, at most 6. */
+function pagesFor(q: string) {
+  const words = q.trim().toLowerCase();
+  if (!words) return PAGES.slice(0, 6);
+  return PAGES.filter((p) => `${p.label} ${p.also ?? ""}`.toLowerCase().includes(words)).slice(0, 6);
+}
+
 /**
  * Quick find: ⌘K (Ctrl K), or "/" when you're not typing. Type a name, email or phone to open a
  * lead, or a page's name to go there. Arrow keys choose, Enter opens, Escape closes. Mounted once
@@ -33,7 +40,10 @@ export function QuickFind() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
-  const [leads, setLeads] = useState<FoundLead[]>([]);
+  // The leads found, and the words they were found for (a list for older words is never opened).
+  const [found, setFound] = useState<{ words: string; leads: FoundLead[] }>({ words: "", leads: [] });
+  // Enter pressed before the answer for these words came back: open the first result when it does.
+  const enterWhenFound = useRef(false);
   const [active, setActive] = useState(0);
   const [searching, startSearch] = useTransition();
   const asked = useRef("");
@@ -60,6 +70,17 @@ export function QuickFind() {
     };
   }, []);
 
+  const go = useCallback(
+    (href: string) => {
+      enterWhenFound.current = false;
+      setOpen(false);
+      setQ("");
+      setFound({ words: "", leads: [] });
+      router.push(href);
+    },
+    [router],
+  );
+
   // Leads as you type (after a short pause), only the newest answer counts.
   useEffect(() => {
     const words = q.trim();
@@ -68,27 +89,27 @@ export function QuickFind() {
       asked.current = words;
       startSearch(async () => {
         const r = await findLeads({ q: words });
-        if (asked.current === words) setLeads(r.ok ? r.leads : []);
+        if (asked.current !== words) return;
+        const leads = r.ok ? r.leads : [];
+        setFound({ words, leads });
+        if (enterWhenFound.current) {
+          enterWhenFound.current = false;
+          const href = leads[0] ? `/leads/${leads[0].id}` : pagesFor(words)[0]?.href;
+          if (href) go(href);
+        }
       });
     }, 150);
     return () => clearTimeout(t);
-  }, [q]);
+  }, [q, go]);
 
-  const pages = useMemo(() => {
-    const words = q.trim().toLowerCase();
-    if (!words) return PAGES.slice(0, 6);
-    return PAGES.filter((p) => `${p.label} ${p.also ?? ""}`.toLowerCase().includes(words)).slice(0, 6);
-  }, [q]);
-  const shownLeads = q.trim().length >= 2 ? leads : [];
+  const pages = useMemo(() => pagesFor(q), [q]);
+  const words = q.trim();
+  // While the newest answer is on its way the last list stays in view (no flicker), but Enter waits for it.
+  const fresh = words.length < 2 || found.words === words;
+  const shownLeads = words.length >= 2 ? found.leads : [];
   const items = [...shownLeads.map((l) => ({ key: `lead-${l.id}`, href: `/leads/${l.id}` })), ...pages.map((p) => ({ key: `page-${p.href}`, href: p.href }))];
   const at = Math.min(active, Math.max(items.length - 1, 0));
 
-  const go = (href: string) => {
-    setOpen(false);
-    setQ("");
-    setLeads([]);
-    router.push(href);
-  };
   const optionId = (i: number) => `${listId}-${i}`;
 
   return (
@@ -96,7 +117,10 @@ export function QuickFind() {
       open={open}
       onOpenChange={(v) => {
         setOpen(v);
-        if (!v) setQ("");
+        if (!v) {
+          enterWhenFound.current = false;
+          setQ("");
+        }
       }}
     >
       <DialogContent showCloseButton={false} className="top-[15vh] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl">
@@ -108,6 +132,7 @@ export function QuickFind() {
             autoFocus
             value={q}
             onChange={(e) => {
+              enterWhenFound.current = false;
               setQ(e.target.value);
               setActive(0);
             }}
@@ -116,6 +141,10 @@ export function QuickFind() {
                 e.preventDefault();
                 if (!items.length) return;
                 setActive((i) => (Math.min(i, items.length - 1) + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length);
+              } else if (e.key === "Enter" && !fresh && (at < shownLeads.length || at === 0)) {
+                // The list on screen is for the words before these: wait for the answer to them.
+                e.preventDefault();
+                enterWhenFound.current = true;
               } else if (e.key === "Enter" && items[at]) {
                 e.preventDefault();
                 go(items[at].href);

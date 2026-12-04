@@ -448,6 +448,15 @@ export async function reconcile(deps: DispatchDeps): Promise<{ confirmed: number
       if (row.channel === "email" && deps.providers.email && row.rfc_message_id) found = await deps.providers.email.findSent(row.rfc_message_id);
       if (row.channel === "sms" && deps.providers.sms) {
         found = await deps.providers.sms.findSent({ to: row.to_address, body: row.body_text, since: new Date(row.claimed_at!) });
+        // Texts are found by their words, so a copy that's already another message's (a "Send
+        // again" of the same words) isn't this one.
+        if (found) {
+          const [taken] = await deps.db.query("select 1 from spiral.messages where provider = 'twilio' and provider_id = $1 and id <> $2 limit 1", [
+            found.providerId,
+            row.id,
+          ]);
+          if (taken) found = null;
+        }
       }
     } catch {
       // The provider couldn't be asked right now; the next run tries again.

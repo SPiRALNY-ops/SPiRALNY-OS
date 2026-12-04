@@ -3,10 +3,12 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Tag, Trash2, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
-import { bulkAssignLeads, bulkMoveStage, bulkRemoveLeads, bulkRestoreLeads, bulkTagLeads } from "@/app/(os)/leads/actions";
+import { bulkAssignLeads, bulkMoveStage, bulkRemoveLeads, bulkRestoreLeads, bulkTagLeads, matchingLeadsAction } from "@/app/(os)/leads/actions";
+import { tagChoicesAction } from "@/app/(os)/leads/message-actions";
+import type { TagChoice } from "@/lib/leads/types";
+import { quoted, startsLive, TagPicker } from "./tag-picker";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { STAGES, type ListSort, type Person, type Stage } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
@@ -21,26 +23,82 @@ const Selection = createContext<Ctx | null>(null);
 
 /**
  * Choosing leads in the list (a box on each row, one in the header for the page), and the bar that
- * then acts on all of them: move, assign, tag, export, remove. Only rows on screen can be chosen; a
- * filter or search that hides one leaves it out.
+ * then acts on all of them: move, assign, tag, export, remove. Rows on screen are chosen one by one
+ * or all at once; with every row on screen chosen, "Choose all N that match" takes in every lead
+ * the filters match (`query`: the list's own address), up to MATCHING_CAP.
  */
-export function SelectionProvider({ rows, team, sort, children }: { rows: Row[]; team: Person[]; sort: ListSort; children: React.ReactNode }) {
+export function SelectionProvider({
+  rows,
+  total,
+  query,
+  team,
+  sort,
+  children,
+}: {
+  rows: Row[];
+  total: number;
+  query: string;
+  team: Person[];
+  sort: ListSort;
+  children: React.ReactNode;
+}) {
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  // Every lead that matches, for the list as it was when they were chosen (a new filter forgets it).
+  const [everyone, setEveryone] = useState<{ query: string; rows: Row[]; capped: boolean } | null>(null);
+  const all = everyone?.query === query ? everyone : null;
   const visible = useMemo(() => new Set(rows.map((r) => r.id)), [rows]);
   const chosen = useMemo(() => new Set([...picked].filter((id) => visible.has(id))), [picked, visible]);
   const ctx: Ctx = {
     chosen,
     rows,
-    toggle: (id, on) => setPicked((s) => (on ? new Set(s).add(id) : new Set([...s].filter((x) => x !== id)))),
-    setAll: (on) => setPicked(on ? new Set(rows.map((r) => r.id)) : new Set()),
+    toggle: (id, on) => {
+      setEveryone(null);
+      setPicked((s) => (on ? new Set(s).add(id) : new Set([...s].filter((x) => x !== id))));
+    },
+    setAll: (on) => {
+      setEveryone(null);
+      setPicked(on ? new Set(rows.map((r) => r.id)) : new Set());
+    },
+  };
+  const pageAll = rows.length > 0 && chosen.size === rows.length;
+  const done = () => {
+    setEveryone(null);
+    setPicked(new Set());
   };
   return (
     <Selection.Provider value={ctx}>
       {children}
-      {chosen.size > 0 && <BulkBar rows={rows.filter((r) => chosen.has(r.id))} team={team} sort={sort} onDone={() => setPicked(new Set())} />}
+      {chosen.size > 0 && (
+        <BulkBar
+          key={all ? "all" : "page"}
+          rows={all ? all.rows : rows.filter((r) => chosen.has(r.id))}
+          everyone={all ? { capped: all.capped, total } : null}
+          offerAll={pageAll && !all && total > rows.length ? { total, choose: (r, capped) => setEveryone({ query, rows: r, capped }) } : null}
+          query={query}
+          team={team}
+          sort={sort}
+          onDone={done}
+        />
+      )}
     </Selection.Provider>
   );
 }
+
+/** Bulk changes go to the server 500 leads at a time; the counts add up. */
+async function inParts<T>(items: T[], call: (part: T[]) => Promise<{ ok: true; done: number; skipped: number } | { ok: false; error: string }>) {
+  let done = 0;
+  let skipped = 0;
+  for (let i = 0; i < items.length; i += 500) {
+    const r = await call(items.slice(i, i + 500));
+    if (!r.ok) return r;
+    done += r.done;
+    skipped += r.skipped;
+  }
+  return { ok: true as const, done, skipped };
+}
+
+/** Above this many leads, a change asks first (Undo still works after). */
+const ASK_ABOVE = 100;
 
 const useSelection = () => useContext(Selection)!;
 
@@ -71,12 +129,37 @@ export function PageCheck({ className }: { className?: string }) {
   );
 }
 
-function BulkBar({ rows, team, sort, onDone }: { rows: Row[]; team: Person[]; sort: ListSort; onDone: () => void }) {
+function BulkBar({
+  rows,
+  everyone,
+  offerAll,
+  query,
+  team,
+  sort,
+  onDone,
+}: {
+  rows: Row[];
+  everyone: { capped: boolean; total: number } | null;
+  offerAll: { total: number; choose: (rows: Row[], capped: boolean) => void } | null;
+  query: string;
+  team: Person[];
+  sort: ListSort;
+  onDone: () => void;
+}) {
   const { pending, run } = useLeadAction();
+  // A change to many leads, waiting for a yes.
+  const [big, setBig] = useState<{ words: string; button: string; act: () => void } | null>(null);
+  const askIfMany = (words: string, button: string, act: () => void) => (rows.length > ASK_ABOVE ? setBig({ words, button, act }) : act());
+  const chooseAll = () =>
+    run(() => matchingLeadsAction({ query }), {
+      onOk: (r) => offerAll?.choose(r.rows, r.capped),
+    });
   const { setAll } = useSelection();
   const [confirming, setConfirming] = useState(false);
-  const [tag, setTag] = useState("");
   const [tagOpen, setTagOpen] = useState(false);
+  const [tagChoices, setTagChoices] = useState<TagChoice[] | null>(null);
+  // A tag that starts an automation that's On, waiting for a yes before tagging many at once.
+  const [asking, setAsking] = useState<{ name: string; starts: TagChoice["starts"] } | null>(null);
   const exportForm = useRef<HTMLFormElement>(null);
   const n = rows.length;
   const leads = (k: number) => (k === 1 ? "1 lead" : `${k} leads`);
@@ -87,54 +170,71 @@ function BulkBar({ rows, team, sort, onDone }: { rows: Row[]; team: Person[]; so
 
   const move = (to: Stage) => {
     const items = rows.map((r) => ({ id: r.id, from: r.stage, to }));
-    run(() => bulkMoveStage({ items }), {
-      onOk: (r) => {
-        onDone();
-        const back = items.filter((i) => i.from !== i.to).map((i) => ({ id: i.id, from: i.to, to: i.from }));
-        toast.success(said(r, `Moved {n} to ${STAGES.find((s) => s.key === to)!.label}`), {
-          action: back.length ? { label: "Undo", onClick: () => run(() => bulkMoveStage({ items: back })) } : undefined,
-        });
-      },
-    });
+    const label = STAGES.find((s) => s.key === to)!.label;
+    askIfMany(`Move ${leads(n)} to ${label}?`, "Move them", () =>
+      run(() => inParts(items, (part) => bulkMoveStage({ items: part })), {
+        onOk: (r) => {
+          setBig(null);
+          onDone();
+          const back = items.filter((i) => i.from !== i.to).map((i) => ({ id: i.id, from: i.to, to: i.from }));
+          toast.success(said(r, `Moved {n} to ${label}`), {
+            action: back.length ? { label: "Undo", onClick: () => run(() => inParts(back, (part) => bulkMoveStage({ items: part }))) } : undefined,
+          });
+        },
+      }),
+    );
   };
   const assignTo = (userId: string | null) => {
     const before = rows.map((r) => ({ id: r.id, was: r.assignedId }));
-    run(() => bulkAssignLeads({ ids, userId }), {
-      onOk: (r) => {
-        onDone();
-        const who = userId ? (team.find((t) => t.id === userId)?.name ?? "them") : null;
-        toast.success(said(r, who ? `Assigned {n} to ${who}` : "{n} not assigned now"), {
-          action: {
-            label: "Undo",
-            onClick: () => {
-              // Back to whoever each had: one change per person they had.
-              const groups = new Map<string | null, string[]>();
-              for (const b of before) groups.set(b.was, [...(groups.get(b.was) ?? []), b.id]);
-              for (const [was, group] of groups) run(() => bulkAssignLeads({ ids: group, userId: was }));
+    const who = userId ? (team.find((t) => t.id === userId)?.name ?? "them") : null;
+    askIfMany(who ? `Assign ${leads(n)} to ${who}?` : `Take ${leads(n)} off whoever has them?`, who ? "Assign them" : "Do it", () =>
+      run(() => inParts(ids, (part) => bulkAssignLeads({ ids: part, userId })), {
+        onOk: (r) => {
+          setBig(null);
+          onDone();
+          toast.success(said(r, who ? `Assigned {n} to ${who}` : "{n} not assigned now"), {
+            action: {
+              label: "Undo",
+              onClick: () => {
+                // Back to whoever each had: one change per person they had.
+                const groups = new Map<string | null, string[]>();
+                for (const b of before) groups.set(b.was, [...(groups.get(b.was) ?? []), b.id]);
+                for (const [was, group] of groups) run(() => inParts(group, (part) => bulkAssignLeads({ ids: part, userId: was })));
+              },
             },
-          },
-        });
-      },
-    });
+          });
+        },
+      }),
+    );
   };
-  const addTag = () => {
-    const name = tag.trim();
-    if (!name) return;
-    run(() => bulkTagLeads({ ids, name }), {
+  const openTags = (open: boolean) => {
+    setTagOpen(open);
+    setAsking(null);
+    if (open) tagChoicesAction().then(setTagChoices, () => setTagChoices([]));
+  };
+  const addTag = (name: string) =>
+    run(() => inParts(ids, (part) => bulkTagLeads({ ids: part, name })), {
       onOk: (r) => {
-        setTag("");
         setTagOpen(false);
+        setAsking(null);
         onDone();
-        toast.success(said(r, `Tagged {n} “${name}”`));
+        toast.success(said(r, `Tagged {n} ${quoted(name)}`));
       },
     });
+  const pickTag = (name: string, choice: TagChoice | null) => {
+    const live = startsLive(choice);
+    if (live.length && n > 1) setAsking({ name, starts: live });
+    else if (n > ASK_ABOVE) {
+      setTagOpen(false);
+      setBig({ words: `Tag ${leads(n)} ${quoted(name)}?`, button: "Tag them", act: () => addTag(name) });
+    } else addTag(name);
   };
   const remove = () =>
-    run(() => bulkRemoveLeads({ ids }), {
+    run(() => inParts(ids, (part) => bulkRemoveLeads({ ids: part })), {
       onOk: () => {
         setConfirming(false);
         onDone();
-        toast.success(`Removed ${leads(n)} from Leads`, { action: { label: "Undo", onClick: () => run(() => bulkRestoreLeads({ ids })) } });
+        toast.success(`Removed ${leads(n)} from Leads`, { action: { label: "Undo", onClick: () => run(() => inParts(ids, (part) => bulkRestoreLeads({ ids: part }))) } });
       },
     });
 
@@ -144,7 +244,20 @@ function BulkBar({ rows, team, sort, onDone }: { rows: Row[]; team: Person[]; so
       aria-label={`${leads(n)} chosen`}
       className="fixed inset-x-2 bottom-2 z-40 flex flex-wrap items-center gap-1.5 rounded-2xl border bg-popover p-2 text-sm shadow-lg sm:inset-x-auto sm:bottom-5 sm:left-1/2 sm:w-max sm:max-w-[calc(100vw-2rem)] sm:-translate-x-1/2 sm:pl-4 lg:ml-[116px] lg:rail:ml-8"
     >
-      {confirming ? (
+      {big ? (
+        <>
+          <span className="px-1 font-semibold">{big.words}</span>
+          <span className="text-muted-foreground max-sm:hidden">Undo puts them back.</span>
+          <span className="ml-auto flex gap-1.5">
+            <Button type="button" size="sm" disabled={pending} onClick={big.act}>
+              {big.button}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setBig(null)}>
+              Cancel
+            </Button>
+          </span>
+        </>
+      ) : confirming ? (
         <>
           <span className="px-1 font-semibold">Remove {leads(n)} from Leads?</span>
           <span className="text-muted-foreground max-sm:hidden">Their history stays; Undo brings them back.</span>
@@ -160,8 +273,13 @@ function BulkBar({ rows, team, sort, onDone }: { rows: Row[]; team: Person[]; so
       ) : (
         <>
           <span className="px-1 font-semibold tabular" aria-live="polite">
-            {n} chosen
+            {everyone ? (everyone.capped ? `The first ${n} that match` : `All ${n} that match`) : `${n} chosen`}
           </span>
+          {offerAll && (
+            <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={chooseAll} className="underline underline-offset-4">
+              Choose all {offerAll.total.toLocaleString("en-US")} that match
+            </Button>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button type="button" size="sm" variant="ghost" disabled={pending}>
@@ -196,31 +314,32 @@ function BulkBar({ rows, team, sort, onDone }: { rows: Row[]; team: Person[]; so
               <DropdownMenuItem onSelect={() => assignTo(null)}>Nobody</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Popover open={tagOpen} onOpenChange={setTagOpen}>
+          <Popover open={tagOpen} onOpenChange={openTags}>
             <PopoverTrigger asChild>
               <Button type="button" size="sm" variant="ghost" disabled={pending}>
                 <Tag aria-hidden />
                 Tag…
               </Button>
             </PopoverTrigger>
-            <PopoverContent side="top" align="start" className="w-72 p-3">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  addTag();
-                }}
-                className="flex flex-col gap-2"
-              >
-                <label htmlFor="bulk-tag" className="text-xs font-semibold">
-                  Tag {leads(n)}
-                </label>
-                <div className="flex gap-2">
-                  <Input id="bulk-tag" autoFocus value={tag} maxLength={60} onChange={(e) => setTag(e.target.value)} placeholder="Tag name" className="h-9" />
-                  <Button type="submit" size="sm" className="h-9" disabled={pending || !tag.trim()}>
-                    Add
-                  </Button>
+            <PopoverContent side="top" align="start" className="w-80 p-3">
+              {asking ? (
+                <div role="group" aria-label="Before tagging" className="flex flex-col gap-3 text-sm">
+                  <p>
+                    {quoted(asking.name)} starts {asking.starts.map((a) => quoted(a.name)).join(" and ")} for each of the {leads(n)}.{" "}
+                    {asking.starts.length === 1 ? "It's" : "They're"} On, so the messages go out for real.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" disabled={pending} onClick={() => addTag(asking.name)}>
+                      Tag {leads(n)}
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" onClick={() => setAsking(null)}>
+                      Back
+                    </Button>
+                  </div>
                 </div>
-              </form>
+              ) : (
+                <TagPicker id="bulk-tag" label={`Tag ${leads(n)}`} choices={tagChoices} pending={pending} onPick={pickTag} />
+              )}
             </PopoverContent>
           </Popover>
           {/* A form post, so the spreadsheet downloads without leaving the page. */}

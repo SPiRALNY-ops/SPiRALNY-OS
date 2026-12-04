@@ -12,6 +12,8 @@ import { env } from "@/lib/env";
 import { leadsUser, parse, run } from "@/lib/leads/action-kit";
 import * as m from "@/lib/leads/messaging";
 import * as S from "@/lib/leads/schemas";
+import { tagChoicesFrom } from "@/lib/leads/queries";
+import type { TagChoice } from "@/lib/leads/types";
 import { connections, sendNow } from "@/lib/messaging/server";
 import { ceilingFrom } from "@/lib/messaging/settings";
 import type { MessageStatus } from "@/lib/messaging/types";
@@ -80,6 +82,11 @@ export async function setConversationDone(input: unknown) {
 }
 export async function addLeadTag(input: unknown) {
   return run(S.AddTag, input, m.addTag);
+}
+/** The tags to pick from (bulk Tag… loads them when it opens), with what each starts. */
+export async function tagChoicesAction(): Promise<TagChoice[]> {
+  await leadsUser();
+  return tagChoicesFrom(await getDb());
 }
 export async function removeLeadTag(input: unknown) {
   return run(S.RemoveTag, input, m.removeTag);

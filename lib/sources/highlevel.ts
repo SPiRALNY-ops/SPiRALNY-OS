@@ -120,6 +120,8 @@ export type HlOpportunity = {
   createdAt?: string;
   updatedAt?: string;
   lastStageChangeAt?: string | null;
+  /** When it was marked won, lost or abandoned (HighLevel's opportunities spec). */
+  lastStatusChangeAt?: string | null;
 };
 export type HlPipeline = { id: string; name: string; stages: { id: string; name: string }[] };
 export type HlCalendar = { id: string; name: string };

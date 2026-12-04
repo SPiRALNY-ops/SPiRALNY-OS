@@ -22,6 +22,7 @@ import { bodyToHtml, bodyToText } from "@/lib/automations/compose";
 import { alertTeam } from "@/lib/messaging/inbound";
 import { queueMessage } from "@/lib/messaging/outbox";
 import { readSettings } from "@/lib/messaging/settings";
+import { SUPPRESSION_LABELS, type SuppressionReason } from "@/lib/messaging/types";
 import { toE164 } from "@/lib/phone";
 import type { GoogleDirectory } from "@/lib/sources/google-directory";
 import { WordPressRoleRefused, type WordPress } from "@/lib/sources/wordpress";
@@ -190,11 +191,22 @@ async function setUp(deps: OnboardingDeps, o: Row, claim: string): Promise<boole
       const { companyAddress } = await readSettings(tx);
       // "Your accounts are ready" only when something was set up (a Park License agent gets none);
       // everyone gets their email signature, at their new SPiRALNY address when they have one.
-      if (o.personal_email && o.accounts.length) await queueWelcome(tx, deps, o, cloudLogin, companyAddress);
-      const signatureTo = (o.accounts.includes("google") && o.google_email) || o.personal_email;
-      if (signatureTo) await queueSignature(tx, deps, o, signatureTo, companyAddress);
+      // Their own address opted out of email (unsubscribed, bounced, spam): the send would be
+      // stopped, so nothing is queued to it and the team is told to let them know themselves.
+      const own = o.personal_email?.toLowerCase() ?? null;
+      const [optOut] = own
+        ? await tx.query<{ reason: SuppressionReason }>("select reason from spiral.suppressions where channel = 'email' and address = $1", [own])
+        : [];
+      const welcome = own && o.accounts.length > 0;
+      if (welcome && !optOut) await queueWelcome(tx, deps, o, cloudLogin, companyAddress);
+      const signatureTo = ((o.accounts.includes("google") && o.google_email) || o.personal_email)?.toLowerCase() ?? null;
+      const signature = signatureTo && !(optOut && signatureTo === own);
+      if (signature) await queueSignature(tx, deps, o, signatureTo, companyAddress);
       for (const to of deps.notify) await queueProfile(tx, deps, o, to, companyAddress);
-      await mark(tx, o.id, claim, "emails", stamp("done"));
+      const missed = optOut && (welcome || signatureTo === own) ? [welcome ? "where to sign in" : "", signatureTo === own ? "their email signature" : ""].filter(Boolean).join(" or ") : "";
+      const note = missed ? `${own} is opted out of email (${SUPPRESSION_LABELS[optOut.reason]}), so Spiral OS didn't send ${missed}: tell them yourself.` : undefined;
+      await mark(tx, o.id, claim, "emails", stamp("done", note));
+      if (note) await alertTeam(tx, { personId: o.person_id, text: `Spiral OS: ${o.first_name} ${o.last_name} is set up, but ${note}`.slice(0, 300), oneOff: true });
     }
     await tx.query("update spiral.onboardings set status = 'done', finished_at = now(), locked_until = null, last_error = null, updated_at = now() where id = $1", [o.id]);
     await tx.query("update spiral.people set kind = 'agent', updated_at = now() where id = $1 and kind <> 'agent'", [o.person_id]);
@@ -224,7 +236,7 @@ async function failed(deps: OnboardingDeps, o: Row, error: Error, now: Date, cla
         o.person_id,
         JSON.stringify({ status: "needs_attention", error: message }),
       ]);
-      await alertTeam(tx, { personId: o.person_id, text: `Spiral OS: setting up ${o.first_name} ${o.last_name} needs a look. ${message}`.slice(0, 300) });
+      await alertTeam(tx, { personId: o.person_id, text: `Spiral OS: setting up ${o.first_name} ${o.last_name} needs a look. ${message}`.slice(0, 300), oneOff: true });
     }
   });
 }

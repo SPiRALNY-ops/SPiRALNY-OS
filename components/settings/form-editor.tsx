@@ -139,8 +139,9 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
         ]}
       />
 
-      <div role="tabpanel" id={panelId(base, "edit")} aria-labelledby={tabId(base, "edit")} hidden={tab !== "edit"} className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <fieldset disabled={!canEdit} className="flex min-w-0 flex-col gap-8">
+      <div role="tabpanel" id={panelId(base, "edit")} aria-labelledby={tabId(base, "edit")} hidden={tab !== "edit"} className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_38rem]">
+        {/* On a wide screen the parts flow into two columns, and the preview keeps the real form's width. */}
+        <fieldset disabled={!canEdit} className="flex min-w-0 flex-col gap-8 2xl:block 2xl:columns-2 2xl:gap-10 2xl:[&>*]:mb-8 2xl:[&>*]:break-inside-avoid">
           <legend className="sr-only">Change the form</legend>
 
           <Part title="Wording">
@@ -267,7 +268,7 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
             Preview
           </h2>
           <p className={hint}>As people see it, with your unsaved changes. It checks answers but sends nothing.</p>
-          <div className="force-light rounded-2xl border p-5 sm:p-6">
+          <div className="force-light w-full max-w-xl rounded-2xl border p-5 sm:p-6">
             <PublicForm key={def.fields.map((f) => `${f.key}:${f.type}`).join("|")} slug={form.slug} definition={def} stamp="" token="" prefill={{}} embed={false} preview />
           </div>
         </section>

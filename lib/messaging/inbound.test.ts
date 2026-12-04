@@ -388,7 +388,33 @@ describe("email read from info@", () => {
       await db.query("update spiral.messages set status = 'sent', sent_at = now(), rfc_message_id = '<w2@spiralny.com>' where id = $1", [id]);
       box.deliver({ id: "b2", threadId: "tb2", labels: ["INBOX"], headers: { From: "postmaster@corp.com", "X-Failed-Recipients": "Jane@X.com", References: "<w2@spiralny.com>" }, text: "" });
       expect(await run()).toMatchObject({ bounced: 1 });
-      expect(box.calls.full).toBe(0);
+      // The body is read too: it says whether this is a delay, a refusal or a bad address.
+      expect(box.calls.full).toBe(1);
+    });
+
+    it("a delay report changes nothing; a refusal marks the email not delivered without an opt-out", async () => {
+      const id = await queueMessage(db, { personId: jane, channel: "email", purpose: "conversation", to: "jane@x.com", fromAddress: "info@spiralny.com", subject: "x", bodyText: "x", senderId: ME });
+      await db.query("update spiral.messages set status = 'sent', sent_at = now(), rfc_message_id = '<w3@spiralny.com>' where id = $1", [id]);
+      box.deliver({
+        id: "b4",
+        threadId: "tb4",
+        labels: ["INBOX"],
+        headers: { From: "mailer-daemon@googlemail.com", Subject: "Delivery Status Notification (Delay)", References: "<w3@spiralny.com>" },
+        text: "There was a temporary problem delivering your message to jane@x.com.\nAction: delayed\nStatus: 4.4.1",
+      });
+      await run();
+      expect(await suppressions()).toEqual([]);
+      expect((await db.query<{ status: string }>("select status from spiral.messages where id = $1", [id]))[0].status).toBe("sent");
+      box.deliver({
+        id: "b5",
+        threadId: "tb5",
+        labels: ["INBOX"],
+        headers: { From: "mailer-daemon@googlemail.com", Subject: "Delivery Status Notification (Failure)", References: "<w3@spiralny.com>" },
+        text: "Message blocked by policy for jane@x.com.\nAction: failed\nStatus: 5.7.1",
+      });
+      await run();
+      expect(await suppressions()).toEqual([]);
+      expect((await db.query<{ status: string; error_code: string }>("select status, error_code from spiral.messages where id = $1", [id]))[0]).toEqual({ status: "failed", error_code: "refused" });
     });
 
     it("a bounce naming nobody Spiral OS emailed changes nothing", async () => {

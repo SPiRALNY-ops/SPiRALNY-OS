@@ -65,8 +65,6 @@ export function SendingSection({
     run(
       () =>
         saveSending({
-          modes: settings.modes,
-          paused,
           quietStart,
           quietEnd,
           emailDailyCap: cap,

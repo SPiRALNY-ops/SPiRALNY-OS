@@ -54,7 +54,13 @@ export function LeadList({ data, view, stageCounts, team }: { data: ListData; vi
           <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">Nobody in Leads yet.</p>
         )
       ) : (
-        <SelectionProvider rows={data.rows.map((c) => ({ id: c.id, name: c.name, stage: c.stage, assignedId: c.assigned?.id ?? null }))} team={team} sort={view.sort}>
+        <SelectionProvider
+          rows={data.rows.map((c) => ({ id: c.id, name: c.name, stage: c.stage, assignedId: c.assigned?.id ?? null }))}
+          total={data.total}
+          query={leadsHref({ ...view, limit: 0 }).split("?")[1] ?? ""}
+          team={team}
+          sort={view.sort}
+        >
         <div className="overflow-hidden rounded-2xl border bg-card">
           {/* Phones to laptops: a list; the figure it's sorted by on the right. */}
           <ul className="divide-y xl:hidden">
@@ -122,6 +128,8 @@ export function LeadList({ data, view, stageCounts, team }: { data: ListData; vi
                     <RowCheck id={card.id} name={card.name} />
                   </td>
                   <td className="py-2.5 pr-3 pl-1">
+                    {/* Two lines tall either way (every row the same height); a name alone sits in the middle, level with the row. */}
+                    <div className="flex min-h-9 flex-col justify-center">
                     <div className="flex items-center gap-2">
                       <LeadLink
                         id={card.id}
@@ -135,8 +143,8 @@ export function LeadList({ data, view, stageCounts, team }: { data: ListData; vi
                         </span>
                       )}
                     </div>
-                    {/* Always two lines, so every row is the same height. */}
-                    <div className="h-4 truncate text-xs leading-4 text-muted-foreground">{contactOf(card) ?? "\u00a0"}</div>
+                    {contactOf(card) && <div className="h-4 truncate text-xs leading-4 text-muted-foreground">{contactOf(card)}</div>}
+                    </div>
                   </td>
                   <td className="py-2.5 pr-3 whitespace-nowrap">
                     <span className="flex min-w-0 items-center gap-1.5">

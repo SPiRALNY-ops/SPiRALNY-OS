@@ -8,7 +8,7 @@ import type { Db } from "@/lib/db/types";
 import { suppress } from "@/lib/messaging/outbox";
 import { htmlToText } from "@/lib/messaging/render";
 import { findPerson } from "@/lib/people";
-import { toStoredPhone } from "@/lib/phone";
+import { toE164, toStoredPhone } from "@/lib/phone";
 import { recordingUrl, type HlContact, type HlNote, type HlSubmission } from "@/lib/sources/highlevel";
 import {
   cleanValue,
@@ -107,6 +107,13 @@ export async function saveContacts(tx: Tx, contacts: HlContact[], ref: Ref): Pro
       if (now.has(ch)) continue;
       const a = address(ch);
       if (!a) continue;
+      // Another HighLevel contact with the same address (a duplicate) still blocks it: it stays.
+      const [still] = await tx.query(
+        `select 1 from spiral.highlevel_contacts
+          where contact_id <> $1 and $2 = any(opted_out) and (case when $2 = 'email' then lower(email) = lower($3) else phone = $3 end) limit 1`,
+        [r.contact_id, ch, a],
+      );
+      if (still) continue;
       const gone = await tx.query("delete from spiral.suppressions where channel = $1 and address = $2 and reason = 'imported' returning address", [ch, a]);
       if (gone.length) {
         removed++;
@@ -122,20 +129,32 @@ export async function saveContacts(tx: Tx, contacts: HlContact[], ref: Ref): Pro
 }
 
 /** Adds what a step learned about each contact to what was known (contacts not in the archive are ignored). */
-export async function addFacts(tx: Tx, updates: Map<string, Facts>): Promise<number> {
+/**
+ * Adds what a step learned about each contact to what was known (contacts not in the archive are
+ * ignored). `staged` (a full read): into `facts_next`, swapped in by `swapStagedFacts` once every
+ * signal is read; otherwise (a change check) straight into `facts`.
+ */
+export async function addFacts(tx: Tx, updates: Map<string, Facts>, staged = false): Promise<number> {
   if (!updates.size) return 0;
-  const current = await tx.query<{ contact_id: string; facts: Facts }>("select contact_id, facts from spiral.highlevel_contacts where contact_id = any($1::text[])", [
-    [...updates.keys()],
-  ]);
+  const col = staged ? "facts_next" : "facts";
+  const current = await tx.query<{ contact_id: string; facts: Facts | null }>(
+    `select contact_id, ${col} as facts from spiral.highlevel_contacts where contact_id = any($1::text[])`,
+    [[...updates.keys()]],
+  );
   const rows = current.map((r) => ({ contact_id: r.contact_id, facts: mergeFacts(r.facts ?? {}, updates.get(r.contact_id)!) }));
   if (!rows.length) return 0;
   await tx.query(
-    `update spiral.highlevel_contacts h set facts = r.facts, read_at = now()
+    `update spiral.highlevel_contacts h set ${col} = r.facts, read_at = now()
        from jsonb_to_recordset($1::jsonb) as r(contact_id text, facts jsonb)
-      where h.contact_id = r.contact_id and h.facts is distinct from r.facts`,
+      where h.contact_id = r.contact_id and h.${col} is distinct from r.facts`,
     [JSON.stringify(rows)],
   );
   return rows.length;
+}
+
+/** A full read's facts, all gathered: they become the facts (in one statement). */
+export async function swapStagedFacts(tx: Tx): Promise<void> {
+  await tx.query("update spiral.highlevel_contacts set facts = coalesce(facts_next, '{}'::jsonb), facts_next = null where facts_next is not null or facts <> '{}'::jsonb");
 }
 
 export const collect = (map: Map<string, Facts>, id: string | null | undefined, f: Facts) => {
@@ -236,6 +255,10 @@ export async function upsertImportedPerson(
   let created = false;
   let matched = false;
   if (!person) {
+    // With no email, nothing unique stops a text from this number (which takes this lock in
+    // personForPhone) from adding the same person at the same moment.
+    const e164 = !email && phone ? toE164(phone) : null;
+    if (e164) await tx.query("select pg_advisory_xact_lock(hashtext($1))", [`phone:${e164}`]);
     const found = await findPerson(tx, { email, phone });
     if (found) {
       [person] = await tx.query("select id, stage, origin, edited_fields, fields from spiral.people where id = $1 for update", [found.id]);
@@ -499,13 +522,26 @@ export async function queueMessageFiles(tx: Tx, personId: string, msgs: Imported
   );
 }
 
-/** Marks imported conversations done, so HighLevel's history never shows up as "Needs reply". */
+/**
+ * Marks imported conversations done, so HighLevel's history never shows up as "Needs reply": up to
+ * the newest message copied over that was theirs or a person's (an automated drip answers nothing),
+ * and never past a reply Spiral OS itself read that nobody has answered yet.
+ */
 export async function settleConversations(tx: Tx, personIds: string[]) {
   if (!personIds.length) return;
   await tx.query(
     `insert into spiral.conversation_state (person_id, done_at)
-     select person_id, max(created_at) from spiral.messages
-      where person_id = any($1::uuid[]) and imported_at is not null group by person_id
+     select m.person_id, least(max(m.created_at), coalesce(min(w.at) - interval '1 millisecond', 'infinity'::timestamptz))
+       from spiral.messages m
+       left join lateral (
+         select x.created_at as at from spiral.messages x
+          where x.person_id = m.person_id and x.imported_at is null and x.direction = 'in' and not x.is_auto_reply
+            and x.channel in ('email', 'sms', 'call')
+            and x.created_at > coalesce((select cs.done_at from spiral.conversation_state cs where cs.person_id = m.person_id), '-infinity'::timestamptz)
+          order by x.created_at limit 1
+       ) w on true
+      where m.person_id = any($1::uuid[]) and m.imported_at is not null
+      group by m.person_id
      on conflict (person_id) do update set done_at = greatest(spiral.conversation_state.done_at, excluded.done_at)`,
     [personIds],
   );

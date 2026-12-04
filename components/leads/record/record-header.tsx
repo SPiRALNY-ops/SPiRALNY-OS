@@ -49,8 +49,9 @@ const firstSeen = (label: string) => (label === "Today" || label === "Yesterday"
 
 /**
  * Who they are and where they stand, across the top of their page. One row: their name; on the right
- * their stage, who has them, and one tap to call, text or email them. Under it (from `sm`), how they
- * came in and their tags across the full width (two tags below 2xl, the rest one click away).
+ * their stage, who has them, and one tap to call, text or email them. From `sm`, how they came in and
+ * their tags (two below 2xl, the rest one click away): under the whole row when the buttons fit beside
+ * the name, and straight under the name, before the buttons, when they don't.
  */
 export function RecordHeader({
   rec,
@@ -69,10 +70,11 @@ export function RecordHeader({
   const card = rec.card;
   return (
     // On a phone: the name, then the stage and the ways to reach them; how they came in, the assignee
-    // and the tags are under About.
-    <header className="flex flex-col gap-1">
+    // and the tags are under About. Below 52rem of header (a tablet, or a laptop with the sidebar open)
+    // the buttons can't sit beside the name, so the name has its row and how they came in follows it.
+    <header className="@container">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="flex min-w-0 flex-1 basis-48 items-center gap-2.5">
+        <div className="flex min-w-0 flex-1 basis-48 items-center gap-2.5 @max-[52rem]:basis-full">
           <span aria-hidden className="hidden size-8 shrink-0 place-items-center rounded-full bg-brand-soft text-xs font-bold text-foreground sm:grid">
             {/* Someone known only by an email or a number: a person, not a stray letter. */}
             {card.name === "No name yet" || /[@\d(+]/.test(card.name) || initials(card.name) === "?" ? <UserRound className="size-4" /> : initials(card.name)}
@@ -81,18 +83,18 @@ export function RecordHeader({
             {card.name}
           </h1>
         </div>
+        <div className="-mt-1 hidden min-w-0 basis-full flex-wrap items-center gap-x-2.5 gap-y-1 sm:flex sm:pl-[2.625rem] @min-[52rem]:order-last">
+          <p className="text-[13px] text-muted-foreground">
+            Came in {firstSeen(card.firstSeenLabel)}, {ORIGIN[rec.origin] ?? "into Spiral OS"}
+          </p>
+          <TagsRow personId={card.id} tags={rec.tags} choices={tagChoices} collapse />
+        </div>
         <StageMenu id={card.id} stage={card.stage} />
         <span className="hidden sm:contents">
           <AssignMenu id={card.id} assigned={card.assigned} team={team} viewerId={viewerId} />
         </span>
         <span aria-hidden className="mx-0.5 hidden h-6 w-px bg-border xl:block" />
         <ContactActions id={card.id} name={card.name} phone={card.phone} email={card.email} calling={calling} needsReply={rec.needsReply} />
-      </div>
-      <div className="hidden min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 sm:flex sm:pl-[2.625rem]">
-        <p className="text-[13px] text-muted-foreground">
-          Came in {firstSeen(card.firstSeenLabel)}, {ORIGIN[rec.origin] ?? "into Spiral OS"}
-        </p>
-        <TagsRow personId={card.id} tags={rec.tags} choices={tagChoices} collapse />
       </div>
     </header>
   );

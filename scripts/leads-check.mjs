@@ -10,8 +10,9 @@
  *     wide, in light and dark: nothing scrolls sideways, no broken values, the current view is marked.
  *  2. The team's day, start to finish (only against localhost: it writes): add a lead (it opens as a
  *     page in three columns), see the duplicate warning, log a call, add and finish a task, add a note,
- *     change the plan, History, "← Leads" back to the board, move the card with "Move to…", drag it on
- *     the board, remove it, Undo, and remove it again (test leads are named "UI check …").
+ *     change the plan, History, "← Leads" back to the board, the arrow keys on the board, move the card
+ *     with "Move to…" by keyboard (it keeps the focus), drag it on the board, remove it, Undo, and
+ *     remove it again (test leads are named "UI check …").
  *  3. "Move to…" on a phone.
  *  4. Settings (only against localhost): /settings and old #links open the right page, the list of
  *     pages, your signature, a template (and a typo in one), a lead field, the opt-out list.
@@ -247,11 +248,33 @@ try {
     const inContacted = `!!document.querySelector('#col-contacted')?.closest('section')?.innerText.includes(${JSON.stringify(name)})`;
     check("← Leads goes back to the board; it has the lead in Contacted", await p.waitFor(inContacted));
 
-    // Move to… (the keyboard and phone way).
-    await click("button", `Move ${name} to another stage`);
-    await click('[role="menuitem"]', "Thinking it over");
+    // The keyboard on the board: one Tab stop per stage, the arrow keys between cards and stages.
+    const focusCard = `(${find("[data-board-item]", name)}).focus()`;
+    const focusedStage = `document.activeElement?.dataset.boardItem ? document.activeElement.closest("[data-stage]")?.dataset.stage : null`;
+    const stops = await p.eval(`[...document.querySelectorAll('[role="group"][aria-label="Board"] [data-board-item]')].filter((el) => el.getClientRects().length && el.tabIndex === 0).map((el) => el.closest("[data-stage]").dataset.stage)`);
+    check("the board has one Tab stop per stage with leads", stops.length === new Set(stops).size && stops.includes("contacted"), stops.join(", "));
+    await p.eval(focusCard);
+    await p.press("ArrowRight");
+    const right = await p.eval(focusedStage);
+    await p.press("ArrowLeft");
+    check("the arrow keys go from stage to stage", right !== null && right !== "contacted" && (await p.eval(focusedStage)) === "contacted", `right: ${right}`);
+
+    // Move to… (the keyboard and phone way), by keyboard: the card keeps the focus where it lands.
+    await p.eval(focusCard);
+    await p.press("Tab");
+    check("Tab from a card goes to its Move to… menu", (await p.eval("document.activeElement?.getAttribute('aria-label')")) === `Move ${name} to another stage`);
+    await p.press("Enter");
+    await p.waitFor(`document.activeElement?.getAttribute("role") === "menuitem"`);
+    await sleep(300);
+    // The menu moves its focus a moment after each key.
+    for (let i = 0; i < 6 && !(await p.eval(`document.activeElement?.innerText.includes("Thinking it over")`)); i++) {
+      await p.press("ArrowDown");
+      await sleep(150);
+    }
+    await p.press("Enter");
     const inThinking = `!!document.querySelector('#col-thinking')?.closest('section')?.innerText.includes(${JSON.stringify(name)})`;
     check("Move to… moves the card", await p.waitFor(inThinking));
+    check("the moved card keeps the focus in its new stage", await p.waitFor(`(${focusedStage}) === "thinking" && document.activeElement.innerText.includes(${JSON.stringify(name)})`, 5000));
     await p.waitFor(`document.body.innerText.includes(${JSON.stringify(`${name} moved to Thinking it over`)})`, 5000);
 
     // Drag it with the mouse to Getting their license.

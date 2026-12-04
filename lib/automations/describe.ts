@@ -3,6 +3,7 @@
  * form", "Wait 2 hours", "Email “You're Almost There!”"). Client-safe.
  */
 import { STAGES } from "@/lib/leads/types";
+import { chipName, tokenize } from "@/lib/tokens";
 import { EXITS, type Condition, type Definition, type Step } from "./definition";
 
 const STAGE_WORDS: Record<string, string> = Object.fromEntries(STAGES.map((s) => [s.key, s.label]));
@@ -34,9 +35,31 @@ export const blankName = (raw: string) => {
   return NAMES[k === "firstname" ? "first_name" : k === "lastname" ? "last_name" : k] ?? raw;
 };
 
-const FIELD = /\{\{\s*([a-zA-Z_.]+)\s*(?:\|[^}]*)?\}\}/g;
-/** "Hi {{first_name|there}}" reads "Hi [first name]". */
-const readable = (s: string) => s.replace(FIELD, (_, k: string) => `[${blankName(k)}]`);
+/** A field's short name, as its chip shows it ("First name"); HighLevel's spellings read the same. */
+export const fieldName = (raw: string) => chipName(raw) ?? blankName(raw);
+
+/**
+ * At most `max` characters as they read (a field counts as its name), never cutting a field in two.
+ * Fields stay in their {{…}} form: `StepWords` (components/automations/step-words.tsx) draws them as
+ * the editor's chips, so a step never reads "[first name]" or {{first_name}}.
+ */
+function clip(s: string, max: number): string {
+  const parts = tokenize(s, { links: false });
+  const length = parts.reduce((n, p) => n + (p.type === "field" ? fieldName(p.key).length : p.end - p.start), 0);
+  if (length <= max + 1) return s;
+  let out = "";
+  let shown = 0;
+  for (const p of parts) {
+    const words = p.type === "field" ? fieldName(p.key) : s.slice(p.start, p.end);
+    if (shown + words.length > max) {
+      if (p.type !== "field") out += words.slice(0, max - shown);
+      break;
+    }
+    out += s.slice(p.start, p.end);
+    shown += words.length;
+  }
+  return `${out.trimEnd()}…`;
+}
 
 function minutesWords(m: number): string {
   const a = Math.abs(m);
@@ -120,11 +143,9 @@ export type DescribedStep = { id: string; text: string; kind: "send" | "wait" | 
 export function describeStep(s: Step): DescribedStep {
   switch (s.type) {
     case "email":
-      return { id: s.id, kind: "send", text: `${s.purpose === "marketing" ? "Email (with unsubscribe)" : "Email"} ${quote(readable(s.subject))}` };
-    case "text": {
-      const body = readable(s.body);
-      return { id: s.id, kind: "send", text: `Text ${quote(body.length > 90 ? `${body.slice(0, 89).trimEnd()}…` : body)}${s.quietHours === "skip" ? " (skipped at night)" : ""}` };
-    }
+      return { id: s.id, kind: "send", text: `${s.purpose === "marketing" ? "Email (with unsubscribe)" : "Email"} ${quote(s.subject)}` };
+    case "text":
+      return { id: s.id, kind: "send", text: `Text ${quote(clip(s.body, 89))}${s.quietHours === "skip" ? " (skipped at night)" : ""}` };
     case "alert":
       return { id: s.id, kind: "send", text: "Text the team (the person it's assigned to, or everyone)" };
     case "wait": {

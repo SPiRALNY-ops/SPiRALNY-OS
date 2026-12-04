@@ -98,7 +98,8 @@ export function RecordLayout({
           <div className="relative min-h-0 flex-1 overflow-y-auto rounded-2xl border bg-card lg:overscroll-contain">{about}</div>
         </section>
 
-        <section {...panel("conversation")} className={cn("flex min-h-0 flex-col lg:order-1 xl:order-2", pane !== "conversation" && "max-lg:hidden")}>
+        {/* Below 1024 it fills the screen, so the reply box sits at the bottom even with no messages yet. */}
+        <section {...panel("conversation")} className={cn("flex min-h-0 flex-col max-lg:flex-1 lg:order-1 xl:order-2", pane !== "conversation" && "max-lg:hidden")}>
           {conversation}
         </section>
 

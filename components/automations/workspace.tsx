@@ -15,6 +15,7 @@ import { panelId, tabId, UnderlineTabs } from "@/components/ui/underline-tabs";
 import type { Draft } from "@/lib/automations/builder";
 import { EXITS, type Definition, type Exit, type Step } from "@/lib/automations/definition";
 import { describeStep, describeTrigger } from "@/lib/automations/describe";
+import { StepWords } from "./step-words";
 import type { AutomationSummary } from "@/lib/automations/queries";
 import { allIds, findStep, insertStep, moveStep, newStep, positionOf, removeStep, replaceStep, type ListRef } from "@/lib/automations/tree";
 import { definitionProblems } from "@/lib/automations/validate";
@@ -411,7 +412,9 @@ function Outline({ definition: d }: { definition: Definition }) {
         const w = describeStep(s);
         return (
           <li key={s.id} className="text-sm">
-            <p className={cn("break-words", w.kind === "send" && "font-semibold")}>{w.text}</p>
+            <p className={cn("break-words", w.kind === "send" && "font-semibold")}>
+              <StepWords text={w.text} />
+            </p>
             {s.type === "if" && (
               <>
                 <p className="mt-1 text-xs font-semibold text-muted-foreground">Yes</p>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import Link from "next/link";
 import { CalendarClock, EllipsisVertical, Mail, MessageSquare, Phone, TriangleAlert, Zap } from "lucide-react";
 import {
@@ -56,13 +57,19 @@ export function LastMessageLine({ card, className }: { card: LeadCard; className
   );
 }
 
-/** "Move to…": the way to change a stage by keyboard, on a phone, or without dragging. */
-export function MoveMenu({ card, onMove, className }: { card: LeadCard; onMove: (to: Stage) => void; className?: string }) {
+/**
+ * "Move to…": the way to change a stage by keyboard, on a phone, or without dragging. A moved card is
+ * drawn again in its new stage (where the board puts the focus), so the menu doesn't hand the focus
+ * back to this card's old button.
+ */
+export function MoveMenu({ card, onMove, tabIndex, className }: { card: LeadCard; onMove: (to: Stage) => void; tabIndex?: number; className?: string }) {
+  const moved = useRef(false);
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
+          tabIndex={tabIndex}
           aria-label={`Move ${card.name} to another stage`}
           className={cn(
             "inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-expanded:bg-muted",
@@ -72,11 +79,24 @@ export function MoveMenu({ card, onMove, className }: { card: LeadCard; onMove: 
           <EllipsisVertical aria-hidden className="size-4" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent
+        align="end"
+        className="w-56"
+        onCloseAutoFocus={(e) => {
+          if (moved.current) e.preventDefault();
+          moved.current = false;
+        }}
+      >
         <DropdownMenuLabel>Move to</DropdownMenuLabel>
         <DropdownMenuSeparator />
         {STAGES.filter((s) => s.key !== card.stage).map((s) => (
-          <DropdownMenuItem key={s.key} onSelect={() => onMove(s.key)}>
+          <DropdownMenuItem
+            key={s.key}
+            onSelect={() => {
+              moved.current = true;
+              onMove(s.key);
+            }}
+          >
             <span aria-hidden className="size-2.5 rounded-full" style={{ background: STAGE_MARKS[s.key] }} />
             {s.label}
           </DropdownMenuItem>
@@ -100,7 +120,8 @@ export function Assignee({ name, className }: { name: string; className?: string
  * One lead on the board: the name (it opens the lead), a dot when they wrote and nobody has read it,
  * how long in this stage and who has them; their last message and when; the next task, if any. On
  * the board the whole card can be dragged (`drag` carries dnd-kit's pointer listeners; the card
- * itself is not a control, so the link and the menu inside it stay separate, focusable things).
+ * itself is not a control, so the link and the menu inside it stay separate, focusable things). On the
+ * wide board only one card per stage is a Tab stop (`tabStop`); the arrow keys go from card to card.
  */
 export function LeadCardView({
   card,
@@ -108,12 +129,14 @@ export function LeadCardView({
   drag,
   dragging = false,
   overlay = false,
+  tabStop = true,
 }: {
   card: LeadCard;
   onMove: (to: Stage) => void;
   drag?: { setNodeRef: (el: HTMLElement | null) => void; listeners: Record<string, unknown> | undefined };
   dragging?: boolean;
   overlay?: boolean;
+  tabStop?: boolean;
 }) {
   const task = card.nextTask;
   const late = task?.due === "overdue";
@@ -136,6 +159,8 @@ export function LeadCardView({
           title={card.name}
           className="min-w-0 truncate text-sm font-semibold after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-ring"
           draggable={false}
+          data-board-item={overlay ? undefined : card.id}
+          tabIndex={tabStop ? undefined : -1}
           onClick={(e) => {
             if (Date.now() - dragGuard.endedAt < 500) e.preventDefault();
             else markOpened(card.id);
@@ -163,6 +188,7 @@ export function LeadCardView({
           <MoveMenu
             card={card}
             onMove={onMove}
+            tabIndex={tabStop ? undefined : -1}
             className="relative z-10 -my-1 -mr-1.5 [@media(hover:hover)]:absolute [@media(hover:hover)]:top-2 [@media(hover:hover)]:right-2 [@media(hover:hover)]:my-0 [@media(hover:hover)]:mr-0 [@media(hover:hover)]:bg-card [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100 aria-expanded:opacity-100"
           />
         </span>

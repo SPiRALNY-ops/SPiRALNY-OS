@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { TokenEditor, type TokenField } from "@/components/ui/token-editor";
 import { AUTOMATION_FIELDS, type Step } from "@/lib/automations/definition";
 import { describeStep } from "@/lib/automations/describe";
+import { StepWords } from "./step-words";
 import { emailPreviewHtml } from "@/lib/automations/preview";
 import { stepTypeWords } from "@/lib/automations/validate";
 import { STAGES } from "@/lib/leads/types";
@@ -61,7 +62,7 @@ export function StepPanel({
             {stepTypeWords(s.type)}
           </p>
           <h2 id="panel-title" className="text-base leading-snug font-bold break-words">
-            {describeStep(s).text}
+            <StepWords text={describeStep(s).text} />
           </h2>
         </div>
       </header>

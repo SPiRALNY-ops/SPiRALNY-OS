@@ -138,7 +138,9 @@ With Cache Components: anything that reads cookies, search params or the databas
   fills the screen and each column scrolls (Signed and Not interested share the fifth column, 6 rows each, below
   `3xl` and get a full column each from it: `CLOSED_COLUMN_CARDS` = 30 loaded; `@dnd-kit/core` from `xl`; one stage at
   a time below; "Move to…" is the
-  keyboard and phone way; optimistic moves with Undo; `moveStage` refuses if someone moved the card first). The
+  keyboard and phone way, and a card moved with it keeps the focus in its new stage; optimistic moves with Undo;
+  `moveStage` refuses if someone moved the card first). The keyboard on the wide board: one Tab stop per stage (the card
+  last focused there), the arrow keys between cards and stages as they're drawn, Home/End (`neighbour` in `board.tsx`). The
   query picks the shown ids first, then joins last message and unread for those only. The list (`lead-list.tsx`) is
   a fixed-column table from `xl` (plan, source and state from `2xl`; those, next task and assignee only when any row
   has them; every row two lines tall), a list below. Rows can be chosen (`list-selection.tsx`: a box per row and one
@@ -152,8 +154,10 @@ With Cache Components: anything that reads cookies, search params or the databas
   the window's height (the page never scrolls, each column does), header (a back icon, then row 1: name; stage and
   assignee as menus (dots, initials, "Assign to me"), Call, Text, Email (icons only on phones), ⋯ (log a contact made
   outside Spiral OS, "No reply needed", "Mark as unread", and Remove last, which goes back to the board with Undo);
-  row 2 from `sm`: how they came in and the tags (two below 2xl, then "+N"); on phones those and the assignee are under
-  About, `PhoneLeadDetails`), then from `xl` three
+  from `sm`, how they came in and the tags (two below 2xl, then "+N"): a row under it all when the buttons fit beside
+  the name (52rem of header, a container query), else straight under the name, before the buttons; on phones those and
+  the assignee are under About, `PhoneLeadDetails`; on phones and tablets the conversation fills the screen, so the
+  reply box is at the bottom even with no messages), then from `xl` three
   columns, each scrolling on its own: About (`details-panel.tsx`, labels beside values by container width, the pencil
   over the row's edge so values keep their width (its disc drawn only on hover or focus, so it never hides letters);
   About is 20rem from xl, 22rem from 2xl; an error shows under its field in the field's own words (`optional()` in
@@ -406,7 +410,9 @@ With Cache Components: anything that reads cookies, search params or the databas
   "Leave without saving?" (Save draft and leave, Leave without saving, Stay)), and tabs: Builder
   (`flow.tsx`: the start card, step cards, a "+" between steps shown on hover or focus (always on touch) with the step
   menu from `config.ts`, if/otherwise as two paths side by side, each as tall as its own steps, one selection style,
-  problems on their card; `step-panel.tsx` beside: each step's fields in plain words, the words in
+  problems on their card; a step in words (`describeStep` keeps fields as {{…}}) is drawn by `StepWords`
+  (`step-words.tsx`) with its fields as chips, on the cards, the panel, the outline, Try it and a lead's Automations
+  panel; `step-panel.tsx` beside: each step's fields in plain words, the words in
   `components/ui/token-editor.tsx` (fields and links as chips: "First name or “there”", a link alone on its line as a
   button; click one to change its fallback or its words and address; "Insert a field", "Add a link", "Edit as text";
   the value is the same text as before (`lib/tokens.ts` splits it), Enter is a line break, paste and copy are plain

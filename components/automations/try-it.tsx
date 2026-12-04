@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import type { Definition } from "@/lib/automations/definition";
 import type { DryRun, DryStep } from "@/lib/automations/dry-run";
 import { cn } from "@/lib/utils";
+import { StepWords } from "./step-words";
 
 type Lead = { id: string; name: string; detail: string };
 
@@ -174,7 +175,9 @@ export function TryIt({ definition, timeZone }: { definition: Definition; timeZo
                   </span>
                   <div className="min-w-0 pt-0.5">
                     {stamp && <p className="text-xs font-semibold text-muted-foreground sm:hidden">{stamp}</p>}
-                    <p className={cn("text-sm font-semibold break-words", k.tone)}>{text}</p>
+                    <p className={cn("text-sm font-semibold break-words", k.tone)}>
+                      <StepWords text={text} />
+                    </p>
                     {s.preview && (
                       <div className="mt-2 rounded-xl border bg-muted/50 p-3 text-sm">
                         {s.preview.subject && <p className="mb-2 font-semibold break-words">{s.preview.subject}</p>}

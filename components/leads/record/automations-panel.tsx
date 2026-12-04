@@ -8,6 +8,7 @@ import { stopAutomationRun } from "@/app/(os)/leads/automation-actions";
 import { Button } from "@/components/ui/button";
 import type { PersonRun } from "@/lib/automations/queries";
 import { useLeadAction } from "../use-lead-action";
+import { StepWords } from "@/components/automations/step-words";
 
 type Run = PersonRun & { nextLabel: string | null };
 
@@ -52,7 +53,13 @@ function RunRow({ r }: { r: Run }) {
           {r.test && <span className="rounded-full border px-1.5 text-xs">Test: sends nothing</span>}
         </p>
         <p className="mt-0.5 text-muted-foreground">
-          {r.next ? `Next: ${r.next}` : "Finishing up"}
+          {r.next ? (
+            <>
+              Next: <StepWords text={r.next} />
+            </>
+          ) : (
+            "Finishing up"
+          )}
           {r.nextLabel ? `, ${r.nextLabel}` : ""}.
         </p>
         <StopRun runId={r.id} label={`Stop ${r.automation} for this lead`} test={r.test} />

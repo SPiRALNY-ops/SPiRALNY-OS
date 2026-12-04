@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { describeStep, describeTrigger } from "@/lib/automations/describe";
+import { StepWords } from "./step-words";
 import type { Definition, Step } from "@/lib/automations/definition";
 import type { ListRef } from "@/lib/automations/tree";
 import { stepTypeWords } from "@/lib/automations/validate";
@@ -209,7 +210,9 @@ const StepCard = memo(function StepCard({ step: s, label, selected, problem, onS
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-xs font-semibold text-muted-foreground">{label ?? stepTypeWords(s.type)}</span>
-        <span className="block text-sm font-semibold break-words">{words}</span>
+        <span className="block text-sm font-semibold break-words">
+          <StepWords text={words} />
+        </span>
         {problem && (
           <span id={`problem-${s.id}`} className="mt-1 flex items-start gap-1 text-xs font-semibold text-bad">
             <CircleAlert aria-hidden className="mt-px size-3.5 shrink-0" />

@@ -47,6 +47,46 @@ function applyMove(board: BoardData, { id, to }: Move): BoardData {
   };
 }
 
+const KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"];
+
+/**
+ * Where an arrow key goes from a card on the wide board: up and down within its column, left and right
+ * to the card nearest its height in the next column that has any, Home and End to a column's first
+ * and last. Columns are read as they're drawn (Signed and Not interested share one below 1800 wide),
+ * and hidden cards are skipped. Null at an edge.
+ */
+function neighbour(root: HTMLElement, from: HTMLElement, key: string): HTMLElement | null {
+  const columns = new Map<number, HTMLElement[]>();
+  for (const el of root.querySelectorAll<HTMLElement>("[data-board-item]")) {
+    if (!el.getClientRects().length) continue;
+    const x = Math.round((el.closest("[data-stage]") ?? el).getBoundingClientRect().left);
+    columns.set(x, [...(columns.get(x) ?? []), el]);
+  }
+  const order = [...columns.keys()].sort((a, b) => a - b).map((x) => columns.get(x)!);
+  const c = order.findIndex((col) => col.includes(from));
+  if (c < 0) return null;
+  const col = order[c];
+  const i = col.indexOf(from);
+  if (key === "ArrowUp") return col[i - 1] ?? null;
+  if (key === "ArrowDown") return col[i + 1] ?? null;
+  if (key === "Home") return col[0];
+  if (key === "End") return col[col.length - 1];
+  const next = order[c + (key === "ArrowRight" ? 1 : -1)];
+  if (!next) return null;
+  const top = from.getBoundingClientRect().top;
+  const gap = (el: HTMLElement) => Math.abs(el.getBoundingClientRect().top - top);
+  return next.reduce((best, el) => (gap(el) < gap(best) ? el : best));
+}
+
+/** After "Move to…" on the wide board: the card keeps the focus once it's drawn in its new stage. */
+function focusWhenMoved(id: string, stage: Stage, frames = 20) {
+  const card = [...document.querySelectorAll<HTMLElement>(`[data-board-item="${id}"]`)].find(
+    (el) => el.getClientRects().length > 0 && el.closest<HTMLElement>("[data-stage]")?.dataset.stage === stage,
+  );
+  if (card) card.focus();
+  else if (frames > 0) requestAnimationFrame(() => focusWhenMoved(id, stage, frames - 1));
+}
+
 // Drop where the pointer is; when it's between columns, the column the card overlaps most.
 const collision: CollisionDetection = (args) => {
   const hits = pointerWithin(args);
@@ -62,6 +102,12 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
     view.filters.stage ?? (filtered ? (STAGES.find((s) => data.counts[s.key] > 0)?.key ?? "new") : "new"),
   );
   const release = useRef<(() => void) | null>(null);
+  // The keyboard: one Tab stop per stage (the card last focused there, else its first), arrows between.
+  const [stops, setStops] = useState<Partial<Record<Stage, string>>>({});
+  const tabStop = (stage: Stage) => {
+    const id = stops[stage];
+    return id && board.cards[stage].some((c) => c.id === id) ? id : board.cards[stage][0]?.id;
+  };
   const sensors = useSensors(
     // A short movement starts a drag; a plain click still opens the lead.
     useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
@@ -104,13 +150,29 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
 
   const more = (stage: Stage) => board.counts[stage] - board.cards[stage].length;
 
+  const onFocus = (e: React.FocusEvent<HTMLElement>) => {
+    const el = e.target as HTMLElement;
+    const id = el.dataset.boardItem;
+    const stage = el.closest<HTMLElement>("[data-stage]")?.dataset.stage as Stage | undefined;
+    if (id && stage && stops[stage] !== id) setStops((s) => ({ ...s, [stage]: id }));
+  };
+  const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    const from = e.target as HTMLElement;
+    if (active || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !KEYS.includes(e.key) || !from.dataset.boardItem) return;
+    e.preventDefault();
+    neighbour(e.currentTarget, from, e.key)?.focus();
+  };
+
   // A search or filter that found nobody: one plain message, not six empty columns.
   if (filtered && board.total === 0) return <NoMatches view={view} />;
 
   return (
     <>
       {/* Wide screens: the board, as tall as the window; each column scrolls on its own. */}
-      <div className="hidden min-h-0 flex-1 xl:flex xl:flex-col">
+      <div role="group" aria-label="Board" aria-describedby="board-keys" onFocus={onFocus} onKeyDown={onKeyDown} className="hidden min-h-0 flex-1 xl:flex xl:flex-col">
+        <p id="board-keys" className="sr-only">
+          The arrow keys move between leads and stages; Tab goes on to the next stage.
+        </p>
         <DndContext
           id="leads-board"
           sensors={sensors}
@@ -142,7 +204,15 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
             {OPEN_STAGES.map((stage) => (
               <Column key={stage} stage={stage} count={board.counts[stage]} dragging={Boolean(active)} fill>
                 {board.cards[stage].map((card) => (
-                  <DraggableCard key={card.id} card={card} onMove={(to) => move(card, to)} />
+                  <DraggableCard
+                    key={card.id}
+                    card={card}
+                    tabStop={card.id === tabStop(stage)}
+                    onMove={(to) => {
+                      move(card, to);
+                      focusWhenMoved(card.id, to);
+                    }}
+                  />
                 ))}
                 {more(stage) > 0 && (
                   <Link href={leadsHref(view, { limit: view.limit + PAGE_SIZE })} scroll={false} className={moreLink}>
@@ -155,7 +225,7 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
               {(["signed", "not_interested"] as const).map((stage) => (
                 <Column key={stage} stage={stage} count={board.counts[stage]} compact>
                   {board.cards[stage].map((card, i) => (
-                    <ClosedRow key={card.id} card={card} className={i >= SHARED_COLUMN_ROWS ? "hidden 3xl:flex" : undefined} />
+                    <ClosedRow key={card.id} card={card} tabStop={card.id === tabStop(stage)} className={i >= SHARED_COLUMN_ROWS ? "hidden 3xl:flex" : undefined} />
                   ))}
                   {/* Below 1800 only the first rows show, so "Show all" is there whenever any are hidden. */}
                   {(board.counts[stage] > board.cards[stage].length || board.cards[stage].length > SHARED_COLUMN_ROWS) && (
@@ -240,6 +310,7 @@ function Column({
   return (
     <section
       ref={setNodeRef}
+      data-stage={stage}
       aria-labelledby={`col-${stage}`}
       className={cn(
         "flex flex-col rounded-2xl border border-transparent bg-muted/70 transition-colors dark:bg-muted/40",
@@ -276,21 +347,23 @@ function Column({
   );
 }
 
-function DraggableCard({ card, onMove }: { card: LeadCard; onMove: (to: Stage) => void }) {
+function DraggableCard({ card, onMove, tabStop }: { card: LeadCard; onMove: (to: Stage) => void; tabStop: boolean }) {
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: card.id, data: { card } });
-  return <LeadCardView card={card} onMove={onMove} drag={{ setNodeRef, listeners }} dragging={isDragging} />;
+  return <LeadCardView card={card} onMove={onMove} drag={{ setNodeRef, listeners }} dragging={isDragging} tabStop={tabStop} />;
 }
 
 /**
  * Signed and Not interested: who, a dot when they wrote and nobody has read it (those rows come
  * first), who has them, and since when. Open the lead to answer or to move it back.
  */
-function ClosedRow({ card, className }: { card: LeadCard; className?: string }) {
+function ClosedRow({ card, tabStop, className }: { card: LeadCard; tabStop: boolean; className?: string }) {
   const unread = card.unread > 0;
   return (
     <Link
       href={`/leads/${card.id}`}
       title={card.name}
+      data-board-item={card.id}
+      tabIndex={tabStop ? undefined : -1}
       onClick={() => markOpened(card.id)}
       className={cn(
         "flex min-h-8 items-center gap-2 rounded-lg px-2 py-1 text-sm transition-colors hover:bg-card focus-visible:outline-2 focus-visible:outline-ring",

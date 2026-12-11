@@ -388,7 +388,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   Parking License text, Referral → the same subject with the Referral text, every 90%/100% sign-up → "✅ Welcome to
   SPiRALNY – Unlock Your Exclusive Access" with HighLevel's current text; once per person, where HighLevel re-entered
   and sent it twice when both the WPForms and Stripe Zaps tagged) → the Welcome form link → onboarding. "Successful
-  licensing asociation" (a tag the team adds) → `licensing_association_welcome` (the card to Signed first, then the email). Unfinished sign-up →
+  licensing asociation" (a tag the team adds) → `licensing_association_welcome` (the card to Signed first, then the email). The six agent tags (`AGENT_TAGS`, confirmed by Spiral NY 2026-12-11) are spelled as HighLevel has them ("no licence", "asociation"); a tag matches however it's spelled (`lib/tag-key.ts` `tagKey`) in the import, tag triggers and the tag picker. Unfinished sign-up →
   `unfinished_signup` ("✅ You're Almost There!", linking back to `{{form_page}}`). Stripe itself is never connected.
   Onboarding: `lib/onboarding/` — `crypt.ts` (SHA-512 crypt, Drepper's spec and vectors; the password becomes a `$6$`
   hash at once and only that is kept, AES-GCM encrypted, until Google has it; dropped on decline or after 30 days),

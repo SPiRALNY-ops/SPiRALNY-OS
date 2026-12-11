@@ -16,7 +16,7 @@ import type { Plan } from "@/lib/plans";
 import { zonedInstant } from "@/lib/time";
 import { parseAddress } from "@/lib/sources/mime";
 import type { HlContact, HlCustomField, HlEvent, HlMessage } from "@/lib/sources/highlevel";
-import { AGENT_TAGS, DORMANT_DAYS, KEY_TAGS, type Reason } from "./rules";
+import { DORMANT_DAYS, isAgentTag, isKeyTag, type Reason } from "./rules";
 
 export { AGENT_TAGS, DORMANT_DAYS, KEY_TAGS, REASONS, REASON_KEYS, type Reason } from "./rules";
 
@@ -212,7 +212,7 @@ export function reasonsFor(c: Pick<HlContact, "tags">, f: Facts): Reason[] {
   if (f.forms?.length) r.push("form");
   if (f.appt || f.met || f.next || f.booked) r.push("appointment");
   if (f.opp) r.push("pipeline");
-  if (tags.some((t) => KEY_TAGS.includes(t))) r.push("tag");
+  if (tags.some(isKeyTag)) r.push("tag");
   if (f.lastIn) r.push("reached_out");
   if (f.firstOut || f.tried) r.push("by_hand");
   return r;
@@ -235,7 +235,7 @@ export type Placement = { stage: Stage; kind: "lead" | "agent"; why: string };
  */
 export function placement(c: Pick<HlContact, "tags" | "lastActivity">, f: Facts, optedOut: OptOutChannel[], now: Date, dayLabel: (iso: string) => string): Placement {
   const tags = lower(c.tags);
-  const agentTag = tags.find((t) => AGENT_TAGS.includes(t));
+  const agentTag = tags.find(isAgentTag);
   if (agentTag) return { stage: "signed", kind: "agent", why: `tagged “${agentTag}” in HighLevel` };
   if (f.welcome) return { stage: "signed", kind: "agent", why: "filled a Welcome form in HighLevel" };
   if (f.opp && (f.opp.status === "won" || STAGE_SIGNED.test(f.opp.stage))) return { stage: "signed", kind: "agent", why: `“${f.opp.stage}” in HighLevel's pipeline` };

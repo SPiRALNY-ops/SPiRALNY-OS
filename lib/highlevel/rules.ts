@@ -2,11 +2,20 @@
  * The import's rules that Settings shows in words: the key tags, and why a contact comes across.
  * Client-safe (no database or network code); lib/highlevel/map.ts applies them.
  */
+import { tagKey } from "@/lib/tag-key";
 
-/** Tags that mean someone joined Spiral NY as an agent. */
+/**
+ * Tags that mean someone joined Spiral NY as an agent (Spiral NY confirmed the list, 2026-12-11), spelled as
+ * HighLevel has them: "no licence" and "asociation". The correct spellings count too (`tagKey`).
+ */
 export const AGENT_TAGS = ["spiralny agent", "welcome new agent", "welcome new agent no licence", "referral agent", "park license", "successful licensing asociation"];
 /** Tags that mean a real lead or agent (the plan's list; "opt-out" alone is not a lead). */
 export const KEY_TAGS = [...AGENT_TAGS, "100% benefits", "ce course coupon code", "in-person meeting", "no show", "abandoned leads"];
+
+const AGENT_KEYS = new Set(AGENT_TAGS.map(tagKey));
+const KEY_KEYS = new Set(KEY_TAGS.map(tagKey));
+export const isAgentTag = (tag: string) => AGENT_KEYS.has(tagKey(tag));
+export const isKeyTag = (tag: string) => KEY_KEYS.has(tagKey(tag));
 
 export const REASONS = {
   form: "Filled a HighLevel form",

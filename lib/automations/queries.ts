@@ -4,6 +4,7 @@
  */
 import type { Db } from "@/lib/db/types";
 import { displayName } from "@/lib/leads/format";
+import { tagKey } from "@/lib/tag-key";
 import type { Definition, Instruction } from "./definition";
 import { describeStep } from "./describe";
 import type { Mode } from "./engine";
@@ -233,13 +234,13 @@ export async function automationsByTag(db: Tx): Promise<TagStarts> {
     const one = { key: r.key, name: r.name, mode: r.mode };
     if (want === undefined || (Array.isArray(want) && !want.length)) anyTag.push(one);
     for (const tag of want === undefined ? [] : Array.isArray(want) ? want : [want]) {
-      const k = tag.trim().toLowerCase();
+      const k = tagKey(tag);
       named.set(k, [...(named.get(k) ?? []), one]);
     }
   }
   return {
     get: (tag) => {
-      const mine = named.get(tag.trim().toLowerCase()) ?? [];
+      const mine = named.get(tagKey(tag)) ?? [];
       return [...mine, ...anyTag.filter((a) => !mine.some((m) => m.key === a.key))].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
     },
   };

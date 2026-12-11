@@ -10,6 +10,7 @@
  * chains stop at MAX_DEPTH.
  */
 import type { Db } from "@/lib/db/types";
+import { tagKey } from "@/lib/tag-key";
 import type { EventType } from "./definition";
 
 type Tx = Pick<Db, "query">;
@@ -65,7 +66,9 @@ export function matches(data: Record<string, unknown>, match: Record<string, str
   return Object.entries(match).every(([k, want]) => {
     const got = data[k];
     if (got === undefined || got === null) return false;
-    const g = String(got).trim().toLowerCase();
-    return (Array.isArray(want) ? want : [want]).some((w) => w.trim().toLowerCase() === g);
+    // A tag matches however it's spelled ("…asociation" or "…association"), like the rest in any case.
+    const norm = k === "tag" ? tagKey : (x: string) => x.trim().toLowerCase();
+    const g = norm(String(got));
+    return (Array.isArray(want) ? want : [want]).some((w) => norm(w) === g);
   });
 }

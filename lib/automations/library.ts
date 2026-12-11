@@ -218,7 +218,7 @@ const SPECS: AutomationSpec[] = [
     key: "licensing_association_welcome",
     name: "Welcome after a license is associated",
     description:
-      "When someone is tagged “successful licensing asociation” (their license is now with SPiRALNY), they move to Signed and get the welcome email. Replaces that part of HighLevel's “Welcome New Agent & PL&R Tag” workflow.",
+      "When someone is tagged “successful licensing asociation” (HighLevel's spelling; “association” works too), their license is now with SPiRALNY: they move to Signed and get the welcome email. Replaces that part of HighLevel's “Welcome New Agent & PL&R Tag” workflow.",
     definition: {
       trigger: { event: "tag.added", match: { tag: "successful licensing asociation" } },
       exits: ["removed", "opted_out"],

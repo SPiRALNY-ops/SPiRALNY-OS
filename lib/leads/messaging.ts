@@ -11,6 +11,7 @@ import { clockLabel, wallTime } from "@/lib/time";
 import { momentIn } from "./moment";
 export { momentIn, nextMorning } from "./moment";
 import { quietUntil } from "@/lib/messaging/gate";
+import { theirZones } from "@/lib/messaging/phone-zones";
 import { queueMessage, suppress } from "@/lib/messaging/outbox";
 import { unsuppress } from "@/lib/messaging/inbound";
 import { escapeHtml, htmlToText, merge, newPart, personalEmailHtml, personalEmailText, type MergeContext } from "@/lib/messaging/render";
@@ -62,6 +63,7 @@ type MessageRow = {
   error: string | null;
   error_code: string | null;
   is_auto_reply: boolean;
+  sent_outside: boolean;
   read_at: Date | string | null;
   call_seconds: number | null;
   call_result: CallResult | null;
@@ -113,7 +115,7 @@ export async function readConversation(db: Tx, personId: string, viewerId: strin
     `select * from (
        select m.id, m.channel, m.direction, m.status, m.purpose, m.provider, m.from_name, m.subject, m.body_text,
               (m.body_html is not null) as has_html, m.sender_id, coalesce(pr.full_name, pr.email) as sender_name,
-              m.send_after, m.created_at, m.sent_at, m.error, m.error_code, m.is_auto_reply, m.read_at, m.call_seconds, m.call_result, m.call_state,
+              m.send_after, m.created_at, m.sent_at, m.error, m.error_code, m.is_auto_reply, m.sent_outside, m.read_at, m.call_seconds, m.call_result, m.call_state,
               ${SHOWN_AT} as shown_at
          from spiral.messages m left join spiral.profiles pr on pr.user_id = m.sender_id
         where m.person_id = $1 and m.purpose not in ('alert', 'test')
@@ -135,8 +137,8 @@ export async function readConversation(db: Tx, personId: string, viewerId: strin
   const messages: ConversationMessage[] = rows.map((m) => {
     const at = new Date(m.status === "queued" ? m.send_after : (m.sent_at ?? m.created_at));
     const s = statusOf(m, ctx.now, ctx.timeZone);
-    // Only the Gmail import writes a conversation message with no sender: the team wrote it in Gmail itself.
-    const fromGmail = m.direction === "out" && m.provider === "gmail" && !m.sender_id && m.purpose === "conversation";
+    // Sent as info@ from Gmail itself (by the team, or a tool sending through it), read back from Sent.
+    const fromGmail = m.direction === "out" && m.sent_outside;
     const fromHighLevel = m.provider === "highlevel";
     const automated = m.direction === "out" && (m.purpose === "automated" || m.purpose === "marketing");
     const who =
@@ -251,7 +253,8 @@ async function composerInfo(
           : null;
     return { address: channel === "sms" && address ? formatE164(address) : address, blocked, optedOut, mode: modes[channel], connected: ctx.connected[channel] };
   };
-  const until = quietUntil(ctx.now, settings.quietHours, ctx.timeZone);
+  // Quiet hours are theirs: their number's time zone, else Spiral NY's.
+  const until = quietUntil(ctx.now, settings.quietHours, theirZones(e164, ctx.timeZone));
   return {
     personId: person.id,
     firstName: firstName(person.full_name),
@@ -327,12 +330,16 @@ export async function queueFromComposer(db: Db, actorId: string, input: SendInpu
       if (sendAfter.getTime() > ctx.now.getTime() + 90 * 86_400_000) return { ok: false, error: "Pick a time within the next 90 days." };
     }
     if (channel === "sms" && !sendAfter && !input.sendDuringQuietHours) {
-      const until = quietUntil(ctx.now, settings.quietHours, ctx.timeZone);
+      const zones = theirZones(to, ctx.timeZone);
+      const until = quietUntil(ctx.now, settings.quietHours, zones);
       if (until) {
+        // Their clock first; ours beside it when it reads differently (a lead in another time zone).
+        const theirs = (at: Date) => clockLabel(at, zones[0]);
+        const ours = (at: Date) => (theirs(at) === clockLabel(at, ctx.timeZone) ? "" : ` (${clockLabel(at, ctx.timeZone)} here)`);
         return {
           ok: false,
           code: "quiet",
-          error: `It's ${clockLabel(ctx.now, ctx.timeZone)} for them. Texts usually wait until ${clockLabel(until, ctx.timeZone)}.`,
+          error: `It's ${theirs(ctx.now)} for them${ours(ctx.now)}. Texts usually wait until ${theirs(until)}${ours(until)}.`,
           quietUntil: until.toISOString(),
           quietLabel: momentIn(until, ctx.timeZone, ctx.now),
         };
@@ -496,7 +503,8 @@ export async function setDone(db: Db, actorId: string, input: { id: string; done
 
 // ---- Tags and opt-outs ---------------------------------------------------------------------------
 
-export async function addTag(db: Db, actorId: string, input: { id: string; name: string }): Promise<ActionResult<{ tagId: string }>> {
+/** `changed` is false when the lead already had the tag. */
+export async function addTag(db: Db, actorId: string, input: { id: string; name: string }): Promise<ActionResult<{ tagId: string; changed: boolean }>> {
   const name = input.name.trim().replace(/\s+/g, " ");
   if (!name) return { ok: false, error: "Name the tag." };
   return db.transaction(async (tx) => {
@@ -522,11 +530,11 @@ export async function addTag(db: Db, actorId: string, input: { id: string; name:
       ]);
       await emit(tx, { type: "tag.added", personId: input.id, data: { tag: tag.name }, actorId });
     }
-    return { ok: true, tagId: tag.id };
+    return { ok: true, tagId: tag.id, changed: added.length > 0 };
   });
 }
 
-export async function removeTag(db: Db, actorId: string, input: { id: string; tagId: string }): Promise<ActionResult> {
+export async function removeTag(db: Db, actorId: string, input: { id: string; tagId: string }): Promise<ActionResult<{ changed: boolean }>> {
   return db.transaction(async (tx) => {
     const [gone] = await tx.query<{ name: string }>(
       `delete from spiral.person_tags pt using spiral.tags t
@@ -541,7 +549,7 @@ export async function removeTag(db: Db, actorId: string, input: { id: string; ta
       ]);
       await emit(tx, { type: "tag.removed", personId: input.id, data: { tag: gone.name }, actorId });
     }
-    return { ok: true };
+    return { ok: true, changed: Boolean(gone) };
   });
 }
 

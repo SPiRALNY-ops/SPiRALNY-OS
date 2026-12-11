@@ -1,7 +1,7 @@
 "use client";
 
 import { useTransition } from "react";
-import { unstable_isUnrecognizedActionError } from "next/navigation";
+import { unstable_isUnrecognizedActionError, unstable_rethrow } from "next/navigation";
 import { toast } from "sonner";
 import type { ActionResult } from "@/lib/leads/types";
 
@@ -22,6 +22,12 @@ export function holdRefresh(): () => void {
 
 /** What every failed save says, so a problem never passes silently. */
 export function actionFailed(error: unknown) {
+  // The action redirected (signed out, say): the router is already on its way, so nothing failed.
+  try {
+    unstable_rethrow(error);
+  } catch {
+    return;
+  }
   if (unstable_isUnrecognizedActionError(error)) {
     // A new version of Spiral OS went live while this page was open: its buttons point at old code.
     toast("Spiral OS was just updated", {

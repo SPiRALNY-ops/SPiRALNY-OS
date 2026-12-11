@@ -222,22 +222,28 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
               </Column>
             ))}
             <div className="flex min-h-0 flex-col gap-3 overflow-y-auto 3xl:contents">
-              {(["signed", "not_interested"] as const).map((stage) => (
-                <Column key={stage} stage={stage} count={board.counts[stage]} compact>
-                  {board.cards[stage].map((card, i) => (
-                    <ClosedRow key={card.id} card={card} tabStop={card.id === tabStop(stage)} className={i >= SHARED_COLUMN_ROWS ? "hidden 3xl:flex" : undefined} />
-                  ))}
-                  {/* Below 1800 only the first rows show, so "Show all" is there whenever any are hidden. */}
-                  {(board.counts[stage] > board.cards[stage].length || board.cards[stage].length > SHARED_COLUMN_ROWS) && (
-                    <Link
-                      href={leadsHref(view, { view: "list", filters: { stage }, limit: 0 })}
-                      className={cn(moreLink, board.counts[stage] <= board.cards[stage].length && "3xl:hidden")}
-                    >
-                      Show all {board.counts[stage]}
-                    </Link>
-                  )}
-                </Column>
-              ))}
+              {(["signed", "not_interested"] as const).map((stage) => {
+                // Under a search, filter or chip the answer shows whole (all loaded, up to 30), and a
+                // closed stage it found nobody in steps aside (back while a card is dragged, to drop on).
+                const cut = !filtered && board.cards[stage].length > SHARED_COLUMN_ROWS;
+                if (filtered && board.counts[stage] === 0 && !active) return null;
+                return (
+                  <Column key={stage} stage={stage} count={board.counts[stage]} compact>
+                    {board.cards[stage].map((card, i) => (
+                      <ClosedRow key={card.id} card={card} tabStop={card.id === tabStop(stage)} className={cut && i >= SHARED_COLUMN_ROWS ? "hidden 3xl:flex" : undefined} />
+                    ))}
+                    {/* Below 1800 only the first rows show, so "Show all" is there whenever any are hidden. */}
+                    {(board.counts[stage] > board.cards[stage].length || cut) && (
+                      <Link
+                        href={leadsHref(view, { view: "list", filters: { stage }, limit: 0 })}
+                        className={cn(moreLink, board.counts[stage] <= board.cards[stage].length && "3xl:hidden")}
+                      >
+                        Show all {board.counts[stage]}
+                      </Link>
+                    )}
+                  </Column>
+                );
+              })}
             </div>
           </div>
           <DragOverlay dropAnimation={null}>{active ? <LeadCardView card={active} onMove={() => {}} overlay /> : null}</DragOverlay>

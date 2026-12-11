@@ -76,7 +76,7 @@ export function LeadsFrame({
           <SearchBox className="flex-1" value={view.filters.q} onSearch={(q) => go(leadsHref(view, { filters: { q }, limit: 0 }))} />
           <ViewSwitch view={view} onChange={go} />
         </div>
-        <ActiveFilters view={view} team={team} viewerId={viewerId} onChange={go} />
+        <ActiveFilters view={view} team={team} tags={tags} viewerId={viewerId} onChange={go} />
         {view.filters.show === "waiting" && (
           <p className="mt-2 text-xs text-muted-foreground">New leads nobody has called, texted or emailed yet, counted since {sinceLabel(head.since)}.</p>
         )}
@@ -134,7 +134,13 @@ function AttentionChips({ view, head, onChange }: { view: LeadsView; head: Headl
     {
       key: "due",
       n: due,
-      words: head.overdue ? [tasks, ["due", "all"], [`, ${head.overdue} late`, "all"]] : [tasks, ["due", "all"], [" today", "wide"]],
+      // All of them late: "1 late", never "1 due, 1 late" (which reads as two leads).
+      words:
+        head.overdue && head.overdue >= due
+          ? [tasks, ["overdue", "wide"], ["late", "short"]]
+          : head.overdue
+            ? [tasks, ["due", "all"], [`, ${head.overdue} late`, "all"]]
+            : [tasks, ["due", "all"], [" today", "wide"]],
       icon: <CalendarClock aria-hidden className="size-3.5" />,
     },
   ];
@@ -147,7 +153,8 @@ function AttentionChips({ view, head, onChange }: { view: LeadsView; head: Headl
         const on = view.filters.show === c.key;
         const full = `${c.n} ${c.words.filter(([, w]) => w !== "short").map(([t]) => t).join("")}`;
         return (
-          <li key={c.key} className="shrink-0">
+          // On a phone only two or three chips fit: a late task comes first there, where it's seen.
+          <li key={c.key} className={cn("shrink-0", c.key === "due" && head.overdue > 0 && "max-sm:-order-1")}>
             <button
               type="button"
               aria-pressed={on}
@@ -190,6 +197,8 @@ function SearchBox({ value, onSearch, className }: { value: string; onSearch: (q
       setText(value);
     }
   }, [value]);
+  // A search still waiting when the board goes (a card opened mid-typing) must not bring the board back.
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   const submit = (q: string) => {
     window.clearTimeout(timer.current);
     if (q.trim() === last.current.trim()) return;
@@ -286,17 +295,7 @@ function FilterMenu({ view, team, tags, onChange }: { view: LeadsView; team: Per
             onChange={(v) => set({ origin: (v || null) as Filters["origin"] })}
             choices={[{ value: "", label: "Any way" }, ...ORIGINS.map((o) => ({ value: o.key, label: o.label }))]}
           />
-          {(tags.length > 0 || f.tag) && (
-            <FilterSelect
-              label="Tag"
-              value={tagShown}
-              onChange={(v) => set({ tag: v || null })}
-              choices={[
-                { value: "", label: "Any tag" },
-                ...(tagShown && !tags.includes(tagShown) ? [tagShown] : []).concat(tags).map((t) => ({ value: t, label: t })),
-              ]}
-            />
-          )}
+          {(tags.length > 0 || f.tag) && <TagFilter tags={tags} value={tagShown} onChange={(tag) => set({ tag })} />}
           {count > 0 && (
             <button
               type="button"
@@ -309,6 +308,70 @@ function FilterMenu({ view, team, tags, onChange }: { view: LeadsView; team: Per
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** Tag: found by typing (HighLevel brought dozens), never a long list over the other filters. */
+function TagFilter({ tags, value, onChange }: { tags: string[]; value: string; onChange: (tag: string | null) => void }) {
+  const [text, setText] = useState("");
+  const q = text.trim().toLowerCase();
+  const matches = q ? tags.filter((t) => t.toLowerCase().includes(q)).slice(0, 6) : [];
+  return (
+    <div className="flex flex-col gap-1">
+      {value ? <span className="text-sm font-medium">Tag</span> : <label htmlFor="filter-tag" className="text-sm font-medium">Tag</label>}
+      {value ? (
+        <div className="flex h-9 items-center gap-2 rounded-md border bg-card pr-1 pl-3 text-sm dark:bg-input/30">
+          <span className="min-w-0 flex-1 truncate">{value}</span>
+          <button
+            type="button"
+            aria-label={`Any tag, not just “${value}”`}
+            onClick={() => onChange(null)}
+            className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <X aria-hidden className="size-4" />
+          </button>
+        </div>
+      ) : (
+        <>
+          <input
+            id="filter-tag"
+            type="search"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && matches[0]) {
+                e.preventDefault();
+                onChange(matches[0]);
+              }
+            }}
+            placeholder={`Type to find one of ${tags.length}`}
+            autoComplete="off"
+            aria-describedby={q ? "filter-tag-found" : undefined}
+            className="h-9 w-full rounded-md border bg-card px-3 text-sm placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring dark:bg-input/30"
+          />
+          {q && (
+            <p id="filter-tag-found" className="text-xs text-muted-foreground" aria-live="polite">
+              {matches.length ? `${matches.length === 6 ? "The first 6" : matches.length} found` : "No tag has those words."}
+            </p>
+          )}
+          {matches.length > 0 && (
+            <ul className="flex flex-col">
+              {matches.map((t) => (
+                <li key={t}>
+                  <button
+                    type="button"
+                    onClick={() => onChange(t)}
+                    className="w-full truncate rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    {t}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -325,7 +388,7 @@ function FilterSelect({ label, value, onChange, choices }: { label: string; valu
 }
 
 /** The search and filters that are on, each with a way to take it off (the chips above show their own). */
-function ActiveFilters({ view, team, viewerId, onChange }: { view: LeadsView; team: Person[]; viewerId: string; onChange: (href: string) => void }) {
+function ActiveFilters({ view, team, tags, viewerId, onChange }: { view: LeadsView; team: Person[]; tags: string[]; viewerId: string; onChange: (href: string) => void }) {
   const f = view.filters;
   if (!hasFilters({ ...f, show: null })) return null;
   const chips: { key: keyof Filters; label: string }[] = [];
@@ -335,7 +398,8 @@ function ActiveFilters({ view, team, viewerId, onChange }: { view: LeadsView; te
   if (f.source) chips.push({ key: "source", label: LEAD_SOURCES.find((s) => s.key === f.source)!.label });
   if (f.state) chips.push({ key: "state", label: STATE_LABELS[f.state] });
   if (f.origin) chips.push({ key: "origin", label: ORIGINS.find((o) => o.key === f.origin)!.chip });
-  if (f.tag) chips.push({ key: "tag", label: `Tagged “${f.tag}”` });
+  // The tag's own spelling, not the address's (?tag= matches in any case).
+  if (f.tag) chips.push({ key: "tag", label: `Tagged “${tags.find((t) => t.toLowerCase() === f.tag!.toLowerCase()) ?? f.tag}”` });
   const clear = (key: keyof Filters) => onChange(leadsHref(view, { filters: { [key]: key === "q" ? "" : null }, limit: 0 }));
   return (
     <ul aria-label="Filters on" className="mt-2.5 flex flex-wrap items-center gap-1.5">

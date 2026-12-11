@@ -27,7 +27,7 @@ export function PageHeader({
     <header className={cn("flex flex-wrap items-end justify-between gap-x-4 gap-y-3", toolbar && "items-center gap-x-4", className)}>
       <div className="min-w-0">
         <div className="flex items-center gap-1">
-          <h1 className="brand-underline text-2xl leading-tight font-bold tracking-tight">{title}</h1>
+          <h1 className="brand-underline title-rule text-2xl leading-tight font-bold tracking-tight">{title}</h1>
           {info && (
             <span className="-mb-0.5 self-start pt-1">
               <InfoTip label={typeof title === "string" ? title : "this page"}>{info}</InfoTip>

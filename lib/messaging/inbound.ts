@@ -256,7 +256,9 @@ export async function importMail(deps: { db: Db; mailbox: Mailbox; mailAddress: 
       // Gmail no longer has history that far back: look at the last few days by date instead.
       const since = new Date((await readMarker(db, "gmail_import_at")) ?? Date.now() - 86_400_000);
       const after = Math.floor((since.getTime() - 3_600_000) / 1000);
-      ids = (await mailbox.search(`after:${after}`, 500)).map((m) => m.id);
+      // Gmail's list comes newest first: read it oldest first, as history is, so a reply typed in
+      // Gmail finds the lead's email it answers (`answersThem`).
+      ids = (await mailbox.search(`after:${after}`, 500)).map((m) => m.id).reverse();
       next = (await mailbox.profile()).historyId;
     }
 
@@ -339,6 +341,15 @@ async function personByThread(db: Tx, threadId: string, refs: string[]): Promise
 const idsIn = (value: string | undefined) => value?.match(/<[^<>\s]+>/g) ?? [];
 
 /**
+ * Automated mail's marks on an email sent as info@ from outside Spiral OS (a HighLevel drip, a Zap,
+ * a mail merge): an unsubscribe or list header, or the auto-sent and bulk headers. Such an email is
+ * kept as 'automated', so it never stands in for the team's own answer.
+ */
+export function sentByMachine(h: Map<string, string>): boolean {
+  return isAutoReply(h) || h.has("list-unsubscribe") || h.has("list-id");
+}
+
+/**
  * An email sent from Gmail as info@ (not through Spiral OS) counts as contact only when it is plainly
  * someone on the team answering this lead: it answers an email of theirs (in that thread, or naming
  * it, and sent after it), it goes to that address alone, and it carries none of automated mail's
@@ -351,7 +362,7 @@ export async function answersThem(
   o: { personId: string; headers: Map<string, string>; threadId: string; refs: string[]; at: Date; mailAddress: string },
 ): Promise<boolean> {
   const h = o.headers;
-  if (isAutoReply(h) || h.has("list-unsubscribe") || h.has("list-id")) return false;
+  if (sentByMachine(h)) return false;
   const recipients = ["to", "cc", "bcc"].flatMap((k) => addressList(h.get(k)));
   if (recipients.some((a) => a === null)) return false;
   const others = new Set(recipients.map((a) => a!.address).filter((a) => a !== o.mailAddress.toLowerCase()));
@@ -367,16 +378,20 @@ export async function answersThem(
   return theirs.length > 0;
 }
 
-/** A reply typed in Gmail that answers them (`answersThem`): contact made then, and New moves to Contacted. */
+/**
+ * A reply typed in Gmail that answers them (`answersThem`): contact made then, and New moves to
+ * Contacted. A lead taken off the board is left as it is.
+ */
 async function countGmailReply(tx: Tx, personId: string, at: Date) {
   const [p] = await tx.query<{ stage: string }>(
     `update spiral.people set first_contacted_at = least(coalesce(first_contacted_at, $2::timestamptz), $2::timestamptz),
             last_contacted_at = greatest(coalesce(last_contacted_at, $2::timestamptz), $2::timestamptz), updated_at = now()
-      where id = $1 returning stage`,
+      where id = $1 and removed_at is null returning stage`,
     [personId, at.toISOString()],
   );
+  if (!p) return;
   await emit(tx, { type: "contact.made", personId, data: { channel: "email", via: "gmail" }, at });
-  if (p?.stage !== "new") return;
+  if (p.stage !== "new") return;
   const move = { from: "new", to: "contacted", reason: "gmail_reply" };
   await emit(tx, { type: "stage.changed", personId, data: move, at });
   await tx.query("update spiral.people set stage = 'contacted', stage_changed_at = now() where id = $1", [personId]);
@@ -441,13 +456,19 @@ async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }
   const at = full.internalDate ? new Date(Number(full.internalDate)) : new Date();
   const to = firstAddress(h.get("to"));
 
+  const headers = read.headers.size ? read.headers : h;
+  // Sent as info@ from outside Spiral OS: by a machine (a drip, a Zap, a mail merge), it's automated
+  // mail, never the team's answer.
+  const purpose = outgoing && sentByMachine(headers) ? "automated" : "conversation";
+
   return db.transaction(async (tx) => {
     const [row] = await tx.query<{ id: string }>(
       `insert into spiral.messages
          (person_id, channel, direction, status, purpose, from_address, from_name, to_address, subject, body_text, body_html, snippet,
-          thread_key, rfc_message_id, in_reply_to, references_header, provider, provider_id, is_auto_reply, read_at, sent_at, created_at)
-       values ($1, 'email', $2, $3, 'conversation', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'gmail', $15, $16,
-               $17::timestamptz, $18::timestamptz, $18::timestamptz)
+          thread_key, rfc_message_id, in_reply_to, references_header, provider, provider_id, is_auto_reply, read_at, sent_at, created_at,
+          sent_outside)
+       values ($1, 'email', $2, $3, $19, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'gmail', $15, $16,
+               $17::timestamptz, $18::timestamptz, $18::timestamptz, $2::text = 'out')
        on conflict (provider, provider_id) where provider_id is not null do nothing
        returning id`,
       [
@@ -470,13 +491,13 @@ async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }
         // Our own sends and automatic replies don't need reading.
         outgoing || auto ? at.toISOString() : null,
         at.toISOString(),
+        purpose,
       ],
     );
     if (!row) return "skipped";
     // Their reply (not an out-of-office) stops automations that stop on a reply.
     if (!outgoing && !auto) await emit(tx, { type: "message.received", personId: person!.id, data: { channel: "email", messageId: row.id }, at });
     // A reply the team typed in Gmail counts as contact only when it plainly answers them.
-    const headers = read.headers.size ? read.headers : h;
     if (outgoing && (await answersThem(tx, { personId: person!.id, headers, threadId: meta.threadId, refs, at, mailAddress: deps.mailAddress }))) {
       await countGmailReply(tx, person!.id, at);
     }
@@ -504,9 +525,15 @@ export function bounceKind(subject: string, text: string): "delayed" | "address"
   if (action === "delayed" || action === "relayed" || action === "delivered" || action === "expanded") return "delayed";
   if (status?.[1] === "4") return "delayed";
   if (!action && !status && (/\bdelay(ed)?\b/i.test(subject) || /temporary problem|will (keep trying|retry)|delivery incomplete/i.test(text))) return "delayed";
-  // RFC 3463: X.1.x is the address (unknown mailbox, bad domain, moved); 5.2.1 a disabled mailbox.
-  if (status?.[1] === "5" && (status[2] === "1" || (status[2] === "2" && status[3] === "1"))) return "address";
   if (status?.[1] === "2") return "delayed";
+  // Every permanent code it gives (the Status line and the server's own reply can differ: "Status:
+  // 5.0.0" over "550 5.1.1 user unknown"). RFC 3463: X.1.x is the address (unknown mailbox, bad
+  // domain, moved), 5.2.1 a disabled mailbox; any other but the empty 5.0.0 says it was refused for
+  // another reason (5.7.1 a policy or spam block), whatever words come with it: Postfix words a
+  // block "Recipient address rejected: Access denied".
+  const codes = [...text.matchAll(/(?:^[ \t]*Status:[ \t]*|\b5\d\d[ -])5\.(\d{1,3})\.(\d{1,3})\b/gim)].map((m) => [m[1], m[2]]);
+  if (codes.some(([s, d]) => s === "1" || (s === "2" && d === "1"))) return "address";
+  if (codes.some(([s, d]) => s !== "0" || d !== "0")) return "refused";
   if (/address (was )?not found|address could(n't| not) be found|does ?n[o']t exist|user (is )?unknown|unknown user|no such (user|mailbox|recipient)|mailbox (is )?unavailable|invalid recipient|recipient address rejected/i.test(text)) return "address";
   if (status?.[1] === "5" || action === "failed") return "refused";
   return "unknown";

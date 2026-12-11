@@ -7,6 +7,7 @@
  */
 import type { Db } from "@/lib/db/types";
 import { quietUntil } from "@/lib/messaging/gate";
+import { theirZones } from "@/lib/messaging/phone-zones";
 import { readSettings } from "@/lib/messaging/settings";
 import { formatPhone } from "@/lib/leads/format";
 import { cantText, toE164 } from "@/lib/phone";
@@ -109,7 +110,7 @@ export async function dryRun(db: Tx, d: Definition, personId: string, o: { now: 
           steps.push({ at: t.toISOString(), kind: "skip", text: `Wouldn't text: ${cantText(state.phone)}.` });
           break;
         }
-        const quiet = quietUntil(t, QUIET, o.timeZone);
+        const quiet = quietUntil(t, QUIET, theirZones(toE164(state.phone), o.timeZone));
         if (quiet && s.quietHours === "skip") {
           steps.push({ at: t.toISOString(), kind: "skip", text: "Wouldn't text: it's night where they are, and this text is skipped at night." });
           break;
@@ -119,10 +120,11 @@ export async function dryRun(db: Tx, d: Definition, personId: string, o: { now: 
           steps.push({ at: t.toISOString(), kind: "skip", text: `Wouldn't text: it's night where they are, and this text may go out at most ${duration(s.maxLateMinutes)} late, so it would be let go unsent.` });
           break;
         }
-        if (quiet) t = quiet;
+        // Only this text waits for the morning (the outbox holds it); the run goes straight on.
+        const at = quiet ?? t;
         const c = composeText(s, state, values());
-        if (!c.ok) steps.push({ at: t.toISOString(), kind: "skip", text: `Wouldn't text: ${c.error}` });
-        else steps.push({ at: t.toISOString(), kind: "send", text: `Texts ${formatPhone(state.phone!)}${quiet ? " (held until the morning)" : ""}`, preview: { body: c.text } });
+        if (!c.ok) steps.push({ at: at.toISOString(), kind: "skip", text: `Wouldn't text: ${c.error}` });
+        else steps.push({ at: at.toISOString(), kind: "send", text: `Texts ${formatPhone(state.phone!)}${quiet ? " (held until the morning)" : ""}`, preview: { body: c.text } });
         break;
       }
       case "alert": {

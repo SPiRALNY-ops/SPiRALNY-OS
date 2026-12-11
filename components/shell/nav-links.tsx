@@ -97,9 +97,11 @@ export function NavList({
         <ChevronRight aria-hidden className={cn("size-3.5 transition-transform", showLater && "rotate-90")} />
         <span className="lg:rail:sr-only">Coming soon</span>
       </button>
-      <div id={laterId} hidden={!showLater} className="flex flex-col gap-0.5">
+      {/* Folded to icons, the later tools sit inside a dashed outline and say "coming soon" in their tooltip,
+          so they never pass for live ones. */}
+      <div id={laterId} hidden={!showLater} className="flex flex-col gap-0.5 lg:rail:rounded-xl lg:rail:border lg:rail:border-dashed lg:rail:border-sidebar-muted/60 lg:rail:py-1">
         {later.map((tool) => (
-          <NavItem key={tool.slug} name={tool.name} href={`/${tool.slug}`} icon={ICONS[tool.icon]} active={isAt(pathname, `/${tool.slug}`)} onNavigate={onNavigate} muted>
+          <NavItem key={tool.slug} name={`${tool.name}, coming soon`} href={`/${tool.slug}`} icon={ICONS[tool.icon]} active={isAt(pathname, `/${tool.slug}`)} onNavigate={onNavigate} muted>
             <span className="truncate lg:rail:sr-only">{tool.name}</span>
           </NavItem>
         ))}

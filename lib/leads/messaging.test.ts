@@ -498,6 +498,8 @@ describe("the lead's history", () => {
       [jane, SAM],
     );
     await db.query("update spiral.messages set is_auto_reply = true where provider_id = 'g4'");
+    // g3 was read back from info@'s Sent: written in Gmail itself.
+    await db.query("update spiral.messages set sent_outside = true where provider_id = 'g3'");
     await db.query(
       `insert into spiral.lead_events (person_id, actor_id, kind, data, at) values
         ($1, $2, 'stage', '{"from":"new","to":"contacted","reason":"message"}', '2026-12-02T16:00:01Z'),

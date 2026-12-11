@@ -32,7 +32,6 @@ export function FolderPicker({ id, value, onChange, folders }: { id: string; val
           ...folders.map((f) => ({ value: f, label: f })),
           { value: NEW, label: "New folder…", separated: true },
         ]}
-        className="sm:max-w-xs"
       />
       {typing && (
         <Input
@@ -42,7 +41,7 @@ export function FolderPicker({ id, value, onChange, folders }: { id: string; val
           maxLength={60}
           placeholder="The new folder's name"
           onChange={(e) => onChange(e.target.value.trim() ? e.target.value : "")}
-          className="h-9 sm:max-w-xs"
+          className="h-9"
         />
       )}
     </div>

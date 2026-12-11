@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Pencil } from "lucide-react";
 import { toast } from "sonner";
@@ -108,7 +108,8 @@ export function DetailsPanel({
             </>
           )}
         />
-        <Row label="First contact">{rec.firstContactedLabel ?? <span className="text-muted-foreground">Not yet</span>}</Row>
+        {/* Past New with none on record (an agent brought over from HighLevel): it happened, just not here. */}
+        <Row label="First contact">{rec.firstContactedLabel ?? <span className="text-muted-foreground">{c.stage === "new" ? "Not yet" : "Not recorded"}</span>}</Row>
       </Group>
       {fields.length > 0 && (
         <Group title="Lead fields" id={`fields-${c.id}`}>
@@ -237,6 +238,16 @@ function Editable({
   // Said under the field itself, in words (what was typed stays, to be put right).
   const [problem, setProblem] = useState<{ error: string; id?: string } | null>(null);
   const options = choices[field];
+  // The pencil opens the list itself: one click to choose, not two (where the browser allows it).
+  const picker = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (!editing) return;
+    try {
+      picker.current?.showPicker?.();
+    } catch {
+      // Not allowed without a fresh click: the focus on the list is enough.
+    }
+  }, [editing]);
   const inputId = `${field}-${id}`;
   const problemId = `${inputId}-problem`;
   const shown = options ? options.find((o) => o.value === value)?.label : value;
@@ -292,6 +303,7 @@ function Editable({
               defaultValue={value}
               className={selectClass}
               autoFocus
+              ref={picker}
               onChange={(e) => {
                 saving();
                 save(e.target.value);

@@ -56,6 +56,24 @@ export const MessagingSettings = z.object({
 export type MessagingSettings = z.infer<typeof MessagingSettings>;
 export const DEFAULT_SETTINGS: MessagingSettings = MessagingSettings.parse({});
 
+/** US law (CAN-SPAM) puts Spiral NY's postal address on every automated email, so nothing that sends one goes On without it. */
+export const NO_POSTAL_ADDRESS = "Add Spiral NY's postal address first (Settings, Sending): US law requires it on every automated email.";
+export const KEEP_POSTAL_ADDRESS = "Keep the postal address while email or an automation that emails is On: US law requires it on every automated email.";
+export const hasPostalAddress = (s: Pick<MessagingSettings, "companyAddress">) => s.companyAddress.trim().length > 0;
+
+/**
+ * Whether these sending settings may be saved: email On needs the postal address. `emailingAutomationsOn`
+ * counts automations that are On and send email (they need it too, whatever email's own switch says).
+ */
+export function postalAddressProblem(next: MessagingSettings, current: MessagingSettings, emailingAutomationsOn: number): string | null {
+  if (hasPostalAddress(next)) return null;
+  // Switching email On without one.
+  if (next.modes.email === "live" && current.modes.email !== "live") return NO_POSTAL_ADDRESS;
+  // Emptying it while email, or an automation that emails, is On.
+  if (hasPostalAddress(current) && (next.modes.email === "live" || emailingAutomationsOn > 0)) return KEEP_POSTAL_ADDRESS;
+  return null;
+}
+
 const KEY = "messaging";
 
 /** The stored settings; anything missing or unreadable falls back to the safe default. */

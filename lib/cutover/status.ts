@@ -6,6 +6,7 @@
  */
 import type { Db } from "@/lib/db/types";
 import { readMarker } from "@/lib/sync/lease";
+import { hasPostalAddress, readSettings } from "@/lib/messaging/settings";
 import { displayName } from "@/lib/leads/format";
 
 type Tx = Pick<Db, "query">;
@@ -108,7 +109,12 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
             (select max(finished_at) from spiral.highlevel_runs where kind = 'changes' and status = 'done') as hl_last_check,
             exists (select 1 from spiral.automations where key = 'signup_welcome' and mode = 'on') as welcome_on`,
   );
-  const [mailRead, calendarToken, changesSince] = await Promise.all([readMarker(db, "gmail_import_at"), readMarker(db, "calendar_sync_token"), readMarker(db, "highlevel_changes_since")]);
+  const [mailRead, calendarToken, changesSince, sending] = await Promise.all([
+    readMarker(db, "gmail_import_at"),
+    readMarker(db, "calendar_sync_token"),
+    readMarker(db, "highlevel_changes_since"),
+    readSettings(db),
+  ]);
   const ownDomain = Boolean(s.appUrl && /^https:\/\/[^/]*spiralny\.com(\/|$)/.test(s.appUrl));
   const tick = (id: ManualId, title: string, detail: string, tech?: string): Item => {
     const t = state.ticks[id];
@@ -136,7 +142,22 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
       items: [
         auto("own_address", "Spiral OS on Spiral NY's own address", "Links in emails, forms and unsubscribe pages use it.", ownDomain, s.appUrl ? `Now: ${s.appUrl}` : "Not set yet: OpsLabs sets it where Spiral OS is hosted."),
         auto("email", "Email as info@spiralny.com", "Sends and reads replies through Spiral NY's Google Workspace.", s.mailbox, mailRead ? `Replies last read ${day(mailRead)}.` : s.mailbox ? "Connected; no replies read yet." : null),
-        auto("texts", "Texts through Spiral NY's Twilio", "Texts in and out, and STOP replies, go through Spiral OS.", s.texts, null, "Twilio's Messaging Service, with its incoming and status webhooks pointed at Spiral OS."),
+        auto(
+          "postal_address",
+          "Spiral NY's postal address",
+          "On every automated email, as US law (CAN-SPAM) requires. Email and automations that email can't go On without it.",
+          hasPostalAddress(sending),
+          hasPostalAddress(sending) ? `Now: ${sending.companyAddress.trim()}` : "Not added yet: Settings, Sending, Postal address.",
+        ),
+        // Only the connection can be seen from here; the numbers and the texting registration are ticked in step 3.
+        auto(
+          "texts",
+          "Spiral NY's Twilio account connected",
+          "Texts in and out, and STOP replies, go through it once the numbers move and texting is approved (step 3).",
+          s.texts,
+          null,
+          "Twilio's Messaging Service, with its incoming and status webhooks pointed at Spiral OS.",
+        ),
         auto("calls", "Calls through Spiral NY's Twilio number", "Calls to Spiral NY's number ring through Spiral OS.", s.calls, null, "The number's “A call comes in” webhook points at Spiral OS."),
         auto("calendar", "Marcel's calendar", "Meetings with leads become appointments and reminders.", s.calendar && Boolean(calendarToken), s.calendar && !calendarToken ? "Connected; not read yet." : null),
         auto("google_accounts", "Google accounts for new agents", "Onboarding makes them once someone approves.", s.googleAccounts, null),

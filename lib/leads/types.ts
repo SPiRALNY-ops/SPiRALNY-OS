@@ -132,6 +132,7 @@ export type Filters = {
 
 export const LIST_SORTS = [
   { key: "newest", label: "Newest first" },
+  { key: "due", label: "Task due first" },
   { key: "moved", label: "Recently moved" },
   { key: "contact", label: "Longest since contact" },
   { key: "name", label: "Name, A to Z" },
@@ -233,6 +234,8 @@ export type LeadRecord = {
   removedAt: string | null;
   /** Their last word is theirs and nobody has answered (or said "No reply needed"). */
   needsReply: boolean;
+  /** Something of theirs to mark unread (an email, text or call in; not an auto-reply). */
+  theyWrote: boolean;
   tasks: TaskItem[];
   notes: NoteItem[];
   tags: { id: string; name: string }[];

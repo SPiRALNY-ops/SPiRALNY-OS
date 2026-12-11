@@ -32,16 +32,18 @@ export function NotesPanel({ id, notes }: { id: string; notes: NoteItem[] }) {
     saving.current = body;
     setText(""); // at once, outside the transition, so the box is empty before the next key
     const key = `pending-${++count.current}`;
+    // If it didn't save, the words come back, with anything typed since after them (never lost).
+    const giveBack = () => setText((now) => [body, now.trim()].filter(Boolean).join("\n\n"));
     startTransition(async () => {
       addPending({ key, body });
       try {
         const r = await addNote({ id, body });
         if (r && !r.ok) {
           toast.error(r.error);
-          setText(body); // give the words back
+          giveBack();
         }
       } catch (error) {
-        setText(body);
+        giveBack();
         actionFailed(error);
       } finally {
         saving.current = null;
@@ -161,7 +163,14 @@ function Note({ note }: { note: NoteItem }) {
         </span>
         {note.mine && !saving && !editing && !deleting && (
           <span className="ml-auto flex gap-1">
-            <button type="button" onClick={() => setEditing(true)} className={linkButton}>
+            <button
+              type="button"
+              onClick={() => {
+                setText(note.body); // the note as it is now, not as it was when this row first drew
+                setEditing(true);
+              }}
+              className={linkButton}
+            >
               Edit
             </button>
             <button type="button" onClick={() => setDeleting(true)} className={linkButton}>

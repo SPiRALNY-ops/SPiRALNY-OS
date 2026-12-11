@@ -61,7 +61,8 @@ async function Body({ params, searchParams }: PageProps<"/u/[token]">) {
       </>
     );
   }
-  if (info.status === "already" || done === "1") {
+  // Only what's on record: "?done=1" (where the button comes back to) never says it on its own.
+  if (info.status === "already") {
     return (
       <>
         <h1 className="brand-underline mb-3 text-xl font-bold">You&apos;re unsubscribed</h1>

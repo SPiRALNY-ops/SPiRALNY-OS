@@ -81,6 +81,9 @@ export async function bulkAssignLeads(input: unknown) {
 export async function bulkTagLeads(input: unknown) {
   return run(S.BulkTag, input, bulk.bulkTag);
 }
+export async function bulkUntagLeads(input: unknown) {
+  return run(S.BulkUntag, input, bulk.bulkUntag);
+}
 /**
  * "Choose all that match": every lead the list's address (its filters and order) matches, at most
  * MATCHING_CAP, for the bulk bar to work through.

@@ -9,7 +9,8 @@
  *  2. groups    added to Spiral NY's agent group(s).
  *  3. wordpress their SPiRALNY Cloud login, with a random password they replace from the email.
  *  4. emails    "Your SPiRALNY accounts are ready" to them (no password in it, ever), and "New website
- *               profile" to the team, through the outbox like every other email.
+ *               profile" to the team with their photo attached (as Zapier's was, so it needs no Spiral
+ *               OS login), through the outbox like every other email.
  * Then they're an agent. A step that fails is tried again in 5 and 10 minutes; after the third
  * failure (or at once for something only a person can fix) it waits on the Onboarding page and
  * the team gets a text. One set-up is claimed at a time, and only the claim's holder may record
@@ -327,23 +328,34 @@ async function queueSignature(tx: Tx, deps: OnboardingDeps, o: Row, to: string, 
   });
 }
 
-/** "New website profile" for the team, who put the agent on spiralny.com: their details and bio. */
+/**
+ * "New website profile" for the team, who put the agent on spiralny.com: their details, bio and
+ * photo. The photo goes as an attachment, named after them (whoever builds the profile may have no
+ * Spiral OS login); the link to their record stays for those who do.
+ */
 async function queueProfile(tx: Tx, deps: OnboardingDeps, o: Row, to: string, companyAddress: string) {
   const name = `${o.first_name} ${o.last_name}`.trim();
   const record = deps.appUrl ? `${deps.appUrl.replace(/\/$/, "")}/leads/${o.person_id}` : null;
+  const [photo] = o.photo_file_id
+    ? await tx.query<{ filename: string; content_type: string; size_bytes: number; storage_path: string }>(
+        "select filename, content_type, size_bytes, storage_path from spiral.files where id = $1",
+        [o.photo_file_id],
+      )
+    : [];
   const lines = [
     `Name: ${name}`,
     o.google_email ? `SPiRALNY email: ${o.google_email}` : o.personal_email ? `Email: ${o.personal_email}` : "",
     o.phone ? `Phone: ${o.phone.replace(/^(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3")}` : "",
     `Form: ${o.form_name}`,
   ].filter(Boolean);
-  const text = [lines.join("\n"), `Bio:\n${o.bio ?? "(none)"}`, record ? `Their photo and answers are on their record in Spiral OS: ${record}` : ""].filter(Boolean).join("\n\n");
+  const photoLine = photo ? "Their photo is attached." : "No photo came with their form.";
+  const text = [lines.join("\n"), `Bio:\n${o.bio ?? "(none)"}`, photoLine, record ? `Their record in Spiral OS: ${record}` : ""].filter(Boolean).join("\n\n");
   const html = brandedEmailHtml({
-    bodyHtml: `${lines.map((l) => `<p style="margin:0 0 .4em">${escapeHtml(l)}</p>`).join("")}<p style="margin:1em 0 .4em"><strong>Bio</strong></p><p style="margin:0 0 1em;white-space:pre-wrap">${escapeHtml(o.bio ?? "(none)")}</p>${record ? `<p style="margin:0"><a href="${escapeHtml(record)}" style="color:#252526">Their photo and answers in Spiral OS</a></p>` : ""}`,
+    bodyHtml: `${lines.map((l) => `<p style="margin:0 0 .4em">${escapeHtml(l)}</p>`).join("")}<p style="margin:1em 0 .4em"><strong>Bio</strong></p><p style="margin:0 0 1em;white-space:pre-wrap">${escapeHtml(o.bio ?? "(none)")}</p><p style="margin:0 0 .4em">${escapeHtml(photoLine)}</p>${record ? `<p style="margin:0"><a href="${escapeHtml(record)}" style="color:#252526">Their record in Spiral OS</a></p>` : ""}`,
     footer: { unsubscribeUrl: null, companyAddress },
     logoUrl: logo(deps),
   });
-  await queueMessage(tx, {
+  const messageId = await queueMessage(tx, {
     personId: null,
     channel: "email",
     purpose: "automated",
@@ -356,6 +368,23 @@ async function queueProfile(tx: Tx, deps: OnboardingDeps, o: Row, to: string, co
     senderId: null,
     quietHours: "ignore",
   });
+  if (photo) {
+    // The outbox reads the stored copy when it sends (already stripped of EXIF and location).
+    await tx.query("insert into spiral.message_attachments (message_id, filename, content_type, size_bytes, storage_path) values ($1, $2, $3, $4, $5)", [
+      messageId,
+      photoFilename(name, photo.filename),
+      photo.content_type,
+      photo.size_bytes,
+      photo.storage_path,
+    ]);
+  }
+}
+
+/** "Jane Roe photo.jpg": named after them, never the phone's "IMG_1234". */
+export function photoFilename(name: string, stored: string): string {
+  const ext = /\.([a-z0-9]{1,5})$/i.exec(stored)?.[1]?.toLowerCase() ?? "jpg";
+  const who = name.replace(/[\\/:*?"<>|\p{Cc}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  return `${who ? `${who} photo` : "photo"}.${ext}`;
 }
 
 const logo = (deps: OnboardingDeps) => (deps.appUrl ? `${deps.appUrl.replace(/\/$/, "")}/brand/spiralny-logo@2x.png` : null);

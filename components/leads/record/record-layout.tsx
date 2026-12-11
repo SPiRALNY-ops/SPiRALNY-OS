@@ -163,15 +163,14 @@ function ActivityLabel({ tasks }: { tasks: { open: number; overdue: number } }) 
   return (
     <>
       Tasks and notes
-      {tasks.open > 0 &&
-        (tasks.overdue > 0 ? (
-          <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-bad tabular">
-            <TriangleAlert role="img" aria-label={`${tasks.overdue} overdue of`} className="size-3.5" />
-            {tasks.open}
-          </span>
-        ) : (
-          <span className="rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular">{tasks.open}</span>
-        ))}
+      {/* The open count stays quiet; only the late ones wear the alert colour (never the whole count). */}
+      {tasks.open > 0 && <span className="rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular">{tasks.open}</span>}
+      {tasks.overdue > 0 && (
+        <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-bad tabular">
+          <TriangleAlert role="img" aria-label={`, ${tasks.overdue} late`} className="size-3.5" />
+          <span aria-hidden>{tasks.overdue}</span>
+        </span>
+      )}
     </>
   );
 }

@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import type { Person, TaskItem } from "@/lib/leads/types";
 import { todayIn } from "@/lib/analytics/range";
 import { dayInWords } from "@/lib/leads/format";
@@ -33,26 +34,51 @@ export function TasksPanel({ id, tasks, team, viewerId }: { id: string; tasks: T
   const open = shown.filter((t) => !t.done);
   const done = shown.filter((t) => t.done);
 
-  const flip = (t: TaskItem) =>
+  // A task that leaves its list (ticked, reopened, deleted) takes the focus with it: the focus goes to
+  // its neighbour (or the reopened task, or "Add a task"), never to the page. Only when it was lost.
+  const section = useRef<HTMLElement>(null);
+  const focusTo = useRef<string | null>(null);
+  const focusNear = (taskId: string) => {
+    const list = shown.find((t) => t.id === taskId)?.done ? done : open;
+    const i = list.findIndex((t) => t.id === taskId);
+    const near = list[i + 1] ?? list[i - 1];
+    focusTo.current = near ? `task-${near.id}` : "";
+  };
+  useEffect(() => {
+    const target = focusTo.current;
+    if (target === null) return;
+    const el = target ? document.getElementById(target) : section.current?.querySelector<HTMLElement>("[data-add-task]");
+    const lost = !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
+    if (el && el !== document.activeElement && lost) el.focus();
+    if (el || !target) focusTo.current = null;
+  });
+
+  const flip = (t: TaskItem, undo = false) =>
     startTransition(async () => {
+      if (t.done) focusTo.current = `task-${t.id}`;
+      else focusNear(t.id);
       toggle(t.id);
       try {
         const r = await (t.done ? reopenTask : completeTask)({ taskId: t.id });
         if (r && !r.ok) toast.error(r.error);
+        else if (!undo)
+          toast(t.done ? `Reopened: ${t.title}` : `Done: ${t.title}`, {
+            action: { label: "Undo", onClick: () => flip({ ...t, done: t.done ? null : { at: "", by: "You", label: "" } }, true) },
+          });
       } catch (error) {
         actionFailed(error);
       }
     });
 
   return (
-    <section aria-labelledby={`tasks-${id}`} className="flex flex-col gap-3">
+    <section ref={section} aria-labelledby={`tasks-${id}`} className="flex flex-col gap-3">
       <h3 id={`tasks-${id}`} className="sr-only">
         Tasks
       </h3>
       {open.length === 0 && <p className="text-sm text-muted-foreground">No open tasks.</p>}
       <ul className="flex flex-col gap-1 empty:hidden">
         {open.map((t) => (
-          <TaskRow key={t.id} task={t} team={team} viewerId={viewerId} onToggle={() => flip(t)} />
+          <TaskRow key={t.id} task={t} team={team} viewerId={viewerId} onToggle={() => flip(t)} onGone={() => focusNear(t.id)} />
         ))}
       </ul>
       <AddTask id={id} team={team} viewerId={viewerId} />
@@ -69,7 +95,7 @@ export function TasksPanel({ id, tasks, team, viewerId }: { id: string; tasks: T
           {showDone && (
             <ul className="mt-2 flex flex-col gap-1">
               {done.map((t) => (
-                <TaskRow key={t.id} task={t} team={team} viewerId={viewerId} onToggle={() => flip(t)} />
+                <TaskRow key={t.id} task={t} team={team} viewerId={viewerId} onToggle={() => flip(t)} onGone={() => focusNear(t.id)} />
               ))}
             </ul>
           )}
@@ -89,7 +115,7 @@ const MOVES = [
  * One task: the box ticks it off; the words open it to change (same form as Add); the ⋯ menu moves it
  * to tomorrow or next week, or deletes it after asking.
  */
-function TaskRow({ task, team, viewerId, onToggle }: { task: TaskItem; team: Person[]; viewerId: string; onToggle: () => void }) {
+function TaskRow({ task, team, viewerId, onToggle, onGone }: { task: TaskItem; team: Person[]; viewerId: string; onToggle: () => void; onGone: () => void }) {
   const { pending, run } = useLeadAction();
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -172,9 +198,8 @@ function TaskRow({ task, team, viewerId, onToggle }: { task: TaskItem; team: Per
           />
         </span>
         {task.done ? (
-          <label htmlFor={boxId} className="min-w-0 flex-1 cursor-pointer pt-0.5 text-sm">
-            {words}
-          </label>
+          // Plain words: a click to read or copy them never reopens it (only the box does).
+          <div className="flex min-w-0 flex-1 flex-col pt-0.5 text-sm">{words}</div>
         ) : (
           <button
             type="button"
@@ -254,7 +279,10 @@ function TaskRow({ task, team, viewerId, onToggle }: { task: TaskItem; team: Per
               size="sm"
               variant="destructive"
               disabled={pending}
-              onClick={() => run(() => deleteTask({ taskId: task.id }), { onOk: () => toast("Task deleted") })}
+              onClick={() => {
+                onGone();
+                run(() => deleteTask({ taskId: task.id }), { onOk: () => toast("Task deleted") });
+              }}
             >
               Delete
             </Button>
@@ -307,6 +335,7 @@ function AddTask({ id, team, viewerId }: { id: string; team: Person[]; viewerId:
     return (
       <Button
         ref={addButton}
+        data-add-task
         variant="outline"
         className="self-start"
         onClick={() => {
@@ -385,7 +414,26 @@ function TaskForm({
     >
       <label className="flex flex-col gap-1.5 text-sm font-medium" htmlFor={`${idBase}-title`}>
         What needs doing
-        <Input id={`${idBase}-title`} name="title" required maxLength={200} autoFocus defaultValue={initial.title} placeholder="Call back about the 90% plan" />
+        {/* Grows with a long title so all of it shows; Enter saves (it's one line of words, never a paragraph). */}
+        <Textarea
+          id={`${idBase}-title`}
+          name="title"
+          required
+          maxLength={200}
+          autoFocus
+          rows={1}
+          defaultValue={initial.title}
+          placeholder="Call back about the 90% plan"
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }}
+          onChange={(e) => {
+            if (e.target.value.includes("\n")) e.target.value = e.target.value.replace(/\s*\n+\s*/g, " ");
+          }}
+          className="min-h-9 resize-none py-1.5 font-normal field-sizing-content"
+        />
       </label>
       <div className="grid gap-3 @[26rem]:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-1.5">
@@ -435,7 +483,6 @@ function TaskForm({
               <Input
                 id={`${idBase}-time`}
                 type="time"
-                step={900}
                 value={time}
                 onChange={(e) => setTime(e.target.value)}
                 aria-describedby={`${idBase}-time-hint`}

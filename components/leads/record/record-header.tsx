@@ -94,7 +94,7 @@ export function RecordHeader({
           <AssignMenu id={card.id} assigned={card.assigned} team={team} viewerId={viewerId} />
         </span>
         <span aria-hidden className="mx-0.5 hidden h-6 w-px bg-border xl:block" />
-        <ContactActions id={card.id} name={card.name} phone={card.phone} email={card.email} calling={calling} needsReply={rec.needsReply} />
+        <ContactActions id={card.id} name={card.name} phone={card.phone} email={card.email} calling={calling} needsReply={rec.needsReply} theyWrote={rec.theyWrote} />
       </div>
     </header>
   );
@@ -258,6 +258,7 @@ function ContactActions({
   email,
   calling,
   needsReply,
+  theyWrote,
 }: {
   id: string;
   name: string;
@@ -265,6 +266,7 @@ function ContactActions({
   email: string | null;
   calling?: { ready: boolean; myCell: string | null };
   needsReply: boolean;
+  theyWrote: boolean;
 }) {
   const [asking, setAsking] = useState<ContactChannel | null>(null);
   const [choosing, setChoosing] = useState(false);
@@ -292,7 +294,8 @@ function ContactActions({
         toast(`${name} was removed from Leads`, {
           action: { label: "Undo", onClick: () => undoRemove(id) },
         });
-        router.push(lastBoard());
+        // Replace, not push: Back from the board must not open the lead just removed.
+        router.replace(lastBoard());
       },
     });
   const primary =
@@ -350,11 +353,13 @@ function ContactActions({
                 No reply needed
               </DropdownMenuItem>
             )}
-            {/* Back on the board with its unread dot, for whoever picks it up next. */}
-            <DropdownMenuItem onSelect={() => run(() => markConversationUnread({ id }), { onOk: () => toast.success("Marked unread") })}>
-              <CircleDot aria-hidden />
-              Mark as unread
-            </DropdownMenuItem>
+            {/* Back on the board with its unread dot, for whoever picks it up next (only when they've written). */}
+            {theyWrote && (
+              <DropdownMenuItem onSelect={() => run(() => markConversationUnread({ id }), { onOk: () => toast.success("Marked unread") })}>
+                <CircleDot aria-hidden />
+                Mark as unread
+              </DropdownMenuItem>
+            )}
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onSelect={remove}>
               <Trash2 aria-hidden className="self-start mt-0.5" />

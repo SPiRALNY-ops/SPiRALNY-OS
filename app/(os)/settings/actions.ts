@@ -17,7 +17,8 @@ import * as fields from "@/lib/leads/custom-fields";
 import { queueMessage } from "@/lib/messaging/outbox";
 import { personalEmailHtml, personalEmailText } from "@/lib/messaging/render";
 import { sendNow } from "@/lib/messaging/server";
-import { readSettings, MessagingSettings, normalizeAddress, writeSettings } from "@/lib/messaging/settings";
+import { readSettings, MessagingSettings, normalizeAddress, postalAddressProblem, writeSettings } from "@/lib/messaging/settings";
+import { emailingAutomationsOn } from "@/lib/automations/engine";
 import type { MessageStatus } from "@/lib/messaging/types";
 
 const isManager = (u: User) => u.role === "owner" || u.role === "opslabs";
@@ -64,6 +65,8 @@ export async function saveSending(input: unknown): Promise<ActionResult> {
     testAddresses: lines.map((l) => normalizeAddress(l)!),
   });
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Something in that wasn't right." };
+  const problem = postalAddressProblem(parsed.data, current, await emailingAutomationsOn(db));
+  if (problem) return { ok: false, error: problem };
   await writeSettings(db, user.id, parsed.data);
   refresh();
   return { ok: true };
@@ -74,8 +77,11 @@ async function patchSending(change: (current: MessagingSettings) => MessagingSet
   const user = await signedIn();
   if (!isManager(user)) return NOT_YOURS;
   const db = await getDb();
-  const parsed = MessagingSettings.safeParse(change(await readSettings(db)));
+  const current = await readSettings(db);
+  const parsed = MessagingSettings.safeParse(change(current));
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Something in that wasn't right." };
+  const problem = postalAddressProblem(parsed.data, current, await emailingAutomationsOn(db));
+  if (problem) return { ok: false, error: problem };
   await writeSettings(db, user.id, parsed.data);
   refresh();
   return { ok: true };

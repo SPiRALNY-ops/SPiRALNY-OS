@@ -4,6 +4,7 @@ import { automationsFor, customFieldsFor, leadConversation, leadRecord, tagChoic
 import { ConversationPanel } from "../conversation/conversation-panel";
 import type { HistoryItem, LeadRecord } from "@/lib/leads/types";
 import Link from "next/link";
+import { NotHere } from "@/components/shell/not-here";
 import { cn } from "@/lib/utils";
 import { ActivityStack, type ActivitySection } from "./activity-stack";
 import { AppointmentsPanel } from "./appointments-panel";
@@ -137,15 +138,16 @@ function Answers({ answers }: { answers: NonNullable<HistoryItem["answers"]> }) 
   );
 }
 
+/** The same "not here" card as every other page (`NotHere`), saying what wasn't found. */
 export function NotInLeads() {
   return (
-    <Notice>
-      <p className="font-semibold">This lead isn&apos;t in Leads.</p>
-      <p className="mt-1 text-sm text-muted-foreground">The link may be old, or they were never added. Search the board for their name or email.</p>
-      <Link href="/leads" className="mt-4 inline-flex min-h-9 items-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-        Go to Leads
-      </Link>
-    </Notice>
+    <div className="p-4 sm:p-6 lg:p-8">
+      <NotHere
+        title="This lead isn't in Leads"
+        body="The link may be old, or they were never added. Search the board for their name or email."
+        links={[{ href: "/leads", label: "Go to Leads" }]}
+      />
+    </div>
   );
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { Pencil, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
@@ -23,6 +23,8 @@ const leads = (n: number) => (n === 1 ? "1 lead" : `${n.toLocaleString("en-US")}
  * that starts on it will do.
  */
 export function TagsSection({ tags, canEdit }: { tags: TagItem[]; canEdit: boolean }) {
+  // One rename or delete open at a time: opening another closes the first.
+  const [open, setOpen] = useState<{ id: string; kind: "edit" | "delete" } | null>(null);
   return (
     <Section id="tags" title="Tags" intro="Tags are added on a lead's page. Here you can see them all, rename one, or delete it from every lead.">
       {tags.length === 0 ? (
@@ -31,7 +33,13 @@ export function TagsSection({ tags, canEdit }: { tags: TagItem[]; canEdit: boole
         <Panel>
           <ul className="divide-y">
             {tags.map((t) => (
-              <TagRow key={t.id} tag={t} canEdit={canEdit} />
+              <TagRow
+                key={t.id}
+                tag={t}
+                canEdit={canEdit}
+                open={open?.id === t.id ? open.kind : null}
+                setOpen={(kind) => setOpen(kind ? { id: t.id, kind } : null)}
+              />
             ))}
           </ul>
         </Panel>
@@ -40,9 +48,25 @@ export function TagsSection({ tags, canEdit }: { tags: TagItem[]; canEdit: boole
   );
 }
 
-function TagRow({ tag, canEdit }: { tag: TagItem; canEdit: boolean }) {
-  const [editing, setEditing] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+function TagRow({
+  tag,
+  canEdit,
+  open,
+  setOpen,
+}: {
+  tag: TagItem;
+  canEdit: boolean;
+  open: "edit" | "delete" | null;
+  setOpen: (kind: "edit" | "delete" | null) => void;
+}) {
+  const editing = open === "edit";
+  const confirming = open === "delete";
+  const setEditing = (on: boolean) => setOpen(on ? "edit" : null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const setConfirming = (on: boolean) => {
+    setOpen(on ? "delete" : null);
+    if (!on) requestAnimationFrame(() => deleteButton.current?.focus());
+  };
   const [name, setName] = useState(tag.name);
   const { pending, run } = useLeadAction();
   const starts = tag.starts.length > 0;
@@ -88,7 +112,7 @@ function TagRow({ tag, canEdit }: { tag: TagItem; canEdit: boolean }) {
             {tag.people > 0 ? (
               <Link
                 href={`/leads?view=list&tag=${encodeURIComponent(tag.name)}`}
-                className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                className="text-muted-foreground underline decoration-foreground/30 underline-offset-4 hover:text-foreground hover:decoration-foreground focus-visible:outline-2 focus-visible:outline-ring"
               >
                 {leads(tag.people)}
                 <span className="sr-only"> tagged {tag.name}</span>
@@ -102,7 +126,7 @@ function TagRow({ tag, canEdit }: { tag: TagItem; canEdit: boolean }) {
               tag.starts.map((a, i) => (
                 <span key={a.key}>
                   {i === 0 ? "Starts " : ", "}
-                  <Link href={`/settings/automations/${a.key}`} className="underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+                  <Link href={`/settings/automations/${a.key}`} className="underline decoration-foreground/30 underline-offset-4 hover:text-foreground hover:decoration-foreground focus-visible:outline-2 focus-visible:outline-ring">
                     {a.name}
                   </Link>{" "}
                   ({MODE[a.mode]})
@@ -111,12 +135,21 @@ function TagRow({ tag, canEdit }: { tag: TagItem; canEdit: boolean }) {
           </span>
           {canEdit &&
             (confirming ? (
-              <span role="group" aria-label={`Delete ${tag.name}`} className="col-span-2 flex flex-col gap-2 md:col-span-4">
+              <span
+                role="group"
+                aria-label={`Delete ${tag.name}`}
+                className="col-span-2 mt-1.5 mb-1 flex flex-col gap-2 border-t border-dashed pt-2.5 md:col-span-4"
+                onKeyDown={(e) => {
+                  if (e.key !== "Escape") return;
+                  e.preventDefault();
+                  setConfirming(false);
+                }}
+              >
                 <span className="text-[13px] font-semibold">
                   Take {quoted(tag.name)} off {tag.people === 1 ? "1 lead" : `all ${tag.people.toLocaleString("en-US")} leads`}?
                   {starts && (
                     <span className="block font-normal text-muted-foreground">
-                      {startsWords} {tag.starts.length === 1 ? "stays" : "stay"}, and start again only when someone is given this tag.
+                      {startsWords} {tag.starts.length === 1 ? "stays; it starts" : "stay; they start"} only when someone is given {quoted(tag.name)} again.
                     </span>
                   )}
                 </span>
@@ -130,7 +163,8 @@ function TagRow({ tag, canEdit }: { tag: TagItem; canEdit: boolean }) {
                   >
                     Delete
                   </Button>
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+                  {/* The safe answer takes the focus, so Escape (or Enter) keeps the tag. */}
+                  <Button type="button" size="sm" variant="ghost" autoFocus onClick={() => setConfirming(false)}>
                     Keep
                   </Button>
                 </span>
@@ -140,7 +174,7 @@ function TagRow({ tag, canEdit }: { tag: TagItem; canEdit: boolean }) {
                 <Button type="button" size="icon-sm" variant="ghost" aria-label={`Rename ${tag.name}`} onClick={() => setEditing(true)}>
                   <Pencil aria-hidden />
                 </Button>
-                <Button type="button" size="icon-sm" variant="ghost" aria-label={`Delete ${tag.name}`} onClick={() => setConfirming(true)}>
+                <Button ref={deleteButton} type="button" size="icon-sm" variant="ghost" aria-label={`Delete ${tag.name}`} onClick={() => setConfirming(true)}>
                   <Trash2 aria-hidden />
                 </Button>
               </span>

@@ -164,6 +164,11 @@ export type Instruction =
   | { op: "jump"; to: number }
   | { op: "end"; stepId: string };
 
+/** Whether any step, on any path, sends an email (each one carries Spiral NY's postal address). */
+export function sendsEmail(steps: Step[]): boolean {
+  return steps.some((s) => s.type === "email" || (s.type === "if" && (sendsEmail(s.then) || sendsEmail(s.else ?? []))));
+}
+
 /** The steps as a flat list: an "if" becomes a branch that jumps past its "then" when false. */
 export function compile(steps: Step[]): Instruction[] {
   const out: Instruction[] = [];

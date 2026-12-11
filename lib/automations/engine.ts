@@ -21,7 +21,7 @@ import { randomUUID } from "node:crypto";
 import type { Db } from "@/lib/db/types";
 import { alertTeam } from "@/lib/messaging/inbound";
 import { queueMessage } from "@/lib/messaging/outbox";
-import { readSettings } from "@/lib/messaging/settings";
+import { hasPostalAddress, NO_POSTAL_ADDRESS, readSettings } from "@/lib/messaging/settings";
 import { unsubscribeToken, unsubscribeUrls } from "@/lib/messaging/unsubscribe";
 import { stageLabel } from "@/lib/leads/types";
 import { cantText, toE164 } from "@/lib/phone";
@@ -29,7 +29,7 @@ import { acquireLease, readMarker, releaseLease, renewLease } from "@/lib/sync/l
 import { welcomeToken } from "@/lib/forms/security";
 import { addDaysTo, addWallDays, clockLabel, wallTime, zonedInstant } from "@/lib/time";
 import { automationValues, composeEmail, composeText } from "./compose";
-import { compile, DefinitionSchema, type Definition, type Exit, type Instruction, type Step } from "./definition";
+import { compile, DefinitionSchema, sendsEmail, type Definition, type Exit, type Instruction, type Step } from "./definition";
 import { emit, matches, MAX_DEPTH, type EventRow } from "./events";
 import { definitionProblems } from "./validate";
 import { evaluate, eventExit, leadState, stateExit, withEventPlan, type LeadState, type RunContext } from "./state";
@@ -159,6 +159,22 @@ export async function setMode(db: Db, key: string, mode: Mode, actorId: string |
     for (const r of ended) await log(tx, r.id, null, "canceled", mode === "off" ? "Stopped: the automation was switched off." : "Stopped: the automation changed mode.");
     return { ok: true, canceled: ended.length };
   });
+}
+
+/** Each automation's newest version, which is what its runs follow. */
+const NEWEST = `join lateral (select definition from spiral.automation_versions where automation_id = a.id order by number desc limit 1) v on true`;
+
+/** How many automations are On and send email: while any is, Spiral NY's postal address must stay set. */
+export async function emailingAutomationsOn(db: Tx): Promise<number> {
+  const rows = await db.query<{ definition: Definition }>(`select v.definition from spiral.automations a ${NEWEST} where a.mode = 'on' and a.archived_at is null`);
+  return rows.filter((r) => sendsEmail(r.definition.steps)).length;
+}
+
+/** Why this automation can't go On yet, if it can't: it sends email and there's no postal address to put on it. */
+export async function postalAddressNeeded(db: Tx, key: string): Promise<string | null> {
+  const [a] = await db.query<{ definition: Definition }>(`select v.definition from spiral.automations a ${NEWEST} where a.key = $1`, [key]);
+  if (!a || !sendsEmail(a.definition.steps)) return null;
+  return hasPostalAddress(await readSettings(db)) ? null : NO_POSTAL_ADDRESS;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -291,7 +307,10 @@ async function handleEvent(tx: Tx, deps: EngineDeps, e: EventRow, autos: LiveAut
       }
       const startsAt = typeof e.data.startsAt === "string" ? e.data.startsAt : null;
       if (!startsAt) continue;
-      const context = { ...run.context, startsAt, ...(typeof e.data.place === "string" ? { place: e.data.place } : {}) };
+      // The move carries the meeting as it is now: no place in it means the place was taken off.
+      const context: Record<string, unknown> = { ...run.context, startsAt };
+      if (typeof e.data.place === "string") context.place = e.data.place;
+      else delete context.place;
       // Moved later, past a reminder that already went out ("1 hour before"): back to that reminder,
       // so it and the ones after it go out again for the new time (the confirmation isn't repeated).
       const now = (deps.now ?? (() => new Date()))();
@@ -496,12 +515,15 @@ async function advanceRun(deps: EngineDeps, run: ClaimedRun, out: RunDueResult, 
     let outcome: StepOutcome | null = null;
     try {
       outcome = await deps.db.transaction(async (tx) => {
-        // Still ours, still here, still active, and the automation still in this run's mode?
-        const [cur] = await tx.query<{ status: string; pc: number; mode: Mode }>(
-          "select r.status, r.pc, a.mode from spiral.automation_runs r join spiral.automations a on a.id = r.automation_id where r.id = $1 for update of r for share of a",
-          [run.id],
+        // Still ours, still here, still active, and the automation still in this run's mode? A meeting
+        // that moved since the claim re-timed the run (its context and wait, not always its step):
+        // the claim's copy is stale, so let go and take it up again when it's due.
+        const [cur] = await tx.query<{ status: string; pc: number; mode: Mode; same: boolean }>(
+          `select r.status, r.pc, a.mode, r.context = $2::jsonb as same
+             from spiral.automation_runs r join spiral.automations a on a.id = r.automation_id where r.id = $1 for update of r for share of a`,
+          [run.id, JSON.stringify(run.context ?? {})],
         );
-        if (!cur || cur.status !== "active" || cur.pc !== pc) return null;
+        if (!cur || cur.status !== "active" || cur.pc !== pc || !cur.same) return null;
         if (cur.mode === "off" || (cur.mode === "test") !== run.test) {
           // Switched while this run was waiting or being claimed (setMode ends the rest itself).
           await tx.query(

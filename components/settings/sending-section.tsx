@@ -134,6 +134,7 @@ export function SendingSection({
                 status={connections[c]}
                 disabled={!canEdit || pending}
                 production={production}
+                noAddress={c === "email" && !settings.companyAddress.trim()}
               />
             ))}
           </Panel>
@@ -196,6 +197,7 @@ function ChannelRow({
   status,
   disabled,
   production,
+  noAddress,
 }: {
   channel: Channel;
   mode: SendMode;
@@ -203,6 +205,8 @@ function ChannelRow({
   status: Status;
   disabled: boolean;
   production: boolean;
+  /** Email On needs Spiral NY's saved postal address first (the server refuses without it too). */
+  noAddress: boolean;
 }) {
   const Icon = channel === "email" ? Mail : MessageSquareText;
   const { pending, run } = useLeadAction();
@@ -266,7 +270,17 @@ function ChannelRow({
             Send a test to me
           </Button>
         </div>
-        {asking && (
+        {asking && noAddress && (
+          <div role="group" aria-label={`Switch ${name.toLowerCase()} on`} className="flex max-w-md flex-col gap-2 rounded-xl border bg-card p-3 text-sm">
+            <p>Add Spiral NY&rsquo;s postal address below and save it first: US law requires it on every automated email.</p>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={() => setAsking(false)}>
+                OK
+              </Button>
+            </div>
+          </div>
+        )}
+        {asking && !noAddress && (
           <div role="group" aria-label={`Switch ${name.toLowerCase()} on`} className="flex max-w-md flex-col gap-2 rounded-xl border bg-card p-3 text-sm">
             <p>
               {channel === "email" ? "Emails" : "Texts"} will go to real leads from now on (never to anyone who opted out). Switch {name.toLowerCase()} on?

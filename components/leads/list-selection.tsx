@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Tag, Trash2, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
-import { bulkAssignLeads, bulkMoveStage, bulkRemoveLeads, bulkRestoreLeads, bulkTagLeads, matchingLeadsAction } from "@/app/(os)/leads/actions";
+import { bulkAssignLeads, bulkMoveStage, bulkRemoveLeads, bulkRestoreLeads, bulkTagLeads, bulkUntagLeads, matchingLeadsAction } from "@/app/(os)/leads/actions";
 import { tagChoicesAction } from "@/app/(os)/leads/message-actions";
 import type { TagChoice } from "@/lib/leads/types";
 import { quoted, startsLive, TagPicker } from "./tag-picker";
@@ -65,6 +65,22 @@ export function SelectionProvider({
     setEveryone(null);
     setPicked(new Set());
   };
+  // Escape lets go of the choice (as in Gmail or Linear), unless a menu, a dialog or the bar's own
+  // question has it.
+  const some = chosen.size > 0;
+  useEffect(() => {
+    if (!some) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const t = e.target instanceof Element ? e.target : null;
+      if (t?.closest('[data-bulk-bar], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]')) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
+      setEveryone(null);
+      setPicked(new Set());
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [some]);
   return (
     <Selection.Provider value={ctx}>
       {children}
@@ -234,7 +250,9 @@ function BulkBar({
         setTagOpen(false);
         setAsking(null);
         onDone();
-        tell(r, said(r, `Tagged {n} ${quoted(name)}`));
+        // Undo takes it off only the ones this tagged: one that already had it keeps it.
+        const tagged = r.changed;
+        tell(r, said(r, `Tagged {n} ${quoted(name)}`), tagged.length ? () => run(() => inParts(tagged, (part) => bulkUntagLeads({ ids: part, name }))) : undefined);
       },
       // The server asks too (a list that hadn't loaded, a new tag, an automation any tag starts).
       onError: (r) => {
@@ -266,6 +284,7 @@ function BulkBar({
     <div
       role="region"
       aria-label={`${leads(n)} chosen`}
+      data-bulk-bar
       className="fixed inset-x-2 bottom-2 z-40 flex flex-wrap items-center gap-1.5 rounded-2xl border bg-popover p-2 text-sm shadow-lg sm:inset-x-auto sm:bottom-5 sm:left-1/2 sm:w-max sm:max-w-[calc(100vw-2rem)] sm:-translate-x-1/2 sm:pl-4 lg:ml-[116px] lg:rail:ml-8"
     >
       {big ? (

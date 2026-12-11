@@ -46,8 +46,13 @@ export function tokenize(value: string, opts: { links: boolean }): Segment[] {
 
 /** A field as it's written: {{key}} (blank stops the send), {{key|}} (blank leaves it out), {{key|words}}. */
 export const fieldToken = (key: string, fallback: string | null) => `{{${key}${fallback === null ? "" : `|${fallback.replace(/[{}]/g, "")}`}}}`;
-/** A link as it's written. Square brackets can't be in the words; the address is taken as given. */
-export const linkToken = (words: string, href: string) => `[${words.replace(/[[\]\n]/g, " ").trim() || "Link"}](${href.trim()})`;
+/**
+ * A link as it's written. Square brackets can't be in the words. Round ones in the address are
+ * written %28 and %29 (the same page), since a ")" ends the address for this and the email
+ * renderer alike: "…/wiki/X_(y)" would lose its end.
+ */
+export const linkToken = (words: string, href: string) =>
+  `[${words.replace(/[[\]\n]/g, " ").trim() || "Link"}](${href.trim().replace(/\(/g, "%28").replace(/\)/g, "%29")})`;
 
 /** The short name on a field's chip ("First name"). HighLevel's spellings read the same. */
 const CHIP_NAMES: Record<string, string> = {

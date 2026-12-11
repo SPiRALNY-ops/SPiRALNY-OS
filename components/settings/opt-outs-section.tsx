@@ -156,7 +156,8 @@ const pager =
 function PersonRow({ group: g, canRemove }: { group: OptOutGroup; canRemove: boolean }) {
   const name = g.person?.name ?? shown(g.optOuts[0]);
   const contact = g.person ? [g.person.email, g.person.phone ? formatPhone(g.person.phone) : null].filter((c) => c && c !== name).join(", ") : "";
-  const reasons = [...new Set(g.optOuts.map((o) => o.label))];
+  // Said on their own here, so in sentence case ("Replied STOP, unsubscribed"); the labels are mid-sentence words elsewhere.
+  const reasons = [...new Set(g.optOuts.map((o) => o.label))].map((r, i) => (i === 0 ? r.charAt(0).toUpperCase() + r.slice(1) : r));
   const opts = [...g.optOuts].sort((a, b) => ORDER.indexOf(a.channel) - ORDER.indexOf(b.channel));
   return (
     <li className="group/row grid items-center gap-x-6 gap-y-1.5 px-5 py-2.5 text-sm sm:grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1.2fr)_minmax(0,14rem)_minmax(0,1fr)_7.5rem]">

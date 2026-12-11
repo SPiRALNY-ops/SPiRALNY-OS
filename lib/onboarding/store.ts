@@ -134,6 +134,10 @@ export async function declineOnboarding(db: Db, id: string, actorId: string): Pr
     if (o.status !== "waiting" && o.status !== "needs_attention") return { ok: false, error: "This one can't be declined now." };
     const made = [
       ...(o.steps.google?.state === "done" && o.google_email ? [`their Google account ${o.google_email} (in the Google Admin console; it's a paid seat)`] : []),
+      // Asked for, with no answer back: it may well exist.
+      ...(o.steps.google?.state === "creating" && o.google_email
+        ? [`their Google account ${o.google_email}, if Google made it (it never answered; look in the Google Admin console: it's a paid seat)`]
+        : []),
       ...(o.steps.wordpress?.state === "done" && !o.steps.wordpress.note?.includes("they already had one") ? [`their SPiRALNY Cloud login (in WordPress, Users)`] : []),
     ];
     await tx.query(

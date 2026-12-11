@@ -262,6 +262,9 @@ export async function readBoard(db: Pick<Db, "query">, filters: Filters, viewerI
 
 const LIST_ORDER: Record<ListSort, string> = {
   newest: "p.first_seen_at desc, p.id",
+  // The earliest open task's day and time (one with no time counts at the day's end, as its label does).
+  due: `(select t.due_on + coalesce(t.due_time, time '23:59:59') from spiral.lead_tasks t
+          where t.person_id = p.id and t.done_at is null and t.due_on is not null order by 1 limit 1) asc nulls last, p.first_seen_at desc, p.id`,
   moved: "p.stage_changed_at desc, p.id",
   contact: "p.last_contacted_at asc nulls first, p.first_seen_at, p.id",
   name: "lower(coalesce(p.full_name, p.email, p.phone)) asc, p.id",
@@ -389,9 +392,11 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
       first_contacted_at: Date | string | null;
       removed_at: Date | string | null;
       needs_reply: boolean;
+      they_wrote: boolean;
     }
   >(
-    `select ${CARD_SELECT}, p.license_number, p.source_detail, p.origin, p.first_contacted_at, p.removed_at, ${NEEDS_REPLY_SQL} as needs_reply
+    `select ${CARD_SELECT}, p.license_number, p.source_detail, p.origin, p.first_contacted_at, p.removed_at, ${NEEDS_REPLY_SQL} as needs_reply,
+            exists (select 1 from spiral.messages tw where tw.person_id = p.id and tw.direction = 'in' and not tw.is_auto_reply) as they_wrote
        from spiral.people p ${CARD_JOINS}
       where p.id = $1 and p.origin <> 'lead_sheet'`,
     [id],
@@ -456,7 +461,7 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
     // Messages that reached them or came from them (not ones held, canceled or still waiting).
     db.query<MessageRow>(
       `select m.id, m.channel, m.direction, coalesce(m.sent_at, m.created_at) as at, m.subject, m.sender_id,
-              coalesce(a.full_name, a.email) as sender_name, m.purpose, m.provider, m.from_name, m.call_seconds, m.call_result
+              coalesce(a.full_name, a.email) as sender_name, m.purpose, m.provider, m.from_name, m.sent_outside, m.call_seconds, m.call_result
          from spiral.messages m left join spiral.profiles a on a.user_id = m.sender_id
         where m.person_id = $1 and m.purpose not in ('alert', 'test')
           and m.status in ('sent', 'delivered', 'received') and not m.is_auto_reply
@@ -555,6 +560,7 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
     firstContactedLabel: person.first_contacted_at ? moment(person.first_contacted_at) : null,
     removedAt: iso(person.removed_at),
     needsReply: Boolean(person.needs_reply),
+    theyWrote: Boolean(person.they_wrote),
     tasks: taskItems,
     notes: noteItems,
     tags,

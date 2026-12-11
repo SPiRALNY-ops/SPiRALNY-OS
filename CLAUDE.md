@@ -86,7 +86,7 @@ don't build it until asked (user's call, 2026-12-03).
   `<html data-rail>`, put back before the first paint by `RAIL_SCRIPT`; with no choice yet a window under 1440 starts
   folded; style it with the `rail:` variant, always as `lg:rail:…`; labels become `lg:rail:sr-only`, tooltips show
   only when folded). Phones: the same in a sheet, Find first. Unknown addresses: `app/not-found.tsx` and
-  `app/(os)/not-found.tsx`; Leads, Analytics, Settings and Onboarding have an `error.tsx`, and `app/(os)/error.tsx`,
+  `app/(os)/not-found.tsx`; Leads (and a lead's page, with "Back to Leads"), Analytics, Settings and Onboarding have an `error.tsx`, and `app/(os)/error.tsx`,
   `app/error.tsx` and `app/global-error.tsx` catch the rest (`components/shell/went-wrong.tsx`). A page with unsaved
   work (the builder) sets `setLeaveGuard` (`components/shell/leave-guard.ts`); what navigates in code (Find, Sign out)
   goes through `leave()`, so it asks too.
@@ -143,7 +143,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   the first stage with matches and lists only those stages. Signed and Not interested put unread rows first (above
   the 6-row cut) with the dot and initials. The board
   fills the screen and each column scrolls (Signed and Not interested share the fifth column, 6 rows each, below
-  `3xl` and get a full column each from it: `CLOSED_COLUMN_CARDS` = 30 loaded; `@dnd-kit/core` from `xl`; one stage at
+  `3xl` and get a full column each from it; under a search, filter or chip they show all that's loaded and an empty one
+  steps aside, back while a card is dragged: `CLOSED_COLUMN_CARDS` = 30 loaded; `@dnd-kit/core` from `xl`; one stage at
   a time below; "Move to…" is the
   keyboard and phone way, and a card moved with it keeps the focus in its new stage; optimistic moves with Undo;
   `moveStage` refuses if someone moved the card first). The keyboard on the wide board: one Tab stop per stage (the card
@@ -151,12 +152,14 @@ With Cache Components: anything that reads cookies, search params or the databas
   query picks the shown ids first, then joins last message and unread for those only. The list (`lead-list.tsx`) is
   a fixed-column table from `xl` (plan, source and state from `2xl`; those, next task and assignee only when any row
   has them; every row two lines tall), a list below (two lines from `md`: name, stage and the sorted figure, then the
-  last message, next task and assignee; "Came in" days have no weekday, `dayLabel(…, { weekday: false })`). Filters
-  has a Tag choice (`boardTags`: tags someone on the board has). Rows can be chosen (`list-selection.tsx`: a box per row and one
+  last message, next task and assignee; "Came in" days have no weekday, `dayLabel(…, { weekday: false })`); "Task due
+  first" is a sort, and the default under `?show=due` (`defaultSort`). Filters has a Tag, found by typing
+  (`boardTags`: tags someone on the board has; the chip shows the tag's own spelling). Escape lets go of chosen rows. Rows can be chosen (`list-selection.tsx`: a box per row and one
   for the page, then "Choose all N that match": `matchingLeadsAction` reads the list's own address, at most
   `MATCHING_CAP` = 2,000) for Move to, Assign, Tag, Export (`/api/leads/export`, CSV, formula-safe) and Remove, each
   through the single-lead change (`lib/leads/bulk.ts`), sent 500 at a time, asking first above 100, with Undo (each
-  part says which ids it `changed`; Undo puts back only those, so a teammate's change in between stays). Below `xl`
+  part says which ids it `changed`; Undo puts back only those, so a teammate's change in between stays; Tag's Undo is
+  `bulkUntag`). Below `xl`
   the bar offers "Choose all N on this page", then all that match. Tags are
   picked with `TagPicker` (`components/leads/tag-picker.tsx`, on a lead and in bulk): each tag shows its count and the
   automations it starts (`TagChoice.starts`, from `automationsByTag`, any-tag automations too); tagging many with one
@@ -165,7 +168,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   A lead's page (`components/leads/record/`, `loading.tsx` shows `RecordSkeleton` at once): `RecordLayout` = exactly
   the window's height (the page never scrolls, each column does), header (a back icon, then row 1: name; stage and
   assignee as menus (dots, initials, "Assign to me"), Call, Text, Email (icons only on phones), ⋯ (log a contact made
-  outside Spiral OS, "No reply needed", "Mark as unread", and Remove last, which goes back to the board with Undo);
+  outside Spiral OS, "No reply needed", "Mark as unread" (only once they've written, `theyWrote`), and Remove last, which goes back to the board with Undo);
   from `sm`, how they came in and the tags (two below 2xl, then "+N"): a row under it all when the buttons fit beside
   the name (52rem of header, a container query), else straight under the name, before the buttons; on phones those and
   the assignee are under About, `PhoneLeadDetails`; on phones and tablets the conversation fills the screen, so the
@@ -178,7 +181,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   allow again, and an unsubscribe or spam report only after
   "They asked": `liftProblem` code `they_asked`), custom fields with empty ones folded), the conversation (chat-style,
   a reading column of at most 52rem, opens at the newest, day dividers; every email has one "Show the full email";
-  the composer at the bottom: a plain line when sending is off or in Test, the subject (a new email to someone who
+  the composer at the bottom (at rest, nobody writing and no draft, the subject waits, and on phones so do Text/Email,
+  the tools and Send: the header's Text and Email open it): a plain line when sending is off or in Test, the subject (a new email to someone who
   wrote starts as "Re:" of their newest email, `suggestedSubject`), the words (one line until it's in use, then room
   for a few, more for an email from `lg`, growing to about a quarter of the window; the signature under an email; a
   send clears the box at once and gives the words back if it fails), then one row with Text/Email, "To …" (not on phones, so the row fits), Templates (always; none yet says
@@ -187,7 +191,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   or the "Jump to the reply box" link focuses it), and
   `ActivityStack` (Tasks (quick due dates, an optional time on New York's clock, `due_time` from `0023_task_times.sql`:
   "Due today, 4:00 PM", and a time already past today is overdue; Escape closes; a task's words open the same form to
-  change it, its ⋯ moves it to tomorrow or next week (`moveTask`: only the day, its time stays) or deletes it after
+  change it (a finished task's words are plain text: only its box reopens it); a tick or a reopen has Undo and the focus
+  stays in the list, on its neighbour; its ⋯ moves it to tomorrow or next week (`moveTask`: only the day, its time stays) or deletes it after
   asking; `editTask` changes only what's given, one `task_edited` history line, `0028_task_edits.sql`), Notes (rows,
   the words first, long ones clamped, delete asks), History one
   under another, no tabs; Meetings, Automations and Files only when there are some). 1024–1279: the conversation beside one
@@ -205,7 +210,9 @@ With Cache Components: anything that reads cookies, search params or the databas
   a timeout or a crash leaves "unknown"/"sending" for `reconcile` (Gmail `rfc822msgid:`, Twilio message list);
   only failures that prove nothing went (`SendFailure` kind "retry") are tried again. The gate's order: address,
   too late (`max_late_at`), opt-out (`spiral.suppressions`, keyed by lower-case email or E.164: the one source of
-  truth), removed lead, quiet hours (texts, 9 AM to 8 PM their time; defer/skip/ignore), daily email cap, and last
+  truth), removed lead, quiet hours (texts, 9 AM to 8 PM their time: their number's zone from libphonenumber's prefix table,
+  `lib/messaging/phone-zones.ts`, data built by `scripts/phone-zones.mjs`; an area code that spans two zones waits for
+  both, an unknown number uses Spiral NY's; the reply box and Try it say the same; defer/skip/ignore), daily email cap, and last
   the channel's mode (outbox/allowlist/live: `SENDING_MODE_*` env is the ceiling, Settings can only lower it,
   never "live" outside production). Only a person's own conversation message sets first contact / moves New →
   Contacted. Email = Gmail API as `MAIL_SENDER` (info@) through a service account with domain-wide delegation
@@ -215,7 +222,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   our own sent copy settles its outbox row by Message-ID instead of showing twice; keeps only leads' mail and
   Spiral OS threads;
   bounces → opt-out only when they name one of our messages (thread or Message-ID); out-of-office kept but never a
-  reply; Gmail-sent mail kept as "from Gmail", but mail that only claims to be from info@ without Gmail's own
+  reply; Gmail-sent mail kept as "from Gmail" (`sent_outside`, `0029_sent_outside.sql`; with auto-sent, list or
+  unsubscribe marks it's kept as automated, `sentByMachine`, so a drip never answers the reply chip), but mail that only claims to be from info@ without Gmail's own
   verdict (`lib/sources/mail-auth.ts`) is skipped; a Gmail-sent email counts as contact (New → Contacted, "with a
   reply sent from Gmail") only when it plainly answers the lead, `answersThem`: after an email of theirs in that
   thread or naming it, to that address alone (To, Cc and Bcc), with no unsubscribe, list, bulk or auto-sent marks;
@@ -228,10 +236,11 @@ With Cache Components: anything that reads cookies, search params or the databas
   Messaging Service (`lib/sources/twilio.ts`); webhooks `/api/webhooks/twilio/{sms,status}` check the signature
   against `APP_URL` + path (`webhooks.ts`), a new number takes `pg_advisory_xact_lock` before making a lead
   (origin "phone"; a teammate's own cell never becomes one, `teamCell`), duplicate SIDs are dropped, STOP/START
-  (OptOutType or the keywords; never "YES") update the opt-outs, delivery reports only move forward. Team alerts: a
+  (OptOutType or the keywords; never "YES") update the opt-outs, delivery reports only move forward (`furthestReport`: a
+  final word reported while the text is still "sending" is kept, never undone by an earlier report arriving late). Team alerts: a
   text to the assignee's cell, else Settings → Calls' chosen person, else everyone's, at most one per lead per 10
   minutes (none for a removed lead; `oneOff` alerts, a set-up stuck or finished, always go). Bounces: `bounceKind`
-  (a delay report changes nothing; a bad address opts out; any other refusal marks the email not delivered, no
+  (a delay report changes nothing; a bad address opts out, any 5.1.x or 5.2.1 code among a report's codes too; any other refusal marks the email not delivered, no
   opt-out). A text from a number two records share goes to the one on the board (`personForPhone`). Unsubscribe: HKDF-signed token of the message id; `/u/<token>` page (GET
   changes nothing) and `/api/unsubscribe/<token>` (POST, RFC 8058 one-click). Automated/marketing email gets
   List-Unsubscribe + the postal address. `/api/cron/messages` (scheduler, every 20 s) = dispatch + reconcile +
@@ -250,8 +259,10 @@ With Cache Components: anything that reads cookies, search params or the databas
   forms, tags, fields, opt-outs, highlevel, cutover. `/settings` opens Sending for Marcel/OpsLabs and You for the
   team; old `/settings#automations`-style links go to their page (`OLD_HASHES`). Sending's Off/Test/On and Pause save
   at once on their own (`setSendingMode`, `setSendingPaused`; On asks first), the rest with Save (`saveSending`
-  never touches the switches, so a page opened before someone paused can't un-pause). Tags: one row each
-  with its leads (a link to `/leads?tag=`) and the automations it starts (`automationsByTag`); rename and delete say
+  never touches the switches, so a page opened before someone paused can't un-pause). Every automated email carries the
+  postal address (CAN-SPAM): email On, and an automation that emails going On, need it (`postalAddressProblem`,
+  `postalAddressNeeded`), it can't be emptied while either is On, and the switch-over checklist shows it. Tags: one row each
+  with its leads (a link to `/leads?tag=`) and the automations it starts (`automationsByTag`); rename and delete (one open at a time; Escape keeps the tag) say
   first that a renamed tag no longer starts them. Lead fields: each says how many leads have it, and HighLevel's code names ("Multi Line 5i5q") ask to be renamed.
   Automations: a panel per folder, two columns from 2xl. Opt-outs: one row per person (`listOptOuts` groups by lead, else
   by address; searches name, email and phone; pages of `OPT_OUTS_PAGE` = 25), channel chips that Marcel/OpsLabs can
@@ -288,7 +299,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   blocked in HighLevel is added (reason `imported`), and only when it's newly blocked or the address changed (one the
   team lifted isn't put back by the next sync); one HighLevel lifts is removed only if it was `imported`. Tags:
   `tags_applied` keeps the HighLevel tags already put on the lead, so one the team took off stays off until HighLevel
-  adds it again. A contact whose notes answer 4xx gets `gone_at` and the change checks stop reading it (seen again in
+  adds it again. A STOP texted to HighLevel's number after the team lifted an opt-out opts them out again
+  (`stopsSeen`, change checks only). A contact whose notes answer "not found" (404, 410, or a 400 saying so) gets `gone_at` and the change checks stop reading it (seen again in
   HighLevel's list, the mark goes). A file HighLevel sent to many leads (one flyer) is copied once and attached to every
   message and form answer that carries it (`highlevel_file_targets`, `0027_highlevel_file_targets.sql`). Data:
   `0012_highlevel.sql` (highlevel_contacts = archive + facts + reasons, highlevel_runs, highlevel_file_queue,
@@ -325,7 +337,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   reminders again for the new time), and starts runs only from events at or after the automation was switched to
   Test/On (a run starts at its event's time and skips the start when an exit already happened after it; catch-up and
   fill-in events never end other runs; a "do not call" never ends an email or text run); `runDue` claims due runs (`for update skip locked` + a 2-minute `locked_until`), one transaction
-  per step, checks the exits again before every action, defers a stop-on-reply send 60 s if info@ wasn't read in the
+  per step (only if the run's step and context are still what it claimed: a meeting moved meanwhile re-times it first), checks the exits again before every action, defers a stop-on-reply send 60 s if info@ wasn't read in the
   last 90 s, skips a send past its `maxLateMinutes` ("missed"), and retries a failing step every 5 minutes, 3 times
   (counted per step). The mode is checked again under a lock where it matters: a run starts only if its automation
   is still in that mode (`stillLive`, share-locking the row `setMode` locks), and a step runs only while the
@@ -349,7 +361,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   silent thanks: autofill can be quick); honeypot `website` (labelled so no autofill fills it; only it thanks a
   bot silently); rate limit 5/10 min and 30/day per keyed hash of the
   right-most X-Forwarded-For, written first and counted after, so tries at the same moment can't all pass; `overLimit`
-  answers before the body is read, writing nothing; skipped under `next dev`), `photo.ts` (type from the bytes; only what draws the picture is kept, an allowlist of JPEG
+  and the try itself are both before the body is read, so a bad stamp or a honeypot counts too; the body cap is 2 MB plus
+  each photo field's limit; skipped under `next dev`), `photo.ts` (type from the bytes; only what draws the picture is kept, an allowlist of JPEG
   segments, PNG chunks and WebP chunks, so EXIF, XMP, C2PA, comments and thumbnails go; a JPEG keeps only its
   orientation), `store.ts` (`syncForms`: library forms created, and ones nobody
   edited follow the code; `submitEntry`: photo to storage, person found or made (`via: "contact_form"`, so the
@@ -375,7 +388,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   Parking License text, Referral → the same subject with the Referral text, every 90%/100% sign-up → "✅ Welcome to
   SPiRALNY – Unlock Your Exclusive Access" with HighLevel's current text; once per person, where HighLevel re-entered
   and sent it twice when both the WPForms and Stripe Zaps tagged) → the Welcome form link → onboarding. "Successful
-  licensing asociation" (a tag the team adds) → `licensing_association_welcome`. Unfinished sign-up →
+  licensing asociation" (a tag the team adds) → `licensing_association_welcome` (the card to Signed first, then the email). Unfinished sign-up →
   `unfinished_signup` ("✅ You're Almost There!", linking back to `{{form_page}}`). Stripe itself is never connected.
   Onboarding: `lib/onboarding/` — `crypt.ts` (SHA-512 crypt, Drepper's spec and vectors; the password becomes a `$6$`
   hash at once and only that is kept, AES-GCM encrypted, until Google has it; dropped on decline or after 30 days),
@@ -387,7 +400,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   login via `lib/sources/wordpress.ts` (Application Password; "exists" is an error code with HTTP 500; random password,
   they set theirs at wp-login.php?action=lostpassword), then "Your SPiRALNY accounts are ready" (never a password; only
   when something was set up, so not for Park Your License), "Your SPiRALNY signature" (filled in with their name, cell
-  and SPiRALNY email; to that address when they have one) and "New website profile" to `ONBOARDING_NOTIFY`, and
+  and SPiRALNY email; to that address when they have one) and "New website profile" to `ONBOARDING_NOTIFY` (their photo attached, "<Name> photo.jpg", and a link to their record), and
   `kind = 'agent'`; 3 tries then "Needs a look" + team text; one set-up claimed at a time for 15 minutes, and only
   the claim's holder may record a step or the outcome; a role WordPress refuses waits for the team, saying so;
   a stuck set-up's password hash also goes after 30 days; declining says which accounts already made stay; their own
@@ -453,7 +466,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   lead's own words, checks, quiet hours, a pretend meeting when they have none; sends and changes nothing; uses the
   steps on screen, saved or not), Who's been through it, Every step taken (`history.tsx`). Server: `builder.ts`
   (`createAutomation`, `saveDraft` (a draft may be half-written), `publishDraft` (checked in words by `validate.ts`,
-  the same check the browser shows; a new version, runs keep theirs; a library automation published here gets
+  the same check the browser shows; an if-step whose check was taken away stays empty and can't be published; a new version, runs keep theirs; a library automation published here gets
   `customized_at` and `syncLibrary` never touches it again), `discardDraft`, `archiveAutomation` (custom only, Off,
   runs end)); `tree.ts` (pure step-tree edits); `queries.ts` lists never-published ones too. Data: `0017_automation_builder.sql`.
 - The cutover (Leads v2 R7): `/settings/cutover` ("Switching over" in the Settings list; `lib/cutover/status.ts`,

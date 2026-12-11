@@ -13,7 +13,7 @@ export function NotHere({
   body = "The address may be mistyped, or the page has moved. Leads, Analytics and Settings are in the menu.",
   links = [
     { href: "/leads", label: "Go to Leads" },
-    { href: "/analytics", label: "Analytics" },
+    { href: "/analytics", label: "Go to Analytics" },
   ],
 }: {
   title?: string;

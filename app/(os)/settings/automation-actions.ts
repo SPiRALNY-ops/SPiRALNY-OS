@@ -10,7 +10,7 @@ import { getDb } from "@/lib/db";
 import { archiveAutomation, createAutomation, discardDraft, publishDraft, saveDraft } from "@/lib/automations/builder";
 import { DefinitionSchema } from "@/lib/automations/definition";
 import { dryRun, type DryRun } from "@/lib/automations/dry-run";
-import { catchUpMeetings, meetingsForCatchUp, setMode } from "@/lib/automations/engine";
+import { catchUpMeetings, meetingsForCatchUp, postalAddressNeeded, setMode } from "@/lib/automations/engine";
 import { definitionProblems } from "@/lib/automations/validate";
 import { env } from "@/lib/env";
 import { formatPhone } from "@/lib/leads/format";
@@ -29,6 +29,11 @@ export async function setAutomationMode(input: unknown): Promise<ActionResult<{ 
   const p = parse(Input, input);
   if (!p.ok) return p;
   const db = await getDb();
+  // On sends real email, and every automated email carries Spiral NY's postal address (US law).
+  if (p.data.mode === "on") {
+    const problem = await postalAddressNeeded(db, p.data.key);
+    if (problem) return { ok: false, error: problem };
+  }
   const r = await setMode(db, p.data.key, p.data.mode, user.id);
   refresh();
   if (!r.ok) return r;

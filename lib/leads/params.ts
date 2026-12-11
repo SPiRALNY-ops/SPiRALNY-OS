@@ -37,7 +37,7 @@ export function parseLeadsParams(sp: Record<string, string | string[] | undefine
       assigned: assigned === "me" || assigned === "none" || (assigned && UUID.test(assigned)) ? assigned : null,
       show: pick(one(sp.show), ATTENTION),
     },
-    sort: pick(one(sp.sort), LIST_SORTS.map((s) => s.key)) ?? "newest",
+    sort: pick(one(sp.sort), LIST_SORTS.map((s) => s.key)) ?? defaultSort(pick(one(sp.show), ATTENTION)),
     limit: Number.isFinite(limit) && limit > PAGE_SIZE ? Math.min(Math.floor(limit), MAX_LIMIT) : PAGE_SIZE,
   };
 }
@@ -45,6 +45,8 @@ export function parseLeadsParams(sp: Record<string, string | string[] | undefine
 /** The /leads address for a view, leaving out anything at its default. */
 export function leadsHref(v: LeadsView, change: Partial<Omit<LeadsView, "filters">> & { filters?: Partial<Filters> } = {}): string {
   const next = { ...v, ...change, filters: { ...v.filters, ...change.filters } };
+  // A chip that changes what's shown brings its own order, unless an order was chosen by hand.
+  if (change.sort === undefined && v.sort === defaultSort(v.filters.show)) next.sort = defaultSort(next.filters.show);
   const p = new URLSearchParams();
   if (next.view === "list") p.set("view", "list");
   const f = next.filters;
@@ -57,10 +59,15 @@ export function leadsHref(v: LeadsView, change: Partial<Omit<LeadsView, "filters
   if (f.tag) p.set("tag", f.tag);
   if (f.assigned) p.set("assigned", f.assigned);
   if (f.show) p.set("show", f.show);
-  if (next.view === "list" && next.sort !== "newest") p.set("sort", next.sort);
+  if (next.view === "list" && next.sort !== defaultSort(f.show)) p.set("sort", next.sort);
   if (next.limit > PAGE_SIZE) p.set("limit", String(next.limit));
   const qs = p.toString();
   return qs ? `/leads?${qs}` : "/leads";
+}
+
+/** "Tasks due" lists the most overdue first; everything else, the newest. */
+export function defaultSort(show: Filters["show"]): ListSort {
+  return show === "due" ? "due" : "newest";
 }
 
 export const hasFilters = (f: Filters) => Boolean(f.q.trim() || f.plan || f.source || f.state || f.origin || f.tag || f.assigned || f.show);

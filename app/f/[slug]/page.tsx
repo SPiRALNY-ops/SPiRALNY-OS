@@ -56,7 +56,7 @@ async function Body({ params, searchParams }: PageProps<"/f/[slug]">) {
     else if (!link) notice = { title: "Open this form from your email", body: "It opens from the link Spiral NY emailed you. If you can't find it, reply to us at info@spiralny.com." };
     else {
       const [used] = await db.query("select 1 from spiral.form_submissions where link_nonce = $1", [link.nonce]);
-      const [p] = await db.query<{ full_name: string | null; email: string | null; phone: string | null }>("select full_name, email, phone from spiral.people where id = $1", [link.personId]);
+      const [p] = await db.query<{ full_name: string | null; email: string | null; phone: string | null }>("select full_name, email, phone from spiral.people where id = $1 and removed_at is null", [link.personId]);
       if (used) notice = { title: "You've already sent this form", body: "Thank you! We'll email you when everything is ready." };
       else if (!p) notice = { title: "This link is no longer valid", body: "Reply to Spiral NY's email and we'll send you a new one." };
       else prefill = prefillFor(form.definition.fields, p);

@@ -229,9 +229,9 @@ try {
     check("a task is added with its due day", await waitText("Due today"));
     const tasks = `section[aria-labelledby="tasks-${id}"]`;
     await click(`${tasks} button`, "Call back about the 100% plan");
-    const prefilled = await p.waitFor(`document.querySelector('${tasks} form input[name=title]')?.value === "Call back about the 100% plan" && document.querySelector('${tasks} form input[name=dueOn]')?.value === "${today}"`);
+    const prefilled = await p.waitFor(`document.querySelector('${tasks} form [name=title]')?.value === "Call back about the 100% plan" && document.querySelector('${tasks} form input[name=dueOn]')?.value === "${today}"`);
     check("a task's words open it to change, filled in", prefilled);
-    await type(`${tasks} form input[name=title]`, "Call back about the 100% plan, after 5");
+    await type(`${tasks} form [name=title]`, "Call back about the 100% plan, after 5");
     await click(`${tasks} form button[type=submit]`, "Save");
     check("a changed task says so in the history", await p.waitFor(has("changed a task from “Call back about the 100% plan” to “Call back about the 100% plan, after 5”")));
     await click(`${tasks} button`, "More for the task");

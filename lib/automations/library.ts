@@ -218,12 +218,14 @@ const SPECS: AutomationSpec[] = [
     key: "licensing_association_welcome",
     name: "Welcome after a license is associated",
     description:
-      "When someone is tagged “successful licensing asociation” (their license is now with SPiRALNY), they get the welcome email. Replaces that part of HighLevel's “Welcome New Agent & PL&R Tag” workflow.",
+      "When someone is tagged “successful licensing asociation” (their license is now with SPiRALNY), they move to Signed and get the welcome email. Replaces that part of HighLevel's “Welcome New Agent & PL&R Tag” workflow.",
     definition: {
       trigger: { event: "tag.added", match: { tag: "successful licensing asociation" } },
       exits: ["removed", "opted_out"],
       oncePerPerson: true,
       steps: [
+        // Spiral NY's rule (2026-12-08): this tag means an agent, so the card goes to Signed first.
+        { id: "signed", type: "stage", to: "signed" },
         {
           id: "associated",
           type: "email",
@@ -491,7 +493,7 @@ const SPECS: AutomationSpec[] = [
     key: "not_interested_nurture",
     name: "Keep in touch with leads who said not now",
     description:
-      "New in Spiral OS (from the Plan of Action), using the emails HighLevel's nurture sent in 2026. When the team moves a lead to “Not interested”, they get a light email about every seven weeks for a year. Stops if they reply, sign up, move to another stage or unsubscribe. People brought over from HighLevel never start this.",
+      "New in Spiral OS (from the Plan of Action), using the emails HighLevel's nurture sent in 2026. When the team moves a lead to “Not interested”, they get a light email about every seven weeks, five in all (about eight months). Stops if they reply, sign up, move to another stage or unsubscribe. People brought over from HighLevel never start this.",
     definition: {
       trigger: { event: "stage.changed", match: { to: "not_interested" } },
       exits: ["replied", "signed", "stage_left", "removed", "opted_out"],

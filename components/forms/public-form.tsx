@@ -107,12 +107,15 @@ export function PublicForm({
     requestAnimationFrame(() => summary.current?.focus());
   }
 
+  // In Settings' preview the page already has its own title, so the form's is a level below it.
+  const Title = preview ? "h2" : "h1";
+
   if (done)
     return (
       <div className="flex flex-col gap-2 py-6 text-center" role="status">
-        <h1 ref={thanks} tabIndex={-1} className="text-2xl font-bold outline-none">
+        <Title ref={thanks} tabIndex={-1} className="text-2xl font-bold outline-none">
           {d.thanks.title}
-        </h1>
+        </Title>
         {d.thanks.body && <p className="text-muted-foreground">{d.thanks.body}</p>}
       </div>
     );
@@ -120,9 +123,9 @@ export function PublicForm({
   return (
     <form ref={form} onSubmit={onSubmit} noValidate className="flex flex-col gap-5" aria-labelledby={`title-${slug}`}>
       <div className="flex flex-col gap-2">
-        <h1 id={`title-${slug}`} className="text-2xl font-bold tracking-tight">
+        <Title id={`title-${slug}`} className="text-2xl font-bold tracking-tight">
           {d.title}
-        </h1>
+        </Title>
         {d.intro && <p className="text-muted-foreground">{d.intro}</p>}
       </div>
       {d.fields.map((f) => (

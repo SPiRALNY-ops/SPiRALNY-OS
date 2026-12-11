@@ -270,7 +270,7 @@ export function AutomationWorkspace({
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           {/* The "?" (what it's for) rides on the title's last word, so on a phone it stays beside the title. */}
-          <h1 className="brand-underline text-2xl leading-tight font-bold tracking-tight break-words">
+          <h1 className="brand-underline title-rule text-2xl leading-tight font-bold tracking-tight break-words">
             <TipLabel label={doc.name || "Untitled automation"} info={doc.description || undefined} />
           </h1>
           <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
@@ -411,7 +411,16 @@ export function AutomationWorkspace({
         )}
         {tab === "settings" && (
           <Panel base={`automation-${summary.key}`} tab="settings">
-            <SettingsTab doc={doc} setDoc={setDoc} tags={tags} folders={folders} summary={summary} canArchive={canPublish && summary.source === "custom"} />
+            <SettingsTab
+              doc={doc}
+              setDoc={setDoc}
+              tags={tags}
+              folders={folders}
+              summary={summary}
+              canArchive={canPublish && summary.source === "custom"}
+              // Through leaveNow: with unsaved changes the page's own copy in the history comes off first.
+              onArchived={() => leaveNow(() => router.push("/settings/automations"))}
+            />
           </Panel>
         )}
         {tab === "try" && (
@@ -512,6 +521,7 @@ function SettingsTab({
   folders,
   summary,
   canArchive,
+  onArchived,
 }: {
   doc: Doc;
   setDoc: (fn: (d: Doc) => Doc) => void;
@@ -519,8 +529,8 @@ function SettingsTab({
   folders: string[];
   summary: AutomationSummary;
   canArchive: boolean;
+  onArchived: () => void;
 }) {
-  const router = useRouter();
   const [archiving, setArchiving] = useState(false);
   const [busy, start] = useTransition();
   const d = doc.definition;
@@ -576,7 +586,7 @@ function SettingsTab({
                           if (!r) return;
                           if (!r.ok) return void toast.error(r.error);
                           toast("Archived");
-                          router.push("/settings/automations");
+                          onArchived();
                         } catch (error) {
                           actionFailed(error);
                         }

@@ -16,6 +16,8 @@
 import { emit } from "@/lib/automations/events";
 import type { Db } from "@/lib/db/types";
 import { optOutIntent } from "@/lib/messaging/inbound";
+import { suppress } from "@/lib/messaging/outbox";
+import { toE164 } from "@/lib/phone";
 import { acquireLease, readMarker, releaseLease, renewLease, writeMarker } from "@/lib/sync/lease";
 import type { HighLevelClient, HlEvent } from "@/lib/sources/highlevel";
 import { HighLevelAuthError, HighLevelBudgetError, HighLevelRefused } from "@/lib/sources/highlevel";
@@ -310,6 +312,13 @@ const refOf = (ctx: Ctx) => {
   return ctx.run.cursor.ref;
 };
 
+/**
+ * The day before `since`, as YYYY-MM-DD: HighLevel's form answers filter by a date with no time or
+ * zone, which it may read on New York's clock (hours behind UTC). A day early covers either reading;
+ * what's read twice is saved once (keyed by HighLevel's ids).
+ */
+export const dayBefore = (since: string) => new Date(Date.parse(since) - 86_400_000).toISOString().slice(0, 10);
+
 /** Every contact (or, for a change check, those changed since): the archive and opt-outs. */
 async function contacts(ctx: Ctx): Promise<boolean> {
   const { run, hl, db } = ctx;
@@ -352,7 +361,7 @@ async function signals(ctx: Ctx): Promise<boolean> {
   }
   if (step === "forms") {
     const page = run.cursor.page ?? 1;
-    const r = await hl.formSubmissions({ page, limit: 100, startAt: since ? since.slice(0, 10) : BEGINNING });
+    const r = await hl.formSubmissions({ page, limit: 100, startAt: since ? dayBefore(since) : BEGINNING });
     for (const s of r.submissions) {
       const name = (s.formId && ref.forms[s.formId]) || "a form";
       collect(facts, s.contactId, { forms: [name], ...(/welcome/i.test(name) ? { welcome: true } : {}) });
@@ -605,7 +614,10 @@ async function people(ctx: Ctx): Promise<boolean> {
     if (got instanceof Error) {
       add(run.counts, "failed");
       console.error(`HighLevel import: contact ${row.contact_id} couldn't be read (${got.message}); skipped.`);
-      await db.query("update spiral.highlevel_contacts set gone_at = now() where contact_id = $1", [row.contact_id]);
+      // Set aside only when HighLevel says it no longer has the contact (404, 410, or "Contact not
+      // found"): any other refusal is tried again by the next check.
+      if (got instanceof HttpError && (got.status === 404 || got.status === 410 || /not found/i.test(got.body)))
+        await db.query("update spiral.highlevel_contacts set gone_at = now() where contact_id = $1", [row.contact_id]);
       run.cursor.last = row.contact_id;
       run.progress = { done: (run.progress.done ?? 0) + 1, total: run.progress.total };
       continue;
@@ -631,8 +643,15 @@ async function people(ctx: Ctx): Promise<boolean> {
       const saved = await saveMessages(tx, r.personId, [...emails, ...others], team);
       for (const { m } of saved) add(run.counts, m.channel === "email" ? "emails" : m.channel === "call" ? "calls" : "texts");
       if (since) await repliesSeen(tx, r.personId, saved);
+      if (since) await stopsSeen(tx, r.personId, saved);
       await queueMessageFiles(tx, r.personId, [...emails, ...others], ref.locationId);
-      if (existedBefore) for (const { m } of saved) if (reachedThem(m)) await countImportedContact(tx, r.personId, m.at);
+      // A change check: someone in Spiral OS before this run, linked already or just matched by
+      // email, whom the team reached by hand from HighLevel was contacted (the messages step then
+      // finds these texts already saved, so it can't count them).
+      const wasHere =
+        existedBefore ||
+        (Boolean(since) && !r.created && Boolean((await tx.query("select 1 from spiral.people where id = $1 and created_at <= $2", [r.personId, new Date(run.started_at).toISOString()]))[0]));
+      if (wasHere) for (const { m } of saved) if (reachedThem(m)) await countImportedContact(tx, r.personId, m.at);
       await settleConversations(tx, [r.personId]);
     });
     } catch (e) {
@@ -653,6 +672,32 @@ async function repliesSeen(tx: Pick<Db, "query">, personId: string, saved: { m: 
   for (const { m } of saved)
     if (m.direction === "in" && !m.isAutoReply && m.channel !== "call")
       await emit(tx, { type: "message.received", personId, data: { channel: m.channel, via: "highlevel" }, at: m.at, starts: false });
+}
+
+/**
+ * A STOP texted to HighLevel's number while both run side by side (a change check) opts them out of
+ * texts here too, as a STOP to Spiral OS's own number does: HighLevel's DND was often "active"
+ * already, so comparing it on and off can't see a STOP sent after the team lifted the opt-out. Not
+ * one they took back with a START after it, nor one older than a lift the team made (they asked).
+ */
+async function stopsSeen(tx: Pick<Db, "query">, personId: string, saved: { m: ImportedMessage }[]) {
+  const words = saved
+    .filter(({ m }) => m.direction === "in" && m.channel === "sms")
+    .map(({ m }) => ({ m, intent: optOutIntent(null, m.bodyText ?? "") }))
+    .filter((x) => x.intent)
+    .sort((a, b) => a.m.at.getTime() - b.m.at.getTime());
+  const last = words.at(-1);
+  if (last?.intent !== "stop") return;
+  // HighLevel's texts don't carry the number they came from: the lead's own (HighLevel's contact's).
+  const [p] = await tx.query<{ phone: string | null }>("select phone from spiral.people where id = $1", [personId]);
+  const address = toE164(p?.phone ?? null);
+  if (!address) return;
+  const [lifted] = await tx.query(
+    "select 1 from spiral.lead_events where person_id = $1 and kind = 'opted_in' and data->>'channel' = 'sms' and at > $2::timestamptz limit 1",
+    [personId, last.m.at.toISOString()],
+  );
+  if (lifted) return;
+  await suppress(tx, { channel: "sms", address, reason: "stop", detail: "Texted STOP to HighLevel's number", personId });
 }
 
 /** What an email adds to the facts: the team writing by hand, or them writing in. */
@@ -695,6 +740,7 @@ async function messages(ctx: Ctx): Promise<boolean> {
         const msgs = byContact.get(l.contact_id)!;
         const saved = await saveMessages(tx, l.person_id, msgs, team);
         if (run.cursor.since) await repliesSeen(tx, l.person_id, saved);
+        if (run.cursor.since) await stopsSeen(tx, l.person_id, saved);
         for (const { m } of saved) {
           add(run.counts, m.channel === "call" ? "calls" : "texts");
           if (l.existed && run.cursor.since && reachedThem(m)) await countImportedContact(tx, l.person_id, m.at);
@@ -789,7 +835,7 @@ async function records(ctx: Ctx): Promise<boolean> {
     return false;
   }
   const page = run.cursor.page ?? 1;
-  const r = await hl.formSubmissions({ page, limit: 100, startAt: since ? since.slice(0, 10) : BEGINNING });
+  const r = await hl.formSubmissions({ page, limit: 100, startAt: since ? dayBefore(since) : BEGINNING });
   const people = await personOf([...new Set(r.submissions.map((s) => s.contactId).filter((x): x is string => Boolean(x)))]);
   await db.transaction(async (tx) => {
     for (const s of r.submissions) {

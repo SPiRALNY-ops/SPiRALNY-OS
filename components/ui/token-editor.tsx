@@ -320,8 +320,11 @@ export function TokenEditor({
           href={chosen.href}
           linkFields={linkFields}
           onDone={(words, href) => {
-            closeInspect(chosen.end);
-            if (words.trim() && href.trim()) replaceSlice(chosen.start, chosen.end, linkToken(words, href));
+            if (!words.trim() || !href.trim()) return closeInspect(chosen.end);
+            // The caret goes after the link as it is now (its words or address may be longer or shorter).
+            const token = linkToken(words, href);
+            closeInspect(chosen.start + token.length);
+            replaceSlice(chosen.start, chosen.end, token);
           }}
           onRemove={() => (closeInspect(chosen.start), replaceSlice(chosen.start, chosen.end, chosen.words))}
           onCancel={() => closeInspect(chosen.end)}

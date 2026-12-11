@@ -110,7 +110,8 @@ export async function saveContacts(tx: Tx, contacts: HlContact[], ref: Ref): Pro
     }
     for (const ch of old) {
       if (now.has(ch)) continue;
-      const a = address(ch);
+      // Lifted: the opt-out was kept at the address HighLevel had then (it may have changed too).
+      const a = addressBefore(ch) ?? address(ch);
       if (!a) continue;
       // Another HighLevel contact with the same address (a duplicate) still blocks it: it stays.
       const [still] = await tx.query(

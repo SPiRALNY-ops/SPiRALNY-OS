@@ -10,6 +10,7 @@ import { sendMessage } from "@/app/(os)/leads/message-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Segmented } from "@/components/ui/segmented";
 import { Textarea } from "@/components/ui/textarea";
 import { momentIn, nextMorning } from "@/lib/leads/moment";
 import { merge, MERGE_FIELDS } from "@/lib/messaging/render";
@@ -198,12 +199,17 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
     if (canSend) send();
   };
   // Said plainly above the words when it isn't live (nothing at all when it is).
+  // (In full from `sm`; a phone's one line says it shorter.)
   const modeNote =
     ch.mode === "live"
       ? null
       : ch.mode === "outbox"
-        ? `${NOUN[channel].label}s are switched off, so this is kept here, not sent.`
-        : `Test mode: only the team and the test list get ${NOUN[channel].many}; this is kept here, not sent.`;
+        ? { full: `${NOUN[channel].label}s are switched off, so this is kept here, not sent.`, short: `${NOUN[channel].label}s are off: kept here, not sent.` }
+        : { full: `Test mode: only the team and the test list get ${NOUN[channel].many}; this is kept here, not sent.`, short: `Test mode: only the test list gets ${NOUN[channel].many}.` };
+  // At rest (nobody writing, no draft) the reply box is small, so the conversation keeps the screen:
+  // the subject waits until it's in use, and on a phone so do Text/Email, the tools and Send (the
+  // header's Text and Email buttons open it in either).
+  const inUse = writing || Boolean(body.trim() || draft.subject.trim() || template || sendAt || missing || quiet);
   const fieldValues = MERGE_FIELDS.map((f) => {
     const r = merge(`{{${f.key}}}`, info.merge);
     return { ...f, value: r.ok ? r.text : null };
@@ -215,7 +221,9 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
       aria-label={`Write to ${name}`}
       onFocus={() => setWriting(true)}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setWriting(false);
+        const to = e.relatedTarget as Element | null;
+        // Into one of its own menus (Templates, Insert, Send later: drawn outside the form) is still writing here.
+        if (!e.currentTarget.contains(to) && !to?.closest?.("[data-radix-popper-content-wrapper]")) setWriting(false);
       }}
       onSubmit={(e) => {
         e.preventDefault();
@@ -232,12 +240,13 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
           {modeNote && (
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
-              {modeNote}
+              <span className="max-sm:hidden">{modeNote.full}</span>
+              <span className="sm:hidden">{modeNote.short}</span>
             </p>
           )}
           {channel === "email" &&
             (reply ? (
-              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+              <p className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 text-sm", !inUse && "hidden")}>
                 <span className="text-muted-foreground">Replying to</span>
                 <span className="min-w-0 truncate font-semibold">{reply.subject}</span>
                 <button
@@ -249,7 +258,7 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                 </button>
               </p>
             ) : (
-              <div className="flex items-center gap-2">
+              <div className={cn("flex items-center gap-2", !inUse && "hidden")}>
                 <label htmlFor={`subject-${info.personId}`} className="sr-only">
                   Subject
                 </label>
@@ -364,28 +373,25 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
       ) : (
         // One row: how it goes and to whom on the left; the tools and Send on the right. "To …" gives
         // way first (it takes no room when the row decides where to wrap), so the row stays one.
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-          <div role="group" aria-label="Send as" className="inline-flex shrink-0 rounded-full bg-muted p-0.5">
-            {(["sms", "email"] as const).map((c) => {
+        <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1.5", !inUse && !blocked && "max-sm:hidden")}>
+          <Segmented
+            label="Send as"
+            size="sm"
+            value={channel}
+            onChange={setChannel}
+            options={(["sms", "email"] as const).map((c) => {
               const Icon = c === "email" ? Mail : MessageSquareText;
-              const on = channel === c;
-              return (
-                <button
-                  key={c}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => setChannel(c)}
-                  className={cn(
-                    "inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring max-sm:px-2.5",
-                    on ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <Icon aria-hidden className="size-3.5" />
-                  {NOUN[c].label}
-                </button>
-              );
+              return {
+                key: c,
+                label: (
+                  <>
+                    <Icon aria-hidden className="size-3.5" />
+                    {NOUN[c].label}
+                  </>
+                ),
+              };
             })}
-          </div>
+          />
           {/* On a phone the address is in About: Text/Email, the tools and Send keep one row. */}
           {ch.address && !blocked && <p className="max-w-60 min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground max-sm:hidden">To {ch.address}</p>}
           {!blocked && (
@@ -396,7 +402,7 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                     <FileText aria-hidden />
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent align="end" className="max-h-80 w-72 overflow-y-auto p-1.5">
+                <PopoverContent align="end" collisionPadding={8} className="max-h-80 w-72 overflow-y-auto p-1.5">
                   <p className="px-2.5 pt-1.5 pb-1 text-xs font-semibold">{NOUN[channel].label} templates</p>
                   {templates.length === 0 ? (
                     <p className="px-2.5 pb-2 text-sm text-muted-foreground">
@@ -431,7 +437,7 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                       <IdCard aria-hidden />
                     </Button>
                   </PopoverTrigger>
-                  <PopoverContent align="end" className="w-72 p-1.5">
+                  <PopoverContent align="end" collisionPadding={8} className="w-72 p-1.5">
                     <p className="px-2.5 pt-1.5 pb-1 text-xs font-semibold">Insert</p>
                     <ul className="flex flex-col">
                       {fieldValues.map((f) => (
@@ -453,8 +459,9 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
               )}
               {channel === "sms" && body && (
                 <span className="px-1 text-xs text-muted-foreground tabular" aria-live="polite">
+                  {/* As the builder says it ("161 characters, 2 texts"); the word folds away on a phone's narrow row. */}
                   {segments.length}
-                  <span className="sr-only"> characters</span>
+                  <span className="max-sm:sr-only"> characters</span>
                   {segments.texts > 1 ? `, ${segments.texts} texts` : <span className="sr-only">, 1 text</span>}
                 </span>
               )}

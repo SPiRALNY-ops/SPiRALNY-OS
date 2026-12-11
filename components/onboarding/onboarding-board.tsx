@@ -128,6 +128,8 @@ function Card({ o, connections }: { o: Item; connections: Connections }) {
   // Accounts already made stay if it's declined (Spiral OS never deletes one).
   const made = [
     ...(o.steps.google?.state === "done" && o.googleEmail ? [`the Google account ${o.googleEmail}`] : []),
+    // Asked for with no answer back: it may exist.
+    ...(o.steps.google?.state === "creating" && o.googleEmail ? [`the Google account ${o.googleEmail}, if Google made it`] : []),
     ...(o.steps.wordpress?.state === "done" && !o.steps.wordpress.note?.includes("they already had one") ? ["the SPiRALNY Cloud login"] : []),
   ];
   const andList = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : (xs[0] ?? ""));

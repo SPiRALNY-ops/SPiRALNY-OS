@@ -13,7 +13,7 @@ import { checkAnswers } from "@/lib/forms/answers";
 import type { GoogleDirectory, NewUser } from "@/lib/sources/google-directory";
 import { WordPressRoleRefused, type WordPress } from "@/lib/sources/wordpress";
 import { hashPassword, sha512Crypt } from "./crypt";
-import { runOnboardings, welcomeEmail, type OnboardingDeps } from "./run";
+import { photoFilename, runOnboardings, welcomeEmail, type OnboardingDeps } from "./run";
 import { approveOnboarding, checkCompanyEmail, declineOnboarding, forgetOldPasswords, listOnboardings, proposeEmail, retryOnboarding } from "./store";
 
 const KEY = Buffer.alloc(32, 5);
@@ -235,6 +235,47 @@ describe("set-ups", () => {
       { to_address: "jane.personal@example.com", subject: "Your SPiRALNY signature", person_id: personId },
       { to_address: "info@spiralny.com", subject: "New website profile: Jane Roe", person_id: null },
     ]);
+  });
+
+  it("the profile email carries their photo, named after them, and keeps the link to their record (Zapier attached it too)", async () => {
+    const { personId, onboardingId } = await sendWelcome("welcome-park-license");
+    const [{ id: fileId }] = await db.query<{ id: string }>(
+      "insert into spiral.files (person_id, storage_path, filename, content_type, size_bytes, sha256, source, label) values ($1, 'forms/abc', 'IMG_1234.JPG', 'image/jpeg', 2048, 'x', 'upload', 'Upload your professional photo') returning id",
+      [personId],
+    );
+    await db.query("update spiral.onboardings set photo_file_id = $1 where id = $2", [fileId, onboardingId]);
+    await approveOnboarding(db, onboardingId, { googleEmail: null }, ME, "spiralny.com");
+    expect(await runOnboardings(deps(fakeGoogle(), fakeWordPress()))).toMatchObject({ done: 1 });
+    const rows = await db.query<{ subject: string; body_text: string; body_html: string; filename: string | null; content_type: string | null; size_bytes: number | null; storage_path: string | null }>(
+      `select m.subject, m.body_text, m.body_html, a.filename, a.content_type, a.size_bytes, a.storage_path
+         from spiral.messages m left join spiral.message_attachments a on a.message_id = m.id where m.channel = 'email' order by m.created_at`,
+    );
+    // Only the profile email carries it; their signature doesn't.
+    expect(rows.map((r) => [r.subject, r.filename])).toEqual([
+      ["Your SPiRALNY signature", null],
+      ["New website profile: Jane Roe", "Jane Roe photo.jpg"],
+    ]);
+    const profile = rows[1];
+    expect(profile).toMatchObject({ content_type: "image/jpeg", size_bytes: 2048, storage_path: "forms/abc" });
+    expect(profile.body_text).toContain("Their photo is attached.");
+    expect(profile.body_text).toContain(`Their record in Spiral OS: https://os.spiralny.com/leads/${personId}`);
+    expect(profile.body_html).toContain(`href="https://os.spiralny.com/leads/${personId}"`);
+  });
+
+  it("no photo on the form: the profile email says so, with nothing attached", async () => {
+    const { onboardingId } = await sendWelcome("welcome-park-license");
+    await approveOnboarding(db, onboardingId, { googleEmail: null }, ME, "spiralny.com");
+    await runOnboardings(deps(fakeGoogle(), fakeWordPress()));
+    const [p] = await db.query<{ body_text: string }>("select body_text from spiral.messages where subject like 'New website profile%'");
+    expect(p.body_text).toContain("No photo came with their form.");
+    expect(await db.query("select id from spiral.message_attachments")).toEqual([]);
+  });
+
+  it("photo filenames: their name, the stored file's type, nothing a file system refuses", () => {
+    expect(photoFilename("Jane Roe", "IMG_1234.JPG")).toBe("Jane Roe photo.jpg");
+    expect(photoFilename("José Núñez", "me.png")).toBe("José Núñez photo.png");
+    expect(photoFilename('A/B: "C"', "x.webp")).toBe("A B C photo.webp");
+    expect(photoFilename("  ", "photo")).toBe("photo.jpg");
   });
 
   it("their own email opted out: nothing is sent to it, and the team is told to let them know", async () => {

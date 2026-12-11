@@ -64,6 +64,7 @@ export function definitionProblems(input: unknown): string[] {
           if (blank(s.title)) out.push(`${at}: the task needs a title.`);
           break;
         case "if":
+          if (!s.when) out.push(`${at}: add a check, so it knows who takes “Yes”.`);
           if (!s.then?.length && !s.else?.length) out.push(`${at}: add a step under “Yes” or “Otherwise”.`);
           walk(s.then, `, under “Yes”`);
           walk(s.else, `, under “Otherwise”`);

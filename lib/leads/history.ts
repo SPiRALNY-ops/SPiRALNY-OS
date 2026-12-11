@@ -50,6 +50,8 @@ export type MessageRow = {
   purpose: string;
   provider: string | null;
   from_name?: string | null;
+  /** Sent as info@ from Gmail itself, read back from Sent (`0029_sent_outside.sql`). */
+  sent_outside?: boolean;
   call_seconds?: number | null;
   call_result?: string | null;
 };
@@ -277,7 +279,7 @@ export function buildHistory(input: {
       push(`m${m.id}`, m.at, "They", m.channel === "email" ? `emailed${about}` : m.channel === "call" ? callText(m) : "texted", kind, hl);
       continue;
     }
-    const fromGmail = !m.sender_id && m.provider === "gmail" && m.purpose === "conversation";
+    const fromGmail = m.direction === "out" && Boolean(m.sent_outside);
     const automated = m.purpose !== "conversation";
     const who = m.sender_id
       ? input.actorName(m.sender_id, m.sender_name)

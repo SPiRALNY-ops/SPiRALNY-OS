@@ -97,13 +97,13 @@ describe("the builder", () => {
     expect(r.exits).toEqual(["They reply"]);
     expect(r.steps.map((s) => [s.kind, s.at, s.text])).toEqual([
       ["wait", "2026-12-04T02:00:00.000Z", "Wait 1 day, until 9 PM"],
-      // 9 PM is quiet hours: held until 9 AM.
+      // 9 PM is quiet hours: the text is held until 9 AM, and the run goes straight on, as a real one does.
       ["send", "2026-12-04T14:00:00.000Z", "Texts (646) 555-0134 (held until the morning)"],
       ["check", null, "Checks whether their plan is Referral: yes."],
-      ["change", "2026-12-04T14:00:00.000Z", "Add the tag “referral nudge”"],
+      ["change", "2026-12-04T02:00:00.000Z", "Add the tag “referral nudge”"],
       ["check", null, "Checks whether they have the tag “referral nudge”: yes."],
-      ["send", "2026-12-04T14:00:00.000Z", "Emails jane@example.com"],
-      ["stop", "2026-12-04T14:00:00.000Z", "Finished."],
+      ["send", "2026-12-04T02:00:00.000Z", "Emails jane@example.com"],
+      ["stop", "2026-12-04T02:00:00.000Z", "Finished."],
     ]);
     expect(r.steps[1].preview).toEqual({ body: "Hi Jane, any questions?" });
     expect(r.steps[5].preview?.subject).toBe("For Jane");

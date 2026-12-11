@@ -168,7 +168,7 @@ export function describeStep(s: Step): DescribedStep {
         text: s.minutes === 0 ? "Wait until the meeting starts" : `Wait until ${minutesWords(s.minutes)} ${s.minutes > 0 ? "before" : "after"} the meeting`,
       };
     case "if":
-      return { id: s.id, kind: "if", text: `If ${describeCondition(s.when)}`, then: s.then.map(describeStep), else: s.else?.length ? s.else.map(describeStep) : undefined };
+      return { id: s.id, kind: "if", text: s.when ? `If ${describeCondition(s.when)}` : "If … (nothing to check yet)", then: (s.then ?? []).map(describeStep), else: s.else?.length ? s.else.map(describeStep) : undefined };
     case "add_tag":
       return { id: s.id, kind: "change", text: `Add the tag ${quote(s.tag)}` };
     case "remove_tag":

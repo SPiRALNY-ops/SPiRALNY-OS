@@ -39,8 +39,11 @@ export function Flow({
   onInsert: (at: ListRef, index: number, type: Step["type"]) => void;
   problems: Map<string, string>;
 }) {
+  // A straight flow reads best as a column of about 44rem (on an ultrawide, cards a screen wide are one
+  // long line each); only an if/otherwise, whose two paths sit side by side, takes the wider room.
+  const branches = d.steps.some((s) => s.type === "if");
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col items-stretch 2xl:max-w-4xl 3xl:max-w-5xl">
+    <div className={cn("mx-auto flex w-full flex-col items-stretch", branches ? "max-w-3xl 2xl:max-w-4xl 3xl:max-w-5xl" : "max-w-[44rem]")}>
       <button
         type="button"
         onClick={() => onSelect("trigger")}

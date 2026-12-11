@@ -270,6 +270,14 @@
     padding-bottom: 0.375rem;
     border-bottom: 3px solid var(--brand);
   }
+  /* A working tool's title on a phone may wrap: the rule then stays an accent (at most 5rem) under its
+     start, never a full-width bar under the whole block. Analytics' headings keep the plain rule. */
+  @media (width < 40rem) {
+    .brand-underline.title-rule {
+      border-bottom: 0;
+      background: linear-gradient(var(--brand), var(--brand)) left bottom / min(100%, 5rem) 3px no-repeat;
+    }
+  }
 }
 
 /* Native drop-downs stay native (the phone's own picker, full keyboard) but look like the rest: our

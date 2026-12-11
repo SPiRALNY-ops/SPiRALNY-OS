@@ -195,7 +195,9 @@ export function AutomationsSection({
                     key={a.key}
                     className="group relative grid items-center gap-x-6 gap-y-2 px-5 py-2.5 transition-colors hover:bg-muted/40 sm:grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1fr)_auto_auto_1rem]"
                   >
-                    <div className="min-w-0">
+                    {/* Below lg the chevron sits beside the name (the row's last column is from lg). */}
+                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="min-w-0 flex-1">
                       <h4 className="truncate text-sm font-semibold">
                         <Link
                           href={`/settings/automations/${a.key}`}
@@ -205,6 +207,8 @@ export function AutomationsSection({
                         </Link>
                       </h4>
                       <p className="truncate text-[13px] text-muted-foreground">{safeTrigger(a)}</p>
+                    </div>
+                    <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground lg:hidden" />
                     </div>
                     <p className="flex max-w-64 min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-right text-xs text-muted-foreground max-lg:hidden">
                       {a.unpublished ? (

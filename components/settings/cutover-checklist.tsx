@@ -41,8 +41,8 @@ export function CutoverChecklist({ stages, sideBySide: sbs, canTick, lastMarketi
         </ul>
       </section>
 
-      {/* Two columns on a wide screen, read down: 1 and 2 on the left, 3 and 4 on the right. */}
-      <div className="gap-6 2xl:columns-2 [&>*]:mb-6 [&>*]:break-inside-avoid [&>*:last-child]:mb-0">
+      {/* Ordered stages: on a wide screen two side by side, read across (1 2, then 3 4), each pair's top aligned. */}
+      <div className="grid items-start gap-6 2xl:grid-cols-2">
         {stages.map((s, si) => (
           <Panel key={s.title} id={`stage-${si}`} title={`${si + 1}. ${s.title}`} description={s.intro}>
             <ol className="flex flex-col divide-y">

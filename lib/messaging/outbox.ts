@@ -341,19 +341,22 @@ async function record(deps: DispatchDeps, row: Row, result: { ok: true; outcome:
         );
       }
       // A Twilio delivery report can arrive before this is written; it left its word in
-      // provider_status (see applySmsStatus), which wins over the send's own "queued".
+      // provider_status (see applySmsStatus). The furthest word wins, that or the send's own (a
+      // reconcile's is Twilio's word now): a final one (delivered, undelivered) is never undone.
+      const [cur] = await tx.query<{ provider_status: string | null }>("select provider_status from spiral.messages where id = $1 for update", [row.id]);
+      const word = furthestReport(cur?.provider_status ?? null, result.outcome.providerStatus ?? null);
       const [updated] = await tx.query<{ status: MessageStatus; error_code: string | null }>(
         `update spiral.messages set
-                status = case when provider_status = 'delivered' then 'delivered'
-                              when provider_status in ('undelivered', 'failed') then 'failed' else 'sent' end,
+                status = case when $5::text = 'delivered' then 'delivered'
+                              when $5::text in ('undelivered', 'failed') then 'failed' else 'sent' end,
                 provider = $2, provider_id = $3, thread_key = coalesce($4, thread_key),
-                provider_status = coalesce(provider_status, $5), sent_at = now(),
-                delivered_at = case when provider_status = 'delivered' then now() end,
-                error = case when provider_status in ('undelivered', 'failed') then coalesce(error, 'The carrier didn''t deliver it.') end,
-                error_code = case when provider_status in ('undelivered', 'failed') then error_code end,
+                provider_status = $5::text, sent_at = now(),
+                delivered_at = case when $5::text = 'delivered' then now() end,
+                error = case when $5::text in ('undelivered', 'failed') then coalesce(error, 'The carrier didn''t deliver it.') end,
+                error_code = case when $5::text in ('undelivered', 'failed') then error_code end,
                 updated_at = now()
           where id = $1 and status in ('sending', 'unknown') returning status, error_code`,
-        [row.id, provider, result.outcome.providerId, result.outcome.threadKey ?? null, result.outcome.providerStatus ?? null],
+        [row.id, provider, result.outcome.providerId, result.outcome.threadKey ?? null, word],
       );
       if (updated && updated.status !== "failed") await countAsContact(tx, row);
       if (updated?.status === "failed" && updated.error_code === "21610") {
@@ -486,6 +489,11 @@ export async function reconcile(deps: DispatchDeps): Promise<{ confirmed: number
 
 const RANK: Partial<Record<MessageStatus, number>> = { sending: 1, unknown: 1, sent: 2, delivered: 3, failed: 3 };
 
+/** Twilio's word for a text, by how far it got: a final one (delivered, undelivered, failed) stays. */
+const reportRank = (s: string | null) => (s === null ? 0 : s === "delivered" || s === "undelivered" || s === "failed" ? 3 : s === "sent" ? 2 : 1);
+/** Of the word kept and a newer one, the one that got further (reports can arrive out of order). */
+export const furthestReport = (kept: string | null, fresh: string | null) => (reportRank(fresh) > reportRank(kept) ? fresh : kept);
+
 /**
  * Twilio's delivery reports (they can arrive out of order, and even before our own record of the
  * send is written): the status only ever moves forward.
@@ -498,17 +506,23 @@ export async function applySmsStatus(
     const [m] = await tx.query<{
       status: MessageStatus;
       provider_id: string | null;
+      provider_status: string | null;
       to_address: string;
       person_id: string | null;
       sender_id: string | null;
       purpose: Purpose;
     }>(
-      "select status, provider_id, to_address, person_id, sender_id, purpose from spiral.messages where id = $1 and channel = 'sms' and direction = 'out' for update",
+      "select status, provider_id, provider_status, to_address, person_id, sender_id, purpose from spiral.messages where id = $1 and channel = 'sms' and direction = 'out' for update",
       [r.messageId],
     );
     if (!m || (m.provider_id && m.provider_id !== r.sid)) return;
     if (m.status === "sending") {
-      // Our own record of the send isn't written yet: keep Twilio's word for record() to apply.
+      // Our own record of the send isn't written yet: keep Twilio's furthest word for record() to
+      // apply ("undelivered" then a late "sent" stays undelivered).
+      if (furthestReport(m.provider_status, r.status) !== r.status) {
+        await tx.query("update spiral.messages set provider_id = coalesce(provider_id, $2), updated_at = now() where id = $1", [r.messageId, r.sid]);
+        return;
+      }
       await tx.query(
         `update spiral.messages set provider_id = coalesce(provider_id, $2), provider_status = $3,
                 error_code = coalesce($4, error_code), error = case when $4::text is not null then $5 else error end, updated_at = now()

@@ -24,6 +24,9 @@ const select = "h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm
 
 type Ctx = { tags: string[]; meeting: boolean; formTrigger: boolean; companyAddress: string };
 
+/** Steps whose words are edited in the panel: titled by what they do, not by those words again. */
+const WORDY_TITLE = { email: "Send an email", text: "Send a text", alert: "Text the team" } as const;
+
 /**
  * The chosen step, to change: its own fields in plain words, a live preview of an email, and
  * move up, move down or remove (removing asks first; an "if" takes its paths with it).
@@ -50,19 +53,21 @@ export function StepPanel({
   const [confirm, setConfirm] = useState(false);
   const Icon = STEP_ICON[s.type];
   const set = (patch: Partial<Step>) => onChange({ ...s, ...patch } as Step);
+  const wordy = s.type in WORDY_TITLE;
   return (
     <section aria-labelledby="panel-title" className="flex flex-col gap-5">
       <header className="flex items-start gap-3">
         <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted">
           <Icon aria-hidden className="size-4" />
         </span>
-        {/* What kind of step, quietly; then the step in its own words, as the title. */}
+        {/* What kind of step, quietly; then the step in its own words, as the title. A step whose words are
+            edited just below (an email, a text, a team alert) isn't titled with them twice: its title is its kind. */}
         <div className="min-w-0">
-          <p id="panel-kind" className="text-xs font-semibold text-muted-foreground">
+          <p id="panel-kind" className={cn("text-xs font-semibold text-muted-foreground", wordy && "sr-only")}>
             {stepTypeWords(s.type)}
           </p>
           <h2 id="panel-title" className="text-base leading-snug font-bold break-words">
-            <StepWords text={describeStep(s).text} />
+            {wordy ? WORDY_TITLE[s.type as keyof typeof WORDY_TITLE] : <StepWords text={describeStep(s).text} />}
           </h2>
         </div>
       </header>
@@ -81,7 +86,7 @@ export function StepPanel({
       {s.type === "if" && (
         <div className="flex flex-col gap-2">
           <p className={label}>Takes the “Yes” path if the lead…</p>
-          <ConditionEditor idBase={s.id} value={s.when} onChange={(when) => set({ when: when ?? { hasEmail: true } })} tags={ctx.tags} empty="Add a check: without one, every lead takes “Yes”." />
+          <ConditionEditor idBase={s.id} value={s.when} onChange={(when) => set({ when })} tags={ctx.tags} empty="Add a check: until there is one, it can’t be published." />
           <p className={hint}>Checked when it gets here, with the lead as they are then. Both paths carry on with the steps after this one.</p>
         </div>
       )}

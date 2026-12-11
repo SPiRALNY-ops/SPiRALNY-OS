@@ -9,12 +9,13 @@ import { storageFromEnv } from "@/lib/storage";
 
 /**
  * Where Spiral OS's public forms are sent (multipart form data from /f/<slug>). Public: anyone may
- * send one, so it checks everything itself, in this order: the form is taking answers, the size,
- * the honeypot and the time trap (a bot is told "thank you" and nothing is kept), the sender's
- * rate, the Welcome link (signed, unexpired, unused), then every answer. Answers never come back
+ * send one, so it checks everything itself, in this order: the form is taking answers, the sender's
+ * rate (before the body is read), the size, the honeypot and the time trap (a bot is told "thank
+ * you" and nothing is kept), the Welcome link (signed, unexpired, unused), then every answer. Answers never come back
  * in an error, and a password never leaves this request except as part of the entry's onboarding.
  */
-const MAX_BODY = PHOTO_MAX_BYTES + 2 * 1024 * 1024;
+/** The most a form may send: a photo's worth for each photo it asks for, and room for the words. */
+const maxBody = (photos: number) => photos * PHOTO_MAX_BYTES + 2 * 1024 * 1024;
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
@@ -31,12 +32,18 @@ export async function POST(request: Request, ctx: RouteContext<"/api/forms/[slug
   // (Under `next dev` every try comes from this computer, so checks and tests aren't rate-limited there.)
   const limited = process.env.NODE_ENV !== "development";
   const tooMany = () => json({ error: "That's a lot of tries. Wait a few minutes, then send it again." }, 429);
-  // A sender already over the limit isn't read at all (nothing is counted for it either).
-  if (limited && (await overLimit(db, clientAddress(request.headers), key))) return tooMany();
+  // Every try counts, before a byte of it is read: a filled honeypot or an out-of-date page too, so
+  // nobody can send 12 MB again and again by getting those wrong. A sender already over the limit
+  // is turned away without being read or counted (a flood never fills the table either).
+  if (limited) {
+    const from = clientAddress(request.headers);
+    if ((await overLimit(db, from, key)) || !(await allowTry(db, from, key))) return tooMany();
+  }
 
   // Counted as it arrives, so a chunked upload (no Content-Length) can't run past the limit either.
-  const data = await readForm(request, MAX_BODY);
-  if (data === "too-large") return json({ error: "That's too large to send. Use a photo under 10 MB." }, 413);
+  const photos = form.definition.fields.filter((f) => f.type === "photo").length;
+  const data = await readForm(request, maxBody(photos));
+  if (data === "too-large") return json({ error: photos ? "That's too large to send. Use a photo under 10 MB." : "That's too large to send." }, 413);
   if (data === "unreadable") return json({ error: "The form couldn't be read. Reload the page and try again." }, 400);
 
   // The hidden field people never see or fill: a bot. Thanked, and nothing kept.
@@ -49,8 +56,6 @@ export async function POST(request: Request, ctx: RouteContext<"/api/forms/[slug
   if (stamp === "fast") return json({ error: "That was quick! Check your answers, then press Send again." }, 425);
   if (stamp === "bad") return json({ error: "This page is out of date. Reload it and send the form again." }, 409);
   if (stamp === "stale") return json({ error: "This page was open for a long time. Reload it and send the form again." }, 409);
-
-  if (limited && !(await allowTry(db, clientAddress(request.headers), key))) return tooMany();
 
   let link: { personId: string; nonce: string } | undefined;
   if (form.kind === "welcome") {

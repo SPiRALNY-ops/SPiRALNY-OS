@@ -5,7 +5,8 @@
  *  2. it isn't too late (an automated reminder past its time is dropped, never sent late);
  *  3. they haven't opted out of this channel;
  *  4. they're still on the board (removed people get nothing);
- *  5. texts wait for quiet hours to end, or are skipped, or go now if a person chose that;
+ *  5. texts wait for quiet hours to end where they are (their number's time zone, else Spiral NY's),
+ *     or are skipped, or go now if a person chose that;
  *  6. email stays under the daily cap for the info@ mailbox;
  *  7. last, the channel's mode: switched off ("outbox") or test-only ("allowlist") holds it.
  * Mode comes last on purpose: in outbox mode a message is still deferred, skipped or canceled
@@ -13,6 +14,7 @@
  */
 import { addDaysTo, wallTime, zonedInstant } from "@/lib/time";
 import { SUPPRESSION_LABELS, type Channel, type Purpose, type QuietPolicy, type SendMode, type SuppressionReason } from "./types";
+import { theirZones } from "./phone-zones";
 
 export type GateInput = {
   channel: Channel;
@@ -26,6 +28,7 @@ export type GateInput = {
   personRemoved: boolean;
   quietPolicy: QuietPolicy;
   quietHours: { start: number; end: number };
+  /** Spiral NY's time zone: quiet hours use it when the number doesn't say where they are. */
   timeZone: string;
   now: Date;
   maxLateAt: Date | null;
@@ -45,12 +48,27 @@ export type GateDecision =
 /** Minutes an email waits when the mailbox has reached its daily cap. */
 export const CAP_RETRY_MINUTES = 10;
 
-/** When quiet hours end next (the start of the sending window), or null when it's open now. */
-export function quietUntil(now: Date, quiet: { start: number; end: number }, timeZone: string): Date | null {
-  const w = wallTime(timeZone, now);
-  if (w.hour >= quiet.start && w.hour < quiet.end) return null;
-  const day = w.hour < quiet.start ? w.day : addDaysTo(w.day, 1);
-  return zonedInstant(day, quiet.start, 0, timeZone);
+/**
+ * When quiet hours end next (the start of the sending window), or null when it's open now. With
+ * several zones (a number whose area code spans two), the window is open only when it's open in
+ * each, so it opens at one of their starts. Zones too far apart to share a window use the first.
+ */
+export function quietUntil(now: Date, quiet: { start: number; end: number }, timeZones: string | readonly string[]): Date | null {
+  const zones = typeof timeZones === "string" ? [timeZones] : timeZones;
+  if (!zones.length) return null;
+  const openIn = (z: string, t: Date) => {
+    const h = wallTime(z, t).hour;
+    return h >= quiet.start && h < quiet.end;
+  };
+  const openAt = (t: Date, among: readonly string[]) => among.every((z) => openIn(z, t));
+  if (openAt(now, zones)) return null;
+  const next = (among: readonly string[]) =>
+    among
+      .flatMap((z) => [0, 1, 2].map((d) => zonedInstant(addDaysTo(wallTime(z, now).day, d), quiet.start, 0, z)))
+      .filter((t) => t > now)
+      .sort((a, b) => a.getTime() - b.getTime())
+      .find((t) => openAt(t, among));
+  return next(zones) ?? next(zones.slice(0, 1)) ?? null;
 }
 
 export function decide(m: GateInput): GateDecision {
@@ -63,7 +81,7 @@ export function decide(m: GateInput): GateDecision {
   if (m.personRemoved) return { action: "cancel", code: "removed", reason: "They were removed from Leads." };
 
   if (m.channel === "sms" && m.quietPolicy !== "ignore" && m.purpose !== "alert") {
-    const until = quietUntil(m.now, m.quietHours, m.timeZone);
+    const until = quietUntil(m.now, m.quietHours, theirZones(m.to, m.timeZone));
     if (until) {
       if (m.quietPolicy === "skip") return { action: "cancel", code: "quiet_hours", reason: "It was quiet hours for them, so it was skipped." };
       if (m.maxLateAt && until > m.maxLateAt) return { action: "cancel", code: "too_late", reason: "Quiet hours would have made it late, so it wasn't sent." };

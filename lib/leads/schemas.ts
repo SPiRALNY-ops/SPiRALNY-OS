@@ -131,4 +131,5 @@ const ids = z.array(z.uuid()).min(1, "Choose some leads first.").max(500, "At mo
 export const BulkMove = z.object({ items: z.array(z.object({ id: z.uuid(), from: z.enum(STAGE_KEYS), to: z.enum(STAGE_KEYS) })).min(1).max(500) });
 export const BulkAssign = z.object({ ids, userId: z.uuid().nullable() });
 export const BulkTag = z.object({ ids, name: z.string().trim().min(1, "Name the tag.").max(60), sure: z.boolean().optional() });
+export const BulkUntag = z.object({ ids, name: z.string().trim().min(1, "Name the tag.").max(60) });
 export const BulkIds = z.object({ ids });

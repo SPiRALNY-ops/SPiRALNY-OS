@@ -436,7 +436,8 @@ function FieldEditor({ field: f, onChange }: { field: Field; onChange: (patch: P
   const id = `edit-${f.key}`;
   const targets = FIELD_TARGETS.filter((t) => f.type !== "password" && targetFits(f.type, t.key));
   return (
-    <div className="mt-3 flex flex-col gap-3 rounded-xl bg-muted/60 p-3">
+    // The open question's settings, set off by a hairline and an indent (never a box inside the panel).
+    <div className="mt-3 flex flex-col gap-3 border-l-2 border-border pl-4">
       <Text id={`${id}-label`} label={f.type === "sms_consent" ? "Consent wording" : "Question"} value={f.label} onChange={(v) => onChange({ label: v })} max={300} long={f.type === "sms_consent" || f.label.length > 60} />
       {f.type === "sms_consent" && <p className={hint}>Twilio asks that it names SPiRALNY, says what you&apos;ll text, and includes “Reply STOP to unsubscribe” and “HELP for help”.</p>}
       <Text id={`${id}-help`} label="A hint under it" value={f.help ?? ""} onChange={(v) => onChange({ help: v || undefined })} max={300} optional />

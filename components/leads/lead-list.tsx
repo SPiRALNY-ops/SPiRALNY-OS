@@ -22,6 +22,7 @@ function sortFigure(card: LeadCard, sort: LeadsView["sort"]): string {
   if (sort === "contact") return card.lastContactedLabel ? `Contacted ${card.lastContactedLabel}` : "Never contacted";
   if (sort === "moved") return card.stageKnown ? `Moved ${card.stageChangedLabel}` : "From HighLevel";
   if (sort === "name") return card.lastMessage?.when ?? card.firstSeenLabel;
+  if (sort === "due") return card.nextTask?.dueOn ? card.nextTask.label : "No task due";
   return card.firstSeenLabel;
 }
 
@@ -40,7 +41,8 @@ export function LeadList({ data, view, stageCounts, team }: { data: ListData; vi
     assigned: data.rows.some((r) => r.assigned),
   };
   return (
-    <section aria-labelledby="list-title" className="flex flex-col gap-3">
+    // While leads are chosen, room under the last row and "Show more", so the floating bar never covers them.
+    <section aria-labelledby="list-title" className="flex flex-col gap-3 has-[[data-bulk-bar]]:pb-28 sm:has-[[data-bulk-bar]]:pb-20">
       <h2 id="list-title" className="sr-only">
         {data.total === 0 ? "No leads match" : `${data.total} ${data.total === 1 ? "lead" : "leads"}`}
         {view.filters.stage ? ` in ${stageLabel(view.filters.stage)}` : ""}, {sortLabel}

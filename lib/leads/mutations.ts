@@ -14,7 +14,7 @@ import { stageLabel, type ActionResult, type ContactChannel, type ContactOutcome
 type Tx = Pick<Db, "query">;
 
 const ON_BOARD = "removed_at is null and origin <> 'lead_sheet'";
-const NOT_ON_BOARD: ActionResult = { ok: false, error: "This lead isn't on the board any more. Refresh to see the latest." };
+const NOT_ON_BOARD = { ok: false as const, error: "This lead isn't on the board any more. Refresh to see the latest." };
 
 async function event(tx: Tx, personId: string, actorId: string | null, kind: string, data: Record<string, unknown> = {}) {
   await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, $2, $3, $4::jsonb)", [
@@ -289,6 +289,9 @@ export async function editTask(
 
 async function taskChange(db: Db, actorId: string, taskId: string, sql: string, kind: string): Promise<ActionResult> {
   return db.transaction(async (tx) => {
+    // A lead taken off the board keeps its tasks as they were, like everything else on it.
+    const [owner] = await tx.query<{ person_id: string }>("select person_id from spiral.lead_tasks where id = $1", [taskId]);
+    if (owner && !(await onBoard(tx, owner.person_id))) return NOT_ON_BOARD;
     const [task] = await tx.query<{ person_id: string; title: string }>(sql, [taskId, actorId]);
     // Already done / already reopened / already deleted by someone else: nothing to do.
     if (task) await event(tx, task.person_id, actorId, kind, { taskId, title: task.title });
@@ -323,7 +326,8 @@ export const deleteTask = (db: Db, actorId: string, input: { taskId: string }) =
     "task_deleted",
   );
 
-export async function assign(db: Db, actorId: string, input: { id: string; userId: string | null }): Promise<ActionResult> {
+/** `changed` is false when the lead already had that assignee (a teammate got there first). */
+export async function assign(db: Db, actorId: string, input: { id: string; userId: string | null }): Promise<ActionResult<{ changed: boolean }>> {
   return db.transaction(async (tx) => {
     const toName = input.userId ? await memberName(tx, input.userId) : null;
     if (input.userId && !toName) return { ok: false, error: "That teammate can't be found." };
@@ -332,9 +336,9 @@ export async function assign(db: Db, actorId: string, input: { id: string; userI
         where id = $1 and ${ON_BOARD} and assigned_to is distinct from $2::uuid returning id`,
       [input.id, input.userId],
     );
-    if (!rows.length) return (await onBoard(tx, input.id)) ? { ok: true } : NOT_ON_BOARD;
+    if (!rows.length) return (await onBoard(tx, input.id)) ? { ok: true, changed: false } : NOT_ON_BOARD;
     await event(tx, input.id, actorId, "assigned", { to: input.userId, toName });
-    return { ok: true };
+    return { ok: true, changed: true };
   });
 }
 

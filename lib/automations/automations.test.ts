@@ -145,6 +145,9 @@ describe("what a lead receives", () => {
     expect(html).toContain('<a href="https://os.spiralny.com/f/welcome" style="display:inline-block;background:#252526');
     expect(html).toContain('<a href="https://spiralny.com/guide" style="color:#252526">our guide</a>');
     expect(html).not.toContain("[our guide]");
+    // The words either side of a link keep their spaces.
+    expect(html).toContain('Read <a href="https://spiralny.com/guide" style="color:#252526">our guide</a> or email <a href="mailto:support@spiralny.com"');
+    expect(bodyToHtml("Manhattan. [Save your seat](https://spiralny.com/e) today")).toContain('Manhattan. <a href="https://spiralny.com/e" style="color:#252526">Save your seat</a> today');
     expect(bodyToText(body)).toBe("Hi there\n\nCreate Your Account: https://os.spiralny.com/f/welcome\n\nRead our guide: https://spiralny.com/guide or email support.");
     expect(bodyToHtml("<script>x</script>")).not.toContain("<script>");
     const email = composeEmail({ subject: "Welcome, {{first_name}}", body }, lead, {}, { unsubscribeUrl: "https://os.spiralny.com/u/t", companyAddress: "575 Fifth Ave, New York, NY 10017", logoUrl: null });

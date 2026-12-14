@@ -22,6 +22,8 @@ import { applyZapierContact, readZapierContact } from "@/lib/cutover/zapier";
 import { readCutover, updateCutover } from "@/lib/cutover/status";
 import { allowTry } from "@/lib/forms/security";
 import { startRun } from "@/lib/highlevel/run";
+import { processNewsletters, type NewsletterDeps } from "@/lib/newsletters/engine";
+import { createNewsletter, newsletterById, saveNewsletter, scheduleNewsletter } from "@/lib/newsletters/store";
 import type { Storage } from "@/lib/storage";
 import { receiveSms } from "./inbound";
 import { dispatch, queueMessage, type DispatchDeps } from "./outbox";
@@ -190,5 +192,43 @@ describe.skipIf(!safe)("on a real Postgres", () => {
     const now = new Date();
     const results = await Promise.all(Array.from({ length: 20 }, (_, i) => allowTry([a, b, c][i % 3], "203.0.113.50", key, now)));
     expect(results.filter(Boolean).length).toBeLessThanOrEqual(5);
+  });
+
+  it("three servers sending one newsletter at once email each person once, 10 a minute", async () => {
+    await writeSettings(a, null, { ...DEFAULT_SETTINGS, modes: { email: "live", sms: "live" }, companyAddress: "123 Main St, New York, NY" });
+    for (let i = 0; i < 25; i++)
+      await a.query("insert into spiral.people (full_name, email, origin, stage) values ($1, $2, 'website', 'signed')", [`News ${i}`, `news${i}@x.com`]);
+    const c0 = await createNewsletter(a, "00000000-0000-4000-8000-000000000000", "Race");
+    if (!c0.ok) throw new Error(c0.error);
+    const saved = await saveNewsletter(a, "00000000-0000-4000-8000-000000000000", c0.id, (await newsletterById(a, c0.id))!.updatedAt, {
+      name: "Race",
+      subject: "Hello",
+      body: "Hi {{first_name|there}}",
+      audience: { stages: ["signed"], tags: [] },
+    });
+    if (!saved.ok) throw new Error(saved.error);
+    let now = new Date();
+    const r = await scheduleNewsletter(a, "00000000-0000-4000-8000-000000000000", c0.id, saved.updatedAt, now, now);
+    if (!r.ok) throw new Error(r.error);
+    const deps = (db: Db): NewsletterDeps => ({
+      db,
+      ceiling: { email: "live", sms: "live" },
+      appUrl: "https://os.spiralny.com",
+      encryptionKey: Buffer.alloc(32, 3),
+      mailFrom: "info@spiralny.com",
+      mailboxConnected: true,
+      now: () => now,
+    });
+    const queuedNow = async () => (await a.query<{ n: number }>("select count(*)::int as n from spiral.messages where newsletter_id = $1", [c0.id]))[0].n;
+    await Promise.all([a, b, c].map((db) => processNewsletters(deps(db))));
+    expect(await queuedNow()).toBe(10);
+    now = new Date(now.getTime() + 60_000);
+    await Promise.all([a, b, c].map((db) => processNewsletters(deps(db))));
+    expect(await queuedNow()).toBe(20);
+    now = new Date(now.getTime() + 60_000);
+    await Promise.all([a, b, c].map((db) => processNewsletters(deps(db))));
+    expect(await queuedNow()).toBe(25);
+    expect(await a.query("select count(distinct to_address)::int as n from spiral.messages where newsletter_id = $1", [c0.id])).toEqual([{ n: 25 }]);
+    expect((await newsletterById(a, c0.id))!.status).toBe("sent");
   });
 });

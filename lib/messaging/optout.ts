@@ -19,8 +19,8 @@ export type TokenInfo = { status: "invalid" } | { status: "ok" | "already"; mask
 async function messageFor(db: Pick<Db, "query">, token: string, key: Buffer) {
   const id = verifyUnsubscribeToken(token, key);
   if (!id) return null;
-  const [m] = await db.query<{ to_address: string; person_id: string | null }>(
-    "select to_address, person_id from spiral.messages where id = $1 and channel = 'email' and direction = 'out'",
+  const [m] = await db.query<{ id: string; to_address: string; person_id: string | null }>(
+    "select id, to_address, person_id from spiral.messages where id = $1 and channel = 'email' and direction = 'out'",
     [id],
   );
   return m ?? null;
@@ -37,7 +37,7 @@ export async function unsubscribe(db: Db, token: string, key: Buffer): Promise<T
   return db.transaction(async (tx) => {
     const m = await messageFor(tx, token, key);
     if (!m) return { status: "invalid" } as const;
-    const added = await suppress(tx, { channel: "email", address: m.to_address, reason: "unsubscribed", detail: "Unsubscribe link", personId: m.person_id });
+    const added = await suppress(tx, { channel: "email", address: m.to_address, reason: "unsubscribed", detail: "Unsubscribe link", personId: m.person_id, messageId: m.id });
     return { status: added ? "ok" : "already", masked: maskEmail(m.to_address) } as const;
   });
 }

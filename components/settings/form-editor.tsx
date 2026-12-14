@@ -281,7 +281,7 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
       </div>
 
       {canEdit && (dirty || problems.length > 0) && (
-        <div className="sticky bottom-3 z-10 flex flex-col gap-2 rounded-2xl border bg-card p-3 shadow-lg sm:flex-row sm:items-center sm:justify-between sm:p-4">
+        <div data-change-bar className="sticky bottom-3 z-10 flex flex-col gap-2 rounded-2xl border bg-card p-3 shadow-lg sm:flex-row sm:items-center sm:justify-between sm:p-4">
           <p className="text-sm" role={problems.length ? "alert" : "status"}>
             {problems.length ? <span className="font-semibold text-bad">{problems[0]}</span> : "You have changes that aren't saved yet."}
           </p>

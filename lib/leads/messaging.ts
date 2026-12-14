@@ -68,6 +68,7 @@ type MessageRow = {
   call_seconds: number | null;
   call_result: CallResult | null;
   call_state: CallState | null;
+  newsletter: boolean;
 };
 
 function statusOf(m: MessageRow, now: Date, timeZone: string): { label: string; tone: StatusTone; note: string | null } {
@@ -116,7 +117,7 @@ export async function readConversation(db: Tx, personId: string, viewerId: strin
        select m.id, m.channel, m.direction, m.status, m.purpose, m.provider, m.from_name, m.subject, m.body_text,
               (m.body_html is not null) as has_html, m.sender_id, coalesce(pr.full_name, pr.email) as sender_name,
               m.send_after, m.created_at, m.sent_at, m.error, m.error_code, m.is_auto_reply, m.sent_outside, m.read_at, m.call_seconds, m.call_result, m.call_state,
-              ${SHOWN_AT} as shown_at
+              (m.newsletter_id is not null) as newsletter, ${SHOWN_AT} as shown_at
          from spiral.messages m left join spiral.profiles pr on pr.user_id = m.sender_id
         where m.person_id = $1 and m.purpose not in ('alert', 'test')
         order by ${SHOWN_AT} desc, m.id desc
@@ -154,7 +155,9 @@ export async function readConversation(db: Tx, personId: string, viewerId: strin
               ? automated
                 ? "HighLevel"
                 : (m.from_name ?? "Spiral NY")
-              : "Spiral OS";
+              : m.newsletter
+                ? "Newsletter"
+                : "Spiral OS";
     const text = m.direction === "in" && m.channel === "email" ? newPart(m.body_text ?? "") || (m.body_text ?? "") : (m.body_text ?? "");
     return {
       id: m.id,

@@ -93,6 +93,14 @@ export type ComposedEmail = { subject: string; text: string; html: string };
 const LINK = /\[([^\]\n]{1,120})\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g;
 const BUTTON_LINE = /^\s*\[([^\]\n]{1,120})\]\((https?:\/\/[^\s)]+)\)\s*$/;
 
+/** Words between links: their own links and escaping, keeping the space either side ("Manhattan. [Book]"). */
+function inline(words: string): string {
+  if (!words) return "";
+  if (!words.trim()) return " ";
+  const html = textToHtml(words).replace(/^<p[^>]*>|<\/p>$/g, "");
+  return `${/^\s/.test(words) ? " " : ""}${html}${/\s$/.test(words) ? " " : ""}`;
+}
+
 /**
  * An automation email's body as HTML: paragraphs on blank lines; a line that is only
  * [Button text](https://…) becomes a button (charcoal, like spiralny.com's own); [text](link) inside
@@ -115,11 +123,11 @@ export function bodyToHtml(body: string): string {
           let out = "";
           let last = 0;
           for (const m of line.matchAll(LINK)) {
-            out += textToHtml(line.slice(last, m.index)).replace(/^<p[^>]*>|<\/p>$/g, "");
+            out += inline(line.slice(last, m.index));
             out += `<a href="${escapeHtml(m[2])}" style="color:#252526">${escapeHtml(m[1])}</a>`;
             last = m.index! + m[0].length;
           }
-          return out + textToHtml(line.slice(last)).replace(/^<p[^>]*>|<\/p>$/g, "");
+          return out + inline(line.slice(last));
         })
         .join("<br>");
       return `<p style="margin:0 0 1em">${html}</p>`;

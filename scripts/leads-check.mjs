@@ -38,6 +38,11 @@
  *     undo, remove a step, the phone outline, every width, and archiving it.
  * 12. Switching over (only against localhost: it writes): the checklist's stages, ticking a step and
  *     unticking it, the date of HighLevel's last marketing email, and every width.
+ * 13. Newsletters (only against localhost: it writes; a test server never sends): a new one, what it
+ *     needs before it can go, its words with a field and a fallback, the live preview, who gets it
+ *     (the count follows the stages and a tag), Save, a test to yourself (kept, not sent), Schedule
+ *     for later (it waits: email is off), Unschedule, leaving with unsaved changes asks, Duplicate,
+ *     Delete (asking first), and every width.
  * And the browser saw no console errors, exceptions or failed requests. Exits 1 if anything fails.
  * PARTS=2 runs only some parts.
  */
@@ -47,7 +52,7 @@ import { launchChrome, sleep } from "./lib/chrome.mjs";
 const BASE = (process.env.BASE ?? "http://localhost:3000").replace(/\/$/, "");
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE);
 const WIDTHS = [360, 390, 768, 1024, 1280, 1440];
-const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7,8,9,10,11,12").split(",").map((s) => s.trim()));
+const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7,8,9,10,11,12,13").split(",").map((s) => s.trim()));
 const part = (n) => PARTS.has(String(n));
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -994,6 +999,135 @@ try {
     await p.colorScheme("light");
   } else if (part(12)) {
     console.log("SKIP  Switching over (it writes data): only runs against localhost");
+  }
+
+  // 13. Newsletters (writes, so only locally; a test server never sends).
+  if (part(13) && LOCAL) {
+    const nlName = `UI check news ${Date.now().toString(36)}`;
+    const nlRows = `[...document.querySelectorAll('main a[href^="/settings/newsletters/"]')]`;
+    const deleteOpen = async () => {
+      await click("main button", "More for this newsletter");
+      await click('[role="menuitem"]', "Delete");
+      await click('[role="dialog"] button', "Delete it");
+      await p.waitFor(`location.pathname === "/settings/newsletters"`, 15000);
+    };
+    await p.viewport(1440, 900);
+    // A newsletter needs Spiral NY's postal address: a stand-in while this runs, if there's none.
+    const setAddress = async (value) => {
+      await open("/settings/sending");
+      await p.eval(`(() => { const el = document.querySelector("#company-address"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, ${JSON.stringify(value)}); el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      await click("button", "Save changes");
+      await waitText("Saved");
+    };
+    await open("/settings/sending");
+    const hadAddress = await p.eval(`!!document.querySelector("#company-address")?.value.trim()`);
+    if (!hadAddress) await setAddress("UI check, 1 Test St, New York, NY 10001");
+    await open("/settings/newsletters");
+    check("Settings lists Newsletters under Messages", await p.eval(`!!document.querySelector('a[href="/settings/newsletters"][aria-current="page"]')`));
+    // Drafts left by an earlier run that was cut short.
+    for (const href of await p.eval(`${nlRows}.filter((a) => a.innerText.includes("UI check news")).map((a) => a.getAttribute("href"))`)) {
+      await open(href);
+      if (await p.eval(`document.querySelector("main")?.innerText.includes("Draft")`)) await deleteOpen();
+    }
+    await open("/settings/newsletters");
+    await click("main button", "New newsletter");
+    await type("#new-n-name", nlName);
+    await click("form[aria-label='New newsletter'] button", "Create and open");
+    check(
+      "New newsletter opens it as a draft",
+      await p.waitFor(`/^\\/settings\\/newsletters\\/[0-9a-f-]{36}$/.test(location.pathname) && document.querySelector("main h1")?.innerText === ${JSON.stringify(nlName)}`, 20000),
+    );
+    const nlPath = await p.eval("location.pathname");
+    await p.waitFor(READY, 30000);
+    check("a new draft says what it needs before it can go", await waitText("Before it can go: Write a subject."));
+    await type("#nl-body", "Hi {{first_name|there}}, we have news. Read it at https://spiralny.com/");
+    await type("#nl-subject", "News for {{first_name}}");
+    check("a name field with no fallback is caught", await waitText("a fallback"));
+    await type("#nl-subject", "News for {{first_name|there}}");
+    check("the change bar says it isn't saved", await waitText("You have changes that aren't saved."));
+    check(
+      "the preview shows the email as people get it, the field as a blank",
+      await p.waitFor(`(() => { const b = document.querySelector('iframe[title="The newsletter as people get it"]')?.contentDocument?.body?.innerText ?? ""; return b.includes("we have news") && b.includes("first name") && b.includes("Unsubscribe"); })()`, 8000),
+    );
+    const people = `Number((document.querySelector("main").innerText.match(/([\\d,]+) (?:people|person) would get it/) || [])[1]?.replace(/,/g, "") ?? NaN)`;
+    await p.waitFor(`!Number.isNaN(${people})`, 8000);
+    const everyone = await p.eval(people);
+    await click("main label", "Signed");
+    check("the count of who gets it follows the stages", await p.waitFor(`${people} !== ${everyone} && !document.querySelector('[aria-label="Counting"]')`, 10000), `was ${everyone}`);
+    await click("main label", "Signed");
+    await p.waitFor(`${people} === ${everyone}`, 10000);
+    if (await p.eval(`!!${find("main button", "Add a tag")}`)) {
+      await click("main button", "Add a tag");
+      const tagName = await p.eval(`document.querySelector("[data-slot=popover-content] ul button span")?.innerText ?? null`);
+      if (tagName) {
+        await click("[data-slot=popover-content] ul button", tagName);
+        check("a tag narrows who gets it", await p.waitFor(`!!${find("main button", "Take off " + tagName)} && ${people} <= ${everyone}`, 10000));
+        await click("main button", `Take off ${tagName}`);
+      } else await p.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape" });
+    }
+    await click('[aria-label="Changes"] button', "Save draft");
+    check("Save draft keeps it", await waitText("Draft saved"));
+    await click("main button", "Send a test to me");
+    check("a test to yourself is kept, not sent, on a test server", await waitText("Test kept, not sent", 20000));
+
+    // Leaving with a change asks first; Stay keeps it.
+    await type("#nl-name", `${nlName} changed`);
+    await click("main a", "Newsletters");
+    check("leaving with unsaved changes asks first", await waitText("Leave without saving?"));
+    await click('[role="dialog"] button', "Stay");
+    check(
+      "Stay keeps the page and the change",
+      await p.waitFor(`!document.querySelector('[role="dialog"]') && location.pathname === ${JSON.stringify(nlPath)} && document.querySelector("#nl-name").value.endsWith("changed")`, 5000),
+    );
+    await click('[aria-label="Changes"] button', "Undo changes");
+    check("Undo changes puts the name back", await p.waitFor(`document.querySelector("#nl-name").value === ${JSON.stringify(nlName)} && !document.querySelector('[aria-label="Changes"]')`, 5000));
+
+    await click("main button", "Schedule…");
+    check("Schedule says how many and how long", await p.waitFor(`/Send “UI check news/.test(document.querySelector('[role="dialog"]')?.innerText ?? "") && /To [\\d,]+ (people|person) from/.test(document.querySelector('[role="dialog"]').innerText)`, 8000));
+    await click('[role="dialog"] [role="radio"]', "Later");
+    await p.waitFor(`!!document.querySelector("#nl-day")?.value && !!document.querySelector("#nl-time")?.value`, 5000);
+    await click('[role="dialog"] button[type=submit]', "Schedule it");
+    check(
+      "scheduled for later, it says when and that it waits while email is off",
+      await p.waitFor(`(() => { const t = document.querySelector("main").innerText; return t.includes("Scheduled") && t.includes("Goes out") && t.includes("It will wait: email is switched off."); })()`, 15000),
+    );
+    await click("main button", "Unschedule");
+    check("Unschedule makes it a draft again", await waitText("Back to a draft"));
+    await p.waitFor(`!!${find("main button", "Schedule…")}`, 10000);
+
+    await click("main button", "More for this newsletter");
+    await click('[role="menuitem"]', "Duplicate as a new draft");
+    check(
+      "Duplicate makes a new draft with the same words",
+      await p.waitFor(`location.pathname !== ${JSON.stringify(nlPath)} && document.querySelector("main h1")?.innerText === ${JSON.stringify(`Copy of ${nlName}`)}`, 15000),
+      await p.eval(`location.pathname + " | " + document.querySelector("main h1")?.innerText`),
+    );
+    await p.waitFor(READY, 30000);
+    await deleteOpen();
+    check("Delete (asking first) takes the copy off the list", await p.eval(`!${nlRows}.some((a) => a.innerText.startsWith(${JSON.stringify(`Copy of ${nlName}`)}))`));
+    check("the list shows the draft with its subject", await p.eval(`${nlRows}.some((a) => a.innerText === ${JSON.stringify(nlName)}) && /News for\\s*first name/.test(document.querySelector("main").innerText)`));
+
+    for (const theme of ["light", "dark"]) {
+      await p.colorScheme(theme);
+      const failures = [];
+      for (const width of WIDTHS) {
+        await p.viewport(width);
+        for (const path of ["/settings/newsletters", nlPath]) {
+          await open(path);
+          const o = await p.eval(OVERFLOW);
+          if (o.sideways > 0 || o.bad.length) failures.push(`${width} ${path}: sideways ${o.sideways}px ${o.bad.join(",")}`);
+          if (await p.eval(BROKEN)) failures.push(`${width} ${path}: broken values`);
+        }
+      }
+      check(`${theme}: Newsletters at every width, no sideways scroll`, failures.length === 0, failures.join(" | "));
+    }
+    await p.colorScheme("light");
+    await p.viewport(1440, 900);
+    await open(nlPath);
+    await deleteOpen();
+    if (!hadAddress) await setAddress("");
+  } else if (part(13)) {
+    console.log("SKIP  Newsletters (it writes data): only runs against localhost");
   }
 
   // Cleanup: the test lead and the test template.

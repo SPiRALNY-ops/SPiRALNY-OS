@@ -88,8 +88,9 @@ don't build it until asked (user's call, 2026-12-03).
   only when folded). Phones: the same in a sheet, Find first. Unknown addresses: `app/not-found.tsx` and
   `app/(os)/not-found.tsx`; Leads (and a lead's page, with "Back to Leads"), Analytics, Settings and Onboarding have an `error.tsx`, and `app/(os)/error.tsx`,
   `app/error.tsx` and `app/global-error.tsx` catch the rest (`components/shell/went-wrong.tsx`). A page with unsaved
-  work (the builder) sets `setLeaveGuard` (`components/shell/leave-guard.ts`); what navigates in code (Find, Sign out)
-  goes through `leave()`, so it asks too.
+  work (the builder, a newsletter) uses `useUnsavedChanges(dirty)` + `LeaveDialog` (`components/shell/unsaved-changes.tsx`:
+  Back, links, reload and `setLeaveGuard` from `components/shell/leave-guard.ts`); what navigates in code (Find, Sign out)
+  goes through `leave()`, so it asks too. A sticky change bar carries `data-change-bar`, which lifts toasts above it.
 - Lists are rows on one surface, two lines tall at most; a row's own actions show quietly (muted icons), a chevron when
   the whole row opens something; only a card's or a value's extra (Move to…, the pencil) waits for hover (always shown
   on touch screens: `[@media(hover:hover)]:opacity-0` + `group-hover`). A switch that acts
@@ -255,8 +256,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   remote images off). Settings (`app/(os)/settings/(pages)/`, a route group with `layout.tsx` = the title and
   `SettingsNav` beside the page (a scrolling row on phones, scrolled so the link before the chosen one shows whole)):
   one page per area, each loading only its own data
-  (`settingsViewer()` in `components/settings/settings-page.tsx`): you, sending, templates, calls, automations,
-  forms, tags, fields, opt-outs, highlevel, cutover. `/settings` opens Sending for Marcel/OpsLabs and You for the
+  (`settingsViewer()` in `components/settings/settings-page.tsx`): you, sending, templates, newsletters, calls,
+  automations, forms, tags, fields, opt-outs, highlevel, cutover. `/settings` opens Sending for Marcel/OpsLabs and You for the
   team; old `/settings#automations`-style links go to their page (`OLD_HASHES`). Sending's Off/Test/On and Pause save
   at once on their own (`setSendingMode`, `setSendingPaused`; On asks first), the rest with Save (`saveSending`
   never touches the switches, so a page opened before someone paused can't un-pause). Every automated email carries the
@@ -489,6 +490,27 @@ With Cache Components: anything that reads cookies, search params or the databas
   row lock (`updateCutover`), so two people ticking at once both keep theirs; each step reads in plain words, its
   technical how behind a "?" (`Item.tech`). A Zap never refills a state the team set or cleared by hand.
   Data: `0019_cutover.sql` (lead_notes source `zapier`).
+- Newsletters: one email to many leads, through the same outbox as everything else (Gmail as info@; no mail service
+  bought). `lib/newsletters/`: `rules.ts` (client-safe: limits, the audience and draft schemas, `wordsProblems` in words:
+  no "my_" fields, since it comes from Spiral NY, and a name, phone or plan field needs a fallback, words or ""), `store.ts`
+  (who gets it: people on the board (not removed, not lead_sheet-only) in the chosen stages, with any of the chosen tags,
+  an email, not opted out, one per address (the oldest record); counted live while editing, snapshotted into
+  `newsletter_recipients` when it starts; drafts save only over the version they opened (`base`); scheduling, Cancel,
+  Stop (cancels what's queued, nobody else gets it), Duplicate, Delete (only one that never started); figures per
+  newsletter: got it, still going, not delivered, not sent, replied (an inbound email whose In-Reply-To/References names
+  it), unsubscribed (`suppressions.message_id`)), `engine.ts` (`processNewsletters`, `/api/cron/newsletters` every minute
+  from the scheduler: under one advisory lock, at most `PER_MINUTE` = 10 a minute and never into the last `RESERVE` = 300
+  of the daily email cap (kept for conversations and automations); each person re-checked (opted out, removed, email
+  changed) just before their email is queued as marketing with List-Unsubscribe and the postal address, so it never
+  counts as contact or answers the reply chip; it waits while sending is paused or email isn't On (`whyWaiting`, said on
+  the page), is "Not sent" if it can't start within 24 hours of its time, and what's left after 72 hours is skipped "too
+  late"; the audience is capped at what 72 hours can carry, `maxAudience`), `words.ts` (status lines), `compose.ts`.
+  UI: Settings → Newsletters (`newsletters-section.tsx`: Going out, Drafts, Sent; subjects show fields as labelled blanks,
+  `SubjectWords`), `/settings/newsletters/<id>` outside the group, full width (`newsletter-editor.tsx`: the words, who gets
+  it with live counts and the pace, a live preview, "Send a test to me" (to your own email, purpose test), Schedule…
+  (now or a New York day and time; Marcel/OpsLabs only, as are Cancel and Stop; anyone on the team drafts), the change
+  bar, and after it starts: how it went and who it went to). A lead's conversation shows it as "Newsletter".
+  Data: `0030_newsletters.sql` (newsletters, newsletter_recipients, messages.newsletter_id, suppressions.message_id).
 - Speed: every page answers in well under half a second on the embedded database in dev; typing in the builder, form
   editor and composer paints within two frames. Keep it so: indexes for anything a list or tick filters on
   (`0018_speed.sql`), memoized cards where one change would redraw many (`flow.tsx` StepCard with stable handlers),
@@ -532,7 +554,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   connect. `scheduler.ts` (started by `instrumentation.ts` in production) asks `/api/cron/sync?when=due`
   every 10 minutes (once a day after 6 am New York), asks `?only=forms` every minute (`checkForms`: new form
   emails only, shares the lease, logs a run only when it stored something, so empty checks never clear the
-  Analytics cache), asks `/api/cron/automations` every 30 seconds, and warms the cache on start; `self.ts` calls the server's own `/api/cron/*` routes,
+  Analytics cache), asks `/api/cron/automations` every 30 seconds (and onboarding, calendar,
+  calls and newsletters every minute), and warms the cache on start; `self.ts` calls the server's own `/api/cron/*` routes,
   because cached work must run inside a request.
 - Speed: `lib/analytics/index.ts` caches views with `"use cache"`, keyed by range + New York day + data
   version (newest *finished* `sync_runs` time; running steps never clear the cache): `cachedView` per range,

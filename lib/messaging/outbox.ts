@@ -48,6 +48,7 @@ export type QueueInput = {
   references?: string | null;
   automationRunId?: string | null;
   automationStep?: string | null;
+  newsletterId?: string | null;
   /** Set when the id must be known before queueing (an unsubscribe link inside the body). */
   id?: string;
 };
@@ -62,9 +63,9 @@ export async function queueMessage(tx: Tx, m: QueueInput): Promise<string> {
     `insert into spiral.messages
        (id, person_id, channel, direction, status, purpose, from_address, to_address, from_name, subject, body_text, body_html,
         snippet, thread_key, rfc_message_id, in_reply_to, references_header, sender_id, automation_run_id, automation_step,
-        template_id, quiet_hours, send_after, max_late_at)
+        template_id, quiet_hours, send_after, max_late_at, newsletter_id)
      values ($1, $2, $3, 'out', 'queued', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-             coalesce($21::timestamptz, now()), $22::timestamptz)`,
+             coalesce($21::timestamptz, now()), $22::timestamptz, $23)`,
     [
       id,
       m.personId,
@@ -88,6 +89,7 @@ export async function queueMessage(tx: Tx, m: QueueInput): Promise<string> {
       m.quietHours ?? "defer",
       m.sendAfter?.toISOString() ?? null,
       m.maxLateAt?.toISOString() ?? null,
+      m.newsletterId ?? null,
     ],
   );
   return id;
@@ -307,14 +309,24 @@ export async function countAsContact(tx: Tx, row: Pick<Row, "person_id" | "sende
  */
 export async function suppress(
   tx: Tx,
-  s: { channel: "email" | "sms" | "call"; address: string; reason: string; detail?: string | null; actorId?: string | null; personId?: string | null },
+  s: {
+    channel: "email" | "sms" | "call";
+    address: string;
+    reason: string;
+    detail?: string | null;
+    actorId?: string | null;
+    personId?: string | null;
+    /** The message the opt-out came from (an unsubscribe link), so a newsletter can count its own. */
+    messageId?: string | null;
+  },
 ): Promise<boolean> {
   const rows = await tx.query(
-    `insert into spiral.suppressions (channel, address, reason, detail, created_by) values ($1, $2, $3, $4, $5)
-     on conflict (channel, address) do update set reason = excluded.reason, detail = excluded.detail, created_by = excluded.created_by
+    `insert into spiral.suppressions (channel, address, reason, detail, created_by, message_id) values ($1, $2, $3, $4, $5, $6)
+     on conflict (channel, address) do update
+       set reason = excluded.reason, detail = excluded.detail, created_by = excluded.created_by, message_id = excluded.message_id
        where spiral.suppressions.reason = 'imported' and excluded.reason <> 'imported'
      returning address`,
-    [s.channel, s.address, s.reason, s.detail ?? null, s.actorId ?? null],
+    [s.channel, s.address, s.reason, s.detail ?? null, s.actorId ?? null, s.messageId ?? null],
   );
   if (rows.length && s.personId) {
     // Stops automations that stop on an opt-out (an imported opt-out never starts one).

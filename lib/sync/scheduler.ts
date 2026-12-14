@@ -26,7 +26,8 @@ const ONBOARDING_EVERY_MS = 60 * 1000;
  *    takes their due steps (what they send goes through the outbox above);
  *  - every minute ask /api/cron/onboarding (approved agents' accounts), /api/cron/calendar
  *    (Marcel's calendar: new, moved and canceled meetings) and /api/cron/calls (recordings to keep,
- *    calls Twilio never finished telling us about).
+ *    calls Twilio never finished telling us about) and /api/cron/newsletters (the next few people
+ *    a newsletter goes to, handed to the outbox above).
  * Asking repeatedly (instead of firing at one fixed minute) means a restart or
  * deploy at the wrong moment never skips a day.
  */
@@ -111,7 +112,7 @@ export function startScheduler(): void {
     onboardingBusy = true;
     // Each on its own: one failing never skips the others. Tried again in a minute; the routes log
     // real failures themselves.
-    for (const path of ["/api/cron/onboarding", "/api/cron/calendar", "/api/cron/calls"] as const)
+    for (const path of ["/api/cron/onboarding", "/api/cron/calendar", "/api/cron/calls", "/api/cron/newsletters"] as const)
       await callSelf(path, 120_000).catch(() => undefined);
     onboardingBusy = false;
   };

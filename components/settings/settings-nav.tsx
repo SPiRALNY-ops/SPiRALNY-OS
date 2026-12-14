@@ -14,6 +14,7 @@ export const SETTINGS_GROUPS: { title: string | null; items: Item[] }[] = [
     items: [
       { href: "/settings/sending", label: "Sending" },
       { href: "/settings/templates", label: "Templates" },
+      { href: "/settings/newsletters", label: "Newsletters" },
       { href: "/settings/calls", label: "Calls" },
     ],
   },
@@ -46,6 +47,7 @@ const OLD_HASHES: Record<string, string> = {
   sending: "/settings/sending",
   me: "/settings/you",
   templates: "/settings/templates",
+  newsletters: "/settings/newsletters",
   calls: "/settings/calls",
   automations: "/settings/automations",
   forms: "/settings/forms",

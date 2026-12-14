@@ -247,6 +247,12 @@
     }
   }
 
+  /* A change bar pinned to the bottom (a newsletter, a form) keeps its buttons clear of toasts. */
+  body:has([data-change-bar]) [data-sonner-toaster][data-y-position="bottom"] {
+    --offset-bottom: 6.5rem !important;
+    --mobile-offset-bottom: 9rem !important;
+  }
+
   /* A sideways-scrolling row fades at the edge that hides more (see useEdgeFade). */
   .fade-r {
     mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);

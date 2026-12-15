@@ -99,13 +99,22 @@ const NOT_INTERESTED = [
 
 // ---- A new agent's agreement and W-9 (asked for by Spiral NY, 2026-12-15) ----------------------
 
-/** Each plan's documents: one PDF each, as Spiral NY sent them (uploaded in the automation's Details, Files). */
+/**
+ * Each plan's documents: one PDF each, as Spiral NY sent them (uploaded in the automation's Details, Files).
+ * `tag` is the welcome tag that means that plan, for someone tagged with no plan on file.
+ */
 const AGENT_DOCUMENTS = [
-  { id: "park", plan: "Park Your License", file: "SPiRALNY Park Your License agreement and W-9", docs: ["Your Park Your License agreement", "Form W-9"] },
-  { id: "referral", plan: "Referral", file: "SPiRALNY Referral Agent agreement and W-9", docs: ["Your Referral Agent agreement", "Form W-9"] },
+  { id: "park", plan: "Park Your License", tag: "park license", file: "SPiRALNY Park Your License agreement and W-9", docs: ["Your Park Your License agreement", "Form W-9"] },
+  { id: "referral", plan: "Referral", tag: "referral agent", file: "SPiRALNY Referral Agent agreement and W-9", docs: ["Your Referral Agent agreement", "Form W-9"] },
   // The 100% and 90% plans, and anyone whose plan isn't known (as the welcome email does).
-  { id: "ica", plan: null, file: "SPiRALNY Independent Contractor Agreement, W-9 and onboarding form", docs: ["Your Independent Contractor Agreement", "Form W-9", "The onboarding form"] },
+  { id: "ica", plan: null, tag: null, file: "SPiRALNY Independent Contractor Agreement, W-9 and onboarding form", docs: ["Your Independent Contractor Agreement", "Form W-9", "The onboarding form"] },
 ] as const;
+/**
+ * Who else gets them (Spiral NY, 2026-12-16: "agents who sign up on the website and agents who got tagged
+ * with the Welcome email"): the tags HighLevel's “Welcome New Agent & PL&R Tag” workflow starts on, in
+ * HighLevel's spelling (any spelling matches). Not "spiralny agent": that tag sends no welcome.
+ */
+export const WELCOME_TAGS = ["welcome new agent", "welcome new agent no licence", "referral agent", "park license", "successful licensing asociation"];
 export const DOCUMENTS_RECEIVED = "Documents received";
 const DOCS_SIGN_OFF = "Warmest regards,\nSPiRALNY";
 const docWords = (docs: readonly string[]) => (docs.length > 2 ? "agreement, W-9 and onboarding form" : "agreement and W-9");
@@ -142,16 +151,21 @@ const DOCUMENT_EMAILS = {
   }),
 };
 
-/** One round of the documents email, its words and files chosen by plan (Park Your License, Referral, else the agreement for 100% and 90%). */
+/**
+ * One round of the documents email, its words and files chosen by plan (Park Your License, Referral, else
+ * the agreement for 100% and 90%), or by the welcome tag that started it ("park license", "referral agent"),
+ * since someone tagged by hand may have no plan on file. Only the tag that started it counts, never an old one.
+ */
 function documentsByPlan(round: keyof typeof DOCUMENT_EMAILS, maxLateMinutes: number) {
   const [park, referral, ica] = AGENT_DOCUMENTS;
   const email = (d: (typeof AGENT_DOCUMENTS)[number]) => ({ id: `${round}_${d.id}`, type: "email" as const, ...DOCUMENT_EMAILS[round](d), maxLateMinutes, attachments: [d.id] });
+  const isPlan = (d: typeof park | typeof referral) => ({ any: [{ planIs: [d.plan] }, { contextIs: { key: "tag", equals: d.tag } }] });
   return {
     id: `${round}_by_plan`,
     type: "if" as const,
-    when: { planIs: [park.plan] },
+    when: isPlan(park),
     then: [email(park)],
-    else: [{ id: `${round}_is_referral`, type: "if" as const, when: { planIs: [referral.plan] }, then: [email(referral)], else: [email(ica)] }],
+    else: [{ id: `${round}_is_referral`, type: "if" as const, when: isPlan(referral), then: [email(referral)], else: [email(ica)] }],
   };
 }
 
@@ -188,9 +202,11 @@ const SPECS: AutomationSpec[] = [
     key: "agent_documents",
     name: "Agreement and W-9 after a sign-up",
     description:
-      "15 minutes after someone finishes a sign-up form, they get their plan's agreement and W-9 as PDFs from info@, with reminders at 3 and 7 days and a task for the team at 10 days. It's done the moment the team adds the tag “Documents received” to them. Upload the three PDFs in Details, Files before switching it on.",
+      "15 minutes after someone finishes a sign-up form, or is given a welcome tag (welcome new agent, welcome new agent no licence, referral agent, park license or successful licensing association), they get their plan's agreement and W-9 as PDFs from info@, once, with reminders at 3 and 7 days and a task for the team at 10 days. It's done the moment the team adds the tag “Documents received” to them. Upload the three PDFs in Details, Files before switching it on.",
     definition: {
       trigger: { event: "form.submitted", match: { entryType: "complete", formKind: "signup" } },
+      // Or a welcome tag: added by the team, or by a Zap once they point here (an import never starts it).
+      also: [{ event: "tag.added", match: { tag: WELCOME_TAGS } }],
       // A reply doesn't stop it (it may be a question): the team marks the documents received.
       exits: ["removed", "opted_out"],
       // Tagging them ends it at once (and every step checks for it first), and "Who's been through it" says who.

@@ -163,7 +163,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   `bulkUntag`). Below `xl`
   the bar offers "Choose all N on this page", then all that match. Tags are
   picked with `TagPicker` (`components/leads/tag-picker.tsx`, on a lead and in bulk): each tag shows its count and the
-  automations it starts (`TagChoice.starts`, from `automationsByTag`, any-tag automations too); tagging many with one
+  automations it starts (`TagChoice.starts`, from `automationsByTag`, any-tag automations and other ways in too); tagging many with one
   that starts an automation that's On asks first, and the server asks too (`bulkTag` refuses without `sure`, naming
   them in `starts`). Search matches a whole number typed any way (`searchDigits`: "+1 (917) 555-0123").
   A lead's page (`components/leads/record/`, `loading.tsx` shows `RecordSkeleton` at once): `RecordLayout` = exactly
@@ -325,7 +325,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   `lib/storage` = file bytes (`.data/files` locally; production returns null until Supabase Storage is added, and
   copies wait). Never stored: "Create your Password" or any field/answer named like a password, PIN or SSN.
 - Automations (Leads v2 R3): `lib/automations/`. An automation is a zod-checked JSON definition (`definition.ts`:
-  trigger event + match + optional condition, exits, `oncePerPerson`, `subjectKey`, steps: email, text, alert, wait
+  trigger event + match + optional condition, `also` (up to 3 other ways it starts, each an event + match, `startsOf`; the
+  trigger's condition holds for all; never with a meeting), exits, `oncePerPerson`, `subjectKey`, steps: email, text, alert, wait
   (minutes/hours/days keep the New York clock across DST; `at` = a time of day), before_appointment (minutes, negative
   = after), if/else, tags, stage, task, end), compiled to a flat program; each run is pinned to its version. The 12 in
   `library.ts` (wording copied from what HighLevel sent, or Spiral NY's own ask; Marcel approves before any is On) are kept in step with the
@@ -412,9 +413,11 @@ With Cache Components: anything that reads cookies, search params or the databas
   and sent it twice when both the WPForms and Stripe Zaps tagged) → the Welcome form link → onboarding. "Successful
   licensing asociation" (a tag the team adds) → `licensing_association_welcome` (the card to Signed first, then the email). The six agent tags (`AGENT_TAGS`, confirmed by Spiral NY 2026-12-11) are spelled as HighLevel has them ("no licence", "asociation"); a tag matches however it's spelled (`lib/tag-key.ts` `tagKey`) in the import, tag triggers and the tag picker. Unfinished sign-up →
   `unfinished_signup` ("✅ You're Almost There!", linking back to `{{form_page}}`). Stripe itself is never connected.
-  The agreement and W-9 (Spiral NY's ask, 2026-12-15; plan sent to them for review): `agent_documents` (Sign-ups, Off):
-  15 minutes after a completed sign-up, their plan's PDF from info@ (Park Your License, Referral, else the Independent
-  Contractor Agreement, W-9 and onboarding form for 100%/90% and unknown plans), reminders with it again at 3 and 7 days
+  The agreement and W-9 (Spiral NY's ask, 2026-12-15; plan approved 2026-12-16): `agent_documents` (Sign-ups, Off):
+  15 minutes after a completed sign-up or a welcome tag (`WELCOME_TAGS`: the five HighLevel's welcome workflow starts on,
+  not "spiralny agent"; Spiral NY: "agents who got tagged with the Welcome email"), once per person, their plan's PDF from
+  info@ (Park Your License, Referral, else the Independent Contractor Agreement, W-9 and onboarding form for 100%/90% and
+  unknown plans; with no plan on file, the tag that started it, "park license" or "referral agent", never an old tag), reminders with it again at 3 and 7 days
   (10 AM), then a task for the lead's assignee at 10 days; its goal is the tag "Documents received" (adding it ends
   the run at once: "Sent the documents back"; ten days without it: "Nothing back after 10 days"; a reply doesn't stop
   it) and it stops if they opt out. The three PDFs are the client's (kept only in
@@ -491,7 +494,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   the value is the same text as before (`lib/tokens.ts` splits it), Enter is a line break, paste and copy are plain
   text with fields in their {{…}} form; also the email subject, texts, team alerts and Settings → Templates), a live
   email preview (`email-preview.tsx`), move/remove (asks); from `lg`, an outline in words below it),
-  Details (two panels like Settings': name, what it's for, folder, archive; then `TriggerEditor`: start + narrowing + "only if" rows from `conditions.tsx`, once
+  Details (two panels like Settings': name, what it's for, folder, archive; then `TriggerEditor`: start + narrowing (tags as chips, `TagsInput`), "Add another way it starts", "only if" rows from `conditions.tsx`, once
   per person, exits, "It's done when they're tagged" (the goal); archive for custom ones), Try it on a lead (`try-it.tsx` → `dry-run.ts`: every step, when, the
   lead's own words, checks, quiet hours, a pretend meeting when they have none; sends and changes nothing; uses the
   steps on screen, saved or not), Who's been through it, Every step taken (`history.tsx`). Server: `builder.ts`

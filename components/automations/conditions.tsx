@@ -1,10 +1,12 @@
 "use client";
 
 import { Plus, X } from "lucide-react";
+import { useState } from "react";
 import { describeCondition } from "@/lib/automations/describe";
-import type { Condition, Definition, EventType } from "@/lib/automations/definition";
+import { MAX_ALSO, type Condition, type Definition, type EventType, type Start } from "@/lib/automations/definition";
 import { PLANS } from "@/lib/plans";
 import { STAGES } from "@/lib/leads/types";
+import { tagKey } from "@/lib/tag-key";
 import { cn } from "@/lib/utils";
 import { EVENTS, isMeetingEvent, MATCH_FIELDS } from "./config";
 
@@ -217,17 +219,109 @@ export function Checks({ label, options, value, onChange }: { label: string; opt
   );
 }
 
-// ---- the trigger: what starts it, narrowed, and "only if" ------------------------------------
+// ---- the trigger: what starts it (one way or a few), narrowed, and "only if" ----------------
+
+/** Several tags, any of which counts: chips with a remove each, and a box to add one (Enter, Add, or leaving it). */
+export function TagsInput({ id, value, onChange, tags, label }: { id: string; value: string[]; onChange: (v: string[]) => void; tags: string[]; label: string }) {
+  const [draft, setDraft] = useState("");
+  const add = () => {
+    const t = draft.trim();
+    if (!t) return;
+    if (!value.some((v) => tagKey(v) === tagKey(t))) onChange([...value, t]);
+    setDraft("");
+  };
+  const left = tags.filter((t) => !value.some((v) => tagKey(v) === tagKey(t)));
+  return (
+    <div className="flex flex-col gap-2">
+      {value.length > 0 && (
+        <ul aria-label={label} className="flex flex-wrap gap-1.5">
+          {value.map((t) => (
+            <li key={t} className="inline-flex min-h-7 max-w-full items-center gap-0.5 rounded-full border bg-muted py-0.5 pr-0.5 pl-3 text-sm">
+              <span className="min-w-0 break-words">{t}</span>
+              <button
+                type="button"
+                aria-label={`Remove “${t}”`}
+                onClick={() => onChange(value.filter((v) => v !== t))}
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <X aria-hidden className="size-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <label htmlFor={id} className="sr-only">
+          {value.length ? `Add another tag to ${label.toLowerCase()}` : label}
+        </label>
+        <input
+          id={id}
+          list={`${id}-list`}
+          value={draft}
+          maxLength={60}
+          placeholder={value.length ? "Or another tag" : "Type or choose a tag"}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+          onBlur={add}
+          className="h-9 min-w-0 flex-1 rounded-md border border-input bg-card px-3 text-sm"
+        />
+        <button
+          type="button"
+          onClick={add}
+          disabled={!draft.trim()}
+          className="inline-flex h-9 shrink-0 items-center rounded-full border px-3 text-sm font-semibold hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:text-muted-foreground disabled:hover:bg-transparent"
+        >
+          Add
+        </button>
+      </div>
+      <datalist id={`${id}-list`}>
+        {left.map((t) => (
+          <option key={t} value={t} />
+        ))}
+      </datalist>
+    </div>
+  );
+}
+
+/** What one way in is narrowed by ("Which form", "The tag"), with nothing chosen meaning any. */
+function StartFields({ start, onChange, idBase, tags }: { start: Start; onChange: (match: Start["match"]) => void; idBase: string; tags: string[] }) {
+  const fields = MATCH_FIELDS[start.event] ?? [];
+  const match = start.match ?? {};
+  const setMatch = (key: string, v: string[]) => {
+    const next = { ...match };
+    if (!v.length) delete next[key];
+    else next[key] = v.length === 1 ? v[0] : v;
+    onChange(Object.keys(next).length ? next : undefined);
+  };
+  return fields.map((f) => (
+    <div key={f.key} className="flex flex-col gap-1.5">
+      <p className="text-sm font-semibold" id={`${idBase}-${f.key}`}>
+        {f.label} <span className="font-normal text-muted-foreground">{f.kind === "tag" ? "(none: any tag; several: any of them)" : "(none ticked: any)"}</span>
+      </p>
+      {f.kind === "tag" ? (
+        <TagsInput id={`${idBase}-${f.key}-input`} value={[match[f.key] ?? []].flat()} onChange={(v) => setMatch(f.key, v)} tags={tags} label={f.label} />
+      ) : (
+        <Checks label={f.label} options={f.choices} value={[match[f.key] ?? []].flat()} onChange={(v) => setMatch(f.key, v)} />
+      )}
+    </div>
+  ));
+}
 
 export function TriggerEditor({ definition: d, onChange, tags }: { definition: Definition; onChange: (d: Definition) => void; tags: string[] }) {
-  const fields = MATCH_FIELDS[d.trigger.event] ?? [];
-  const match = d.trigger.match ?? {};
-  const setMatch = (key: string, v: string | string[] | undefined) => {
-    const next = { ...match };
-    if (v === undefined || (Array.isArray(v) && !v.length) || v === "") delete next[key];
-    else next[key] = v;
-    onChange({ ...d, trigger: { ...d.trigger, match: Object.keys(next).length ? next : undefined } });
+  const also = d.also ?? [];
+  const setAlso = (next: Start[]) => {
+    const { also: _, ...rest } = d;
+    void _;
+    onChange(next.length ? { ...rest, also: next } : rest);
   };
+  const meeting = isMeetingEvent(d.trigger.event);
+  // A meeting automation starts only on its meeting (each meeting gets its own run).
+  const otherEvents = EVENTS.filter((e) => !isMeetingEvent(e.event));
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1.5">
@@ -245,28 +339,65 @@ export function TriggerEditor({ definition: d, onChange, tags }: { definition: D
           }}
           className={cn(select, "w-full")}
         >
-          {EVENTS.map((e) => (
+          {(also.length ? otherEvents : EVENTS).map((e) => (
             <option key={e.event} value={e.event}>
               {e.label}
             </option>
           ))}
         </select>
-        {isMeetingEvent(d.trigger.event) && <p className="text-xs text-muted-foreground">Each meeting gets its own run, so “Wait for the meeting” steps can be used.</p>}
+        {meeting && <p className="text-xs text-muted-foreground">Each meeting gets its own run, so “Wait for the meeting” steps can be used.</p>}
       </div>
-      {fields.map((f) => (
-        <div key={f.key} className="flex flex-col gap-1.5">
-          <p className="text-sm font-semibold" id={`match-${f.key}`}>
-            {f.label} <span className="font-normal text-muted-foreground">(none ticked: any)</span>
-          </p>
-          {f.kind === "tag" ? (
-            <TagInput id={`match-${f.key}-input`} value={typeof match[f.key] === "string" ? (match[f.key] as string) : ""} onChange={(v) => setMatch(f.key, v || undefined)} tags={tags} label={f.label} />
-          ) : (
-            <Checks label={f.label} options={f.choices} value={[match[f.key] ?? []].flat()} onChange={(v) => setMatch(f.key, v.length === 1 ? v[0] : v)} />
-          )}
-        </div>
+      <StartFields start={d.trigger} onChange={(match) => onChange({ ...d, trigger: { ...d.trigger, match } })} idBase="match" tags={tags} />
+      {also.map((a, i) => (
+        <fieldset key={i} className="flex flex-col gap-4 rounded-xl border p-3">
+          <legend className="sr-only">Another way it starts</legend>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor={`also-${i}-event`} className="text-sm font-semibold">
+                Or when
+              </label>
+              <button
+                type="button"
+                aria-label="Remove this way it starts"
+                onClick={() => setAlso(also.filter((_, j) => j !== i))}
+                className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <X aria-hidden className="size-4" />
+              </button>
+            </div>
+            <select
+              id={`also-${i}-event`}
+              value={a.event}
+              onChange={(e) => setAlso(also.map((x, j) => (j === i ? { event: e.target.value as EventType } : x)))}
+              className={cn(select, "w-full")}
+            >
+              {otherEvents.map((e) => (
+                <option key={e.event} value={e.event}>
+                  {e.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <StartFields
+            start={a}
+            onChange={(match) => setAlso(also.map((x, j) => (j === i ? { event: x.event, ...(match ? { match } : {}) } : x)))}
+            idBase={`also-${i}`}
+            tags={tags}
+          />
+        </fieldset>
       ))}
+      {!meeting && also.length < MAX_ALSO && (
+        <button
+          type="button"
+          onClick={() => setAlso([...also, { event: "tag.added" }])}
+          className="inline-flex min-h-8 items-center gap-1.5 self-start rounded-full border px-3 text-sm font-semibold hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Plus aria-hidden className="size-4" />
+          Add another way it starts
+        </button>
+      )}
       <div className="flex flex-col gap-1.5">
-        <p className="text-sm font-semibold">And only if the lead…</p>
+        <p className="text-sm font-semibold">{also.length ? "And whichever way it starts, only if the lead…" : "And only if the lead…"}</p>
         <ConditionEditor
           idBase="trigger"
           value={d.trigger.when}

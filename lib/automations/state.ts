@@ -58,7 +58,9 @@ export function evaluate(c: Condition, s: LeadState, context: RunContext): boole
   if ("contextIs" in c) {
     const v = context[c.contextIs.key];
     const want = Array.isArray(c.contextIs.equals) ? c.contextIs.equals : [c.contextIs.equals];
-    return v !== undefined && v !== null && want.some((w) => w.toLowerCase() === String(v).toLowerCase());
+    // The tag that started it matches however it's spelled, as a tag trigger does.
+    const norm = c.contextIs.key === "tag" ? tagKey : (x: string) => x.toLowerCase();
+    return v !== undefined && v !== null && want.some((w) => norm(w) === norm(String(v)));
   }
   if ("all" in c) return c.all.every((x) => evaluate(x, s, context));
   if ("any" in c) return c.any.some((x) => evaluate(x, s, context));

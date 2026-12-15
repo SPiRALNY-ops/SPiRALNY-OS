@@ -815,6 +815,10 @@ try {
       await p.eval(`(() => { const c = ${card}; return !!c && c.closest("section")?.innerText.startsWith("Waiting for your yes") && c.querySelector('[id^="email-"]')?.value === "uiagent${stamp}@spiralny.com"; })()`),
     );
     await p.eval(`(${card})?.setAttribute("data-check", "agent")`);
+    // Never against a real Google Workspace or spiralny.com: approving would make the accounts (each a paid seat).
+    // .env.local may hold the provisioning key, so start the server with PROVISIONING_SERVICE_ACCOUNT_KEY= blank.
+    if (!(await p.eval(`document.querySelector("main").innerText.includes("can't make Google accounts or SPiRALNY Cloud logins yet")`)))
+      throw new Error("Google accounts or Cloud logins are connected on this server, so it won't approve: start it with PROVISIONING_SERVICE_ACCOUNT_KEY= (and no WordPress password)");
     await click('li[data-check="agent"] button', "Approve and set up");
     check("approving starts it; without Google connected it waits for a person", await p.waitFor(`document.body.innerText.includes("Google account set-up isn't connected yet")`, 20000));
     // It moved to "Needs a look" (a new card): find it again, in one step (the page refreshes itself).
@@ -909,6 +913,16 @@ try {
     await click("main button[aria-pressed]", "Starts");
     check("the start opens in the panel", await p.waitFor(`!!document.querySelector("#trigger-event")`, 5000));
     await type("#match-tag-input", "ui check tag");
+    await p.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    await p.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    check("Enter adds the tag as a chip", await p.waitFor(`!!document.querySelector('button[aria-label="Remove “ui check tag”"]') && document.querySelector("#match-tag-input").value === ""`, 5000));
+    // Another way in ("or when"), shown in the start card's words, then taken away again.
+    await click("button", "Add another way it starts");
+    check("another way in can be added", await p.waitFor(`!!document.querySelector("#also-0-event")`, 5000));
+    await choose("#also-0-event", "stage.changed");
+    check("the start card says both ways", await p.waitFor(`[...document.querySelectorAll("main button[aria-pressed]")].some((b) => b.innerText.includes("or when a lead moves stage"))`, 5000));
+    await click("button", "Remove this way it starts");
+    check("and removed", await p.waitFor(`!document.querySelector("#also-0-event") && ![...document.querySelectorAll("main button[aria-pressed]")].some((b) => b.innerText.includes("or when"))`, 5000));
     await click("button", "Add a step at the end of this path");
     await click('[role="menuitem"]', "Wait");
     check("+ adds a step there and opens it", await p.waitFor(`document.querySelector("#panel-kind")?.innerText === "Wait"`, 5000));

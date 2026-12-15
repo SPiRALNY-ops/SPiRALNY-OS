@@ -30,7 +30,7 @@ import { acquireLease, readMarker, releaseLease, renewLease } from "@/lib/sync/l
 import { welcomeToken } from "@/lib/forms/security";
 import { addDaysTo, addWallDays, clockLabel, wallTime, zonedInstant } from "@/lib/time";
 import { automationValues, composeEmail, composeText } from "./compose";
-import { compile, DefinitionSchema, goalWords, sendsEmail, type Definition, type Exit, type Goal, type Instruction, type Step } from "./definition";
+import { compile, DefinitionSchema, goalWords, sendsEmail, startsOf, type Definition, type Exit, type Goal, type Instruction, type Step } from "./definition";
 import { emit, matches, MAX_DEPTH, type EventRow } from "./events";
 import { definitionProblems } from "./validate";
 import { evaluate, eventExit, goalEvent, goalReached, leadState, stateExit, withEventPlan, type LeadState, type RunContext } from "./state";
@@ -365,7 +365,11 @@ async function handleEvent(tx: Tx, deps: EngineDeps, e: EventRow, autos: LiveAut
   // A catch-up event (meetings booked before an automation went live) is for that automation only.
   const only = typeof e.data.forAutomation === "string" ? e.data.forAutomation : null;
   const candidates = autos.filter(
-    (a) => a.definition.trigger.event === e.type && (!only || a.key === only) && new Date(e.at) >= new Date(a.mode_changed_at) && matches(e.data, a.definition.trigger.match),
+    (a) =>
+      (!only || a.key === only) &&
+      new Date(e.at) >= new Date(a.mode_changed_at) &&
+      // Its trigger, or any other way it starts (a sign-up, or a welcome tag).
+      startsOf(a.definition).some((t) => t.event === e.type && matches(e.data, t.match)),
   );
   if (!candidates.length) return { started, stopped };
   const [cause] = e.cause_run_id ? await tx.query<{ automation_id: string }>("select automation_id from spiral.automation_runs where id = $1", [e.cause_run_id]) : [];

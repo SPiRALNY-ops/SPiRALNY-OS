@@ -75,7 +75,7 @@ export const MATCH_FIELDS: Partial<Record<EventType, MatchField[]>> = {
   opted_out: [{ key: "channel", label: "Of", kind: "choices", choices: CHANNELS.slice(0, 2) }],
 };
 
-export const isMeetingEvent = (e: string) => e.startsWith("appointment.");
+export { isMeetingEvent } from "@/lib/automations/definition";
 
 export type StepChoice = { type: Step["type"]; label: string; hint: string; Icon: LucideIcon };
 

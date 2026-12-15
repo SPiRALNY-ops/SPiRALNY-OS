@@ -216,7 +216,9 @@ export function AutomationsSection({
                           {a.name}
                         </Link>
                       </h4>
-                      <p className="truncate text-[13px] text-muted-foreground">{safeTrigger(a)}</p>
+                      <p className="truncate text-[13px] text-muted-foreground" title={safeTrigger(a)}>
+                        {safeTrigger(a)}
+                      </p>
                     </div>
                     <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground lg:hidden" />
                     </div>

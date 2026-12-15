@@ -5,7 +5,7 @@
 import type { Db } from "@/lib/db/types";
 import { displayName } from "@/lib/leads/format";
 import { tagKey } from "@/lib/tag-key";
-import type { Definition, Instruction } from "./definition";
+import { startsOf, type Definition, type Instruction } from "./definition";
 import { describeStep } from "./describe";
 import { momentIn } from "@/lib/leads/moment";
 import { lastAction, RUN_FILTERS, type RunFilter, type RunTotals } from "./run-filters";
@@ -275,18 +275,28 @@ export async function automationsByTag(db: Tx): Promise<TagStarts> {
     `select a.key, a.name, a.mode, v.definition
        from spiral.automations a
        join lateral (select definition from spiral.automation_versions where automation_id = a.id order by number desc limit 1) v on true
-      where a.archived_at is null and v.definition->'trigger'->>'event' = 'tag.added'
+      where a.archived_at is null
+        and (v.definition->'trigger'->>'event' = 'tag.added'
+             or exists (select 1 from jsonb_array_elements(case when jsonb_typeof(v.definition->'also') = 'array' then v.definition->'also' else '[]'::jsonb end) s
+                         where s->>'event' = 'tag.added'))
       order by lower(a.name)`,
   );
   const named = new Map<string, { key: string; name: string; mode: Mode }[]>();
   const anyTag: { key: string; name: string; mode: Mode }[] = [];
   for (const r of rows) {
-    const want = r.definition.trigger.match?.tag;
     const one = { key: r.key, name: r.name, mode: r.mode };
-    if (want === undefined || (Array.isArray(want) && !want.length)) anyTag.push(one);
-    for (const tag of want === undefined ? [] : Array.isArray(want) ? want : [want]) {
-      const k = tagKey(tag);
-      named.set(k, [...(named.get(k) ?? []), one]);
+    // Its trigger and its other ways in (the documents start on a sign-up or on any of five tags).
+    for (const start of startsOf(r.definition).filter((s) => s.event === "tag.added")) {
+      const want = start.match?.tag;
+      if (want === undefined || (Array.isArray(want) && !want.length)) {
+        if (!anyTag.some((a) => a.key === one.key)) anyTag.push(one);
+        continue;
+      }
+      for (const tag of Array.isArray(want) ? want : [want]) {
+        const k = tagKey(tag);
+        const has = named.get(k) ?? [];
+        if (!has.some((a) => a.key === one.key)) named.set(k, [...has, one]);
+      }
     }
   }
   return {

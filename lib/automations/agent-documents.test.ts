@@ -5,7 +5,9 @@
  * an email carries isn't uploaded), and the whole flow on embedded Postgres with a clock the tests
  * move: each plan's PDF 15 minutes after the sign-up, reminders at 3 and 7 days with the files again,
  * a task at 10 days, and the tag "Documents received" or an opt-out ending it; then the outbox hands
- * Gmail the exact bytes under the name the team gave them.
+ * Gmail the exact bytes under the name the team gave them. It also starts on a welcome tag (Spiral NY,
+ * 2026-12-16: "agents who sign up on the website and agents who got tagged with the Welcome email"), once
+ * per person, the tag choosing the packet when no plan is on file.
  */
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,15 +23,16 @@ import { localStorageAt, type Storage } from "@/lib/storage";
 import { attachmentName, emailsWithFiles, fileKeyFor, fileProblems, isPdf, labelFromFilename, MAX_EMAIL_FILES_BYTES, MAX_FILE_BYTES, sizeWords } from "./attachments";
 import { publishDraft, saveDraft } from "./builder";
 import { buildHistory } from "@/lib/leads/history";
-import { attachedFiles, DefinitionSchema, goalWords, type Definition, type Step } from "./definition";
-import { describeStep } from "./describe";
+import { attachedFiles, DefinitionSchema, goalWords, MAX_ALSO, startsOf, type Definition, type Step } from "./definition";
+import { describeCondition, describeStep, describeTrigger } from "./describe";
 import { dryRun } from "./dry-run";
 import { checkDefinition, processEvents, runDue, setMode, syncLibrary, type EngineDeps } from "./engine";
 import { emit } from "./events";
 import { automationFiles, filesNeeded, uploadAutomationFile } from "./files";
-import { DOCUMENTS_RECEIVED, LIBRARY } from "./library";
-import { automationRuns, labelRuns, runTotals } from "./queries";
+import { DOCUMENTS_RECEIVED, LIBRARY, WELCOME_TAGS } from "./library";
+import { automationRuns, automationsByTag, labelRuns, runTotals } from "./queries";
 import { lastAction, runGroup, runGroupWords } from "./run-filters";
+import { evaluate, type LeadState } from "./state";
 import { definitionProblems } from "./validate";
 
 const TZ = "America/New_York";
@@ -125,6 +128,17 @@ describe("the rules for files", () => {
       { key: "referral", label: "SPiRALNY Referral Agent agreement and W-9" },
       { key: "ica", label: "SPiRALNY Independent Contractor Agreement, W-9 and onboarding form" },
     ]);
+    // A sign-up, or one of the tags HighLevel's welcome workflow starts on ("spiralny agent" sends no welcome).
+    expect(startsOf(d)).toEqual([
+      { event: "form.submitted", match: { entryType: "complete", formKind: "signup" } },
+      { event: "tag.added", match: { tag: WELCOME_TAGS } },
+    ]);
+    expect(WELCOME_TAGS).toEqual(["welcome new agent", "welcome new agent no licence", "referral agent", "park license", "successful licensing asociation"]);
+    expect(describeTrigger(d)).toBe(
+      "When someone finishes a sign-up form on spiralny.com, or when someone is tagged “welcome new agent”, “welcome new agent no licence”, “referral agent”, “park license” or “successful licensing asociation”",
+    );
+    // Only it starts more than one way: the others' definitions don't change.
+    expect(LIBRARY.filter((a) => (a.definition as Definition).also).map((a) => a.key)).toEqual(["agent_documents"]);
     // A reply doesn't stop it (it may be a question); the team marks the documents received.
     expect(d.exits).toEqual(["removed", "opted_out"]);
     expect(d.oncePerPerson).toBe(true);
@@ -192,6 +206,51 @@ describe("an automation's goal, and how its runs are grouped", () => {
   });
 });
 
+describe("more than one way in", () => {
+  const base = { trigger: { event: "form.submitted", match: { formKind: "signup" } }, steps: [email()] };
+
+  it("an automation can start a few ways; a meeting one only on its meeting", () => {
+    const d = DefinitionSchema.parse({ ...base, also: [{ event: "tag.added", match: { tag: ["park license", "referral agent"] } }] });
+    expect(startsOf(d)).toEqual([
+      { event: "form.submitted", match: { formKind: "signup" } },
+      { event: "tag.added", match: { tag: ["park license", "referral agent"] } },
+    ]);
+    expect(DefinitionSchema.parse(base).also).toBeUndefined();
+    expect(DefinitionSchema.safeParse({ ...base, also: [{ event: "appointment.booked" }] }).success).toBe(false);
+    expect(DefinitionSchema.safeParse({ trigger: { event: "appointment.booked" }, subjectKey: "appointmentId", steps: [email()], also: [{ event: "tag.added" }] }).success).toBe(false);
+    expect(DefinitionSchema.safeParse({ ...base, also: Array.from({ length: MAX_ALSO + 1 }, () => ({ event: "tag.added" })) }).success).toBe(false);
+    expect(definitionProblems({ ...base, also: [{ event: "appointment.booked" }] })).toContain("Another way in can't be a meeting: each meeting gets its own run (Details).");
+    expect(definitionProblems({ trigger: { event: "appointment.booked" }, subjectKey: "appointmentId", steps: [email()], also: [{ event: "tag.added" }] })).toContain(
+      "A meeting automation starts only on its meeting: remove the other ways in (Details).",
+    );
+    expect(definitionProblems({ ...base, also: [{}] })).toContain("Choose what each other way in is, or remove it (Details).");
+    expect(definitionProblems({ ...base, also: [{ event: "tag.added", match: { tag: "park license" } }] })).toEqual([]);
+  });
+
+  it("says every way in, and an “only if” that holds whichever way it starts", () => {
+    const d = DefinitionSchema.parse({ ...base, trigger: { ...base.trigger, when: { kindIs: "lead" } }, also: [{ event: "tag.added", match: { tag: "x" } }] });
+    expect(describeTrigger(d)).toBe("When someone sends a sign-up form on spiralny.com, or when someone is tagged “x”, and either way only if they're a lead, not an agent");
+    expect(describeTrigger(DefinitionSchema.parse({ ...base, also: [{ event: "tag.removed" }, { event: "lead.created" }] }))).toBe(
+      "When someone sends a sign-up form on spiralny.com, or when a tag comes off, or when a new lead comes in",
+    );
+    expect(describeTrigger(DefinitionSchema.parse({ ...base, trigger: { ...base.trigger, when: { kindIs: "lead" } } }))).toBe(
+      "When someone sends a sign-up form on spiralny.com, and they're a lead, not an agent",
+    );
+  });
+
+  it("the tag that started it is checked however it's spelled, and read in words", () => {
+    const c = { any: [{ planIs: ["Park Your License" as const] }, { contextIs: { key: "tag", equals: "successful licensing asociation" } }] };
+    expect(describeCondition(c)).toBe("their plan is Park Your License or it started with the tag “successful licensing asociation”");
+    const lead = { plan: null, tags: new Set<string>() } as unknown as LeadState;
+    expect(evaluate(c, lead, { tag: " Successful  Licensing Association" })).toBe(true);
+    expect(evaluate(c, lead, { tag: "park license" })).toBe(false);
+    expect(evaluate(c, lead, {})).toBe(false);
+    expect(evaluate(c, { ...lead, plan: "Park Your License" }, {})).toBe(true);
+    // Other context keys stay as they were: any case, same words.
+    expect(evaluate({ contextIs: { key: "formKind", equals: "signup" } }, lead, { formKind: "SignUp" })).toBe(true);
+  });
+});
+
 describe("the agreement and W-9, end to end", () => {
   let db: Db;
   let clock: Date;
@@ -227,6 +286,12 @@ describe("the agreement and W-9, end to end", () => {
       [`jane${Math.random().toString(36).slice(2, 8)}@example.com`, plan, over.assigned_to ?? null],
     );
     return id;
+  };
+  /** Tags them the way the team or a Zap does (an import or a sync emits it with `starts: false`). */
+  const tag = async (personId: string, name: string, o: { starts?: boolean } = {}) => {
+    await db.query("insert into spiral.tags (name) values ($1) on conflict do nothing", [name]);
+    await db.query("insert into spiral.person_tags (person_id, tag_id) select $1, id from spiral.tags where name = $2 on conflict do nothing", [personId, name]);
+    await emit(db, { type: "tag.added", personId, data: { tag: name }, at: clock, starts: o.starts ?? true });
   };
   const signup = (personId: string, plan: string | null) =>
     emit(db, { type: "form.submitted", personId, data: { formName: "Sign up", formKind: "signup", entryType: "complete", plan }, at: clock });
@@ -462,6 +527,61 @@ describe("the agreement and W-9, end to end", () => {
     await signup(p, "100%");
     await live(1);
     expect(await db.query("select count(*)::int as n from spiral.automation_runs where person_id = $1", [p])).toEqual([{ n: 1 }]);
+  });
+
+  it("a welcome tag starts it too, once, and the tag picks the packet when no plan is on file", async () => {
+    await uploadAll();
+    await setMode(db, "agent_documents", "on", ME);
+    clock = new Date(Math.max(clock.getTime(), Date.now()));
+    const parked = await person(null);
+    const referred = await person(null);
+    const associated = await person("Referral");
+    const noLicense = await person(null);
+    const signedUp = await person("100%");
+    const oldTag = await person("100%");
+    const agent = await person(null);
+    const imported = await person(null);
+    // An old tag on someone who then signs up for 100%: only the tag that starts it counts, never an old one.
+    await db.query("insert into spiral.tags (name) values ('park license') on conflict do nothing");
+    await db.query("insert into spiral.person_tags (person_id, tag_id) select $1, id from spiral.tags where name = 'park license'", [oldTag]);
+    await tag(parked, "Park License");
+    await tag(referred, "referral agent");
+    await tag(associated, "Successful Licensing Association"); // the usual spelling (HighLevel's is "asociation")
+    await tag(noLicense, "welcome new agent no license");
+    await signup(signedUp, "100%");
+    await tag(signedUp, "welcome new agent"); // the Stripe Zap's tag for the same sign-up
+    await signup(oldTag, "100%");
+    await tag(agent, "spiralny agent"); // no welcome, so no documents
+    await tag(imported, "park license", { starts: false }); // an import or a sync never starts it
+    await tickAll();
+    expect(await sent(parked)).toEqual([]);
+    advance(15);
+    await tickAll();
+    const steps = async (p: string) => (await sent(p)).map((m) => m.step);
+    expect(await steps(parked)).toEqual(["first_park"]);
+    expect(await steps(referred)).toEqual(["first_referral"]);
+    expect(await steps(associated)).toEqual(["first_referral"]); // their plan on file
+    expect(await steps(noLicense)).toEqual(["first_ica"]);
+    expect(await steps(signedUp)).toEqual(["first_ica"]);
+    expect(await steps(oldTag)).toEqual(["first_ica"]);
+    expect(await steps(agent)).toEqual([]);
+    expect(await steps(imported)).toEqual([]);
+    const runs = await db.query<{ person_id: string; n: number }>("select person_id, count(*)::int as n from spiral.automation_runs group by person_id");
+    expect(Object.fromEntries(runs.map((r) => [r.person_id, r.n]))).toEqual({ [parked]: 1, [referred]: 1, [associated]: 1, [noLicense]: 1, [signedUp]: 1, [oldTag]: 1 });
+    // The reminder carries the same packet: the tag that started it stays with the run.
+    await live(4);
+    expect(await steps(parked)).toEqual(["first_park", "reminder_park"]);
+    // Tagged again later: once per person, ever.
+    await tag(parked, "welcome new agent");
+    await live(1);
+    expect(await db.query("select count(*)::int as n from spiral.automation_runs where person_id = $1", [parked])).toEqual([{ n: 1 }]);
+
+    // The tag picker and Settings → Tags say what each welcome tag starts (any spelling).
+    const starts = await automationsByTag(db);
+    expect(starts.get("park licence").map((a) => a.key)).toEqual(["agent_documents"]);
+    expect(starts.get("Successful Licensing Association").map((a) => a.key)).toEqual(["agent_documents", "licensing_association_welcome"]);
+    expect(starts.get("spiralny agent").map((a) => a.key)).toEqual([]);
+    expect(starts.get("100% benefits").map((a) => a.key)).toEqual(["benefits_100"]);
   });
 
   it("Test mode says which files it would send, and sends nothing", async () => {

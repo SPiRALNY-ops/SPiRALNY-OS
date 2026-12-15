@@ -135,17 +135,33 @@ export const StepSchema: z.ZodType<Step> = z.lazy(() =>
 // ---------------------------------------------------------------------------------------------
 // The whole definition
 
+/** Event data that must match (a value, or any of a list), e.g. { tag: "100% benefits" }. */
+const MatchSchema = z.record(z.string(), z.union([z.string(), z.array(z.string()).min(1)]));
+
+/** How many other ways an automation can start, besides its trigger. */
+export const MAX_ALSO = 3;
+
+/** A meeting's events: each meeting gets its own run, so a meeting automation starts only on its meeting. */
+export const isMeetingEvent = (e: string) => e.startsWith("appointment.");
+
 export const DefinitionSchema = z
   .object({
     trigger: z
       .object({
         event: z.enum(EVENT_TYPES),
-        /** Event data that must match (a value, or any of a list), e.g. { tag: "100% benefits" }. */
-        match: z.record(z.string(), z.union([z.string(), z.array(z.string()).min(1)])).optional(),
-        /** And the lead must also be like this when it happens. */
+        match: MatchSchema.optional(),
+        /** And the lead must also be like this when it happens (whichever way it starts). */
         when: ConditionSchema.optional(),
       })
       .strict(),
+    /**
+     * Other ways it starts ("or when someone is tagged “park license”"), each an event and what it
+     * carries; the trigger's `when` applies to them too. Optional, so definitions without it are as before.
+     */
+    also: z
+      .array(z.object({ event: z.enum(EVENT_TYPES), match: MatchSchema.optional() }).strict())
+      .max(MAX_ALSO)
+      .optional(),
     exits: z.array(z.enum(Object.keys(EXITS) as [Exit, ...Exit[]])).default([]),
     /**
      * It has done its job when the lead has this tag ("Documents received"): tagging them ends the run at
@@ -173,6 +189,8 @@ export const DefinitionSchema = z
   })
   .strict()
   .superRefine((d, ctx) => {
+    if (d.also?.length && isMeetingEvent(d.trigger.event)) ctx.addIssue({ code: "custom", message: "A meeting automation starts only on its meeting." });
+    if (d.also?.some((s) => isMeetingEvent(s.event))) ctx.addIssue({ code: "custom", message: "Another way it starts can't be a meeting (each meeting gets its own run)." });
     const fileKeys = new Set<string>();
     for (const f of d.files ?? []) {
       if (fileKeys.has(f.key)) ctx.addIssue({ code: "custom", message: `Two files are called “${f.key}”.` });
@@ -199,6 +217,11 @@ export const DefinitionSchema = z
   });
 export type Definition = z.infer<typeof DefinitionSchema>;
 export type Goal = NonNullable<Definition["goal"]>;
+/** One way an automation starts: an event, and what it must carry. */
+export type Start = { event: EventType; match?: Record<string, string | string[]> };
+
+/** Every way it starts: the trigger first, then the others. */
+export const startsOf = (d: Pick<Definition, "trigger" | "also">): Start[] => [{ event: d.trigger.event, match: d.trigger.match }, ...(d.also ?? [])];
 
 /** How a run that reached the goal, and one that went through every step without it, are called. */
 export function goalWords(goal: Goal): { reached: string; notReached: string } {

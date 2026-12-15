@@ -4,7 +4,7 @@
  * published). Client-safe. The schema's own check runs last and catches anything else.
  */
 import { unusableFields } from "./compose";
-import { DefinitionSchema, FILE_LIMITS, type Definition, type Step } from "./definition";
+import { DefinitionSchema, FILE_LIMITS, isMeetingEvent, MAX_ALSO, type Definition, type Step } from "./definition";
 
 const TYPE_WORDS: Record<Step["type"], string> = {
   email: "Email",
@@ -29,6 +29,11 @@ export function definitionProblems(input: unknown): string[] {
   if (!d || typeof d !== "object") return ["The automation is empty."];
   const out: string[] = [];
   if (!d.trigger?.event) out.push("Choose what starts it.");
+  const also = Array.isArray(d.also) ? d.also : [];
+  if (also.some((s) => !s?.event)) out.push("Choose what each other way in is, or remove it (Details).");
+  if (also.length && d.trigger?.event && isMeetingEvent(d.trigger.event)) out.push("A meeting automation starts only on its meeting: remove the other ways in (Details).");
+  if (also.some((s) => s?.event && isMeetingEvent(s.event))) out.push("Another way in can't be a meeting: each meeting gets its own run (Details).");
+  if (also.length > MAX_ALSO) out.push(`An automation can start at most ${MAX_ALSO + 1} ways (Details).`);
   if (!Array.isArray(d.steps) || d.steps.length === 0) out.push("Add at least one step.");
   const files = Array.isArray(d.files) ? d.files : [];
   const fileKeys = new Set(files.map((f) => f.key));

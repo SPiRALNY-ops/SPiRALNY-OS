@@ -4,7 +4,7 @@
  */
 import { STAGES } from "@/lib/leads/types";
 import { chipName, tokenize } from "@/lib/tokens";
-import { EXITS, type Condition, type Definition, type Step } from "./definition";
+import { EXITS, startsOf, type Condition, type Definition, type Start, type Step } from "./definition";
 
 const STAGE_WORDS: Record<string, string> = Object.fromEntries(STAGES.map((s) => [s.key, s.label]));
 
@@ -89,14 +89,15 @@ export function describeCondition(c: Condition): string {
   if ("hasEmail" in c) return "they have an email address";
   if ("hasPhone" in c) return "they have a mobile number";
   if ("hasLicense" in c) return "they have a license number";
-  if ("contextIs" in c) return `the ${c.contextIs.key} is ${list([c.contextIs.equals].flat())}`;
+  if ("contextIs" in c)
+    return c.contextIs.key === "tag" ? `it started with the tag ${list([c.contextIs.equals].flat().map(quote))}` : `the ${c.contextIs.key} is ${list([c.contextIs.equals].flat())}`;
   if ("all" in c) return list(c.all.map(describeCondition), "and");
   if ("any" in c) return list(c.any.map(describeCondition));
   return `not (${describeCondition(c.not)})`;
 }
 
-export function describeTrigger(d: Pick<Definition, "trigger">): string {
-  const t = d.trigger;
+/** One way it starts, as the end of "When …": "someone is tagged “park license”". */
+function describeStart(t: Start): string {
   const m = t.match ?? {};
   const v = (k: string) => [m[k]].flat().filter(Boolean) as string[];
   let base: string;
@@ -114,7 +115,7 @@ export function describeTrigger(d: Pick<Definition, "trigger">): string {
       base = v("tag").length ? `someone is tagged ${list(v("tag").map(quote))}` : "someone is tagged";
       break;
     case "tag.removed":
-      base = `the tag ${list(v("tag").map(quote))} comes off`;
+      base = v("tag").length ? `the tag ${list(v("tag").map(quote))} comes off` : "a tag comes off";
       break;
     case "stage.changed":
       base = v("to").length ? `a lead moves to ${list(v("to").map((s) => STAGE_WORDS[s] ?? s))}` : "a lead moves stage";
@@ -141,7 +142,15 @@ export function describeTrigger(d: Pick<Definition, "trigger">): string {
       base = "a lead is removed";
       break;
   }
-  return `When ${base}${t.when ? `, and ${describeCondition(t.when)}` : ""}`;
+  return base;
+}
+
+/** Every way it starts, then its "only if", which holds whichever way it starts. */
+export function describeTrigger(d: Pick<Definition, "trigger" | "also">): string {
+  const starts = startsOf(d).map(describeStart);
+  const only = d.trigger.when ? describeCondition(d.trigger.when) : null;
+  const tail = !only ? "" : starts.length === 1 ? `, and ${only}` : `, and ${starts.length === 2 ? "either" : "whichever"} way only if ${only}`;
+  return `When ${starts.join(", or when ")}${tail}`;
 }
 
 export const describeExits = (d: Pick<Definition, "exits">) => d.exits.map((x) => EXITS[x]);

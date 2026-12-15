@@ -188,7 +188,7 @@ function eventText(e: EventRow): { text: string; kind: HistoryItem["kind"] } | n
       return { text: `started the automation “${str(d.automation) ?? "an automation"}”`, kind: "other" };
     case "automation_ended": {
       const name = `“${str(d.automation) ?? "an automation"}”`;
-      if (d.status === "done") return { text: `finished the automation ${name}`, kind: "other" };
+      if (d.status === "done") return { text: `finished the automation ${name}${str(d.reason) ? ` (${str(d.reason)})` : ""}`, kind: "other" };
       if (d.status === "failed") return { text: `stopped the automation ${name}: a step kept failing`, kind: "other" };
       return { text: `stopped the automation ${name}${str(d.reason) ? `: ${str(d.reason)}` : ""}`, kind: "other" };
     }

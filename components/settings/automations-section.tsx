@@ -10,6 +10,7 @@ import { EVENTS } from "@/components/automations/config";
 import { Input } from "@/components/ui/input";
 import { useLeadAction } from "@/components/leads/use-lead-action";
 import { Button } from "@/components/ui/button";
+import { goalWords } from "@/lib/automations/definition";
 import { describeTrigger } from "@/lib/automations/describe";
 import type { Mode } from "@/lib/automations/engine";
 import type { AutomationSummary } from "@/lib/automations/queries";
@@ -25,16 +26,25 @@ const MODES: { key: Mode; label: string }[] = [
 ];
 
 /** "3 in it now, 12 finished in the last 30 days." (Nothing when nobody has been through it.) */
-export function runCounts(a: Pick<AutomationSummary, "active" | "finished" | "stopped" | "failed" | "mode">): string {
-  const parts = [
-    a.active ? `${a.active} in it now${a.mode === "test" ? " (testing)" : ""}` : "",
-    a.finished ? `${a.finished} finished` : "",
-    a.stopped ? `${a.stopped} stopped early` : "",
-    a.failed ? `${a.failed} failed` : "",
-  ].filter(Boolean);
+export function runCounts(a: Pick<AutomationSummary, "active" | "finished" | "reached" | "stopped" | "failed" | "mode" | "definition">): string {
+  const now = a.active ? `${a.active} in it now${a.mode === "test" ? " (testing)" : ""}` : "";
+  const and = (parts: string[]) => (parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : (parts[0] ?? ""));
+  const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+  // With a goal, the finished ones say which way it went, in the automation's own words.
+  if (a.definition.goal) {
+    const words = goalWords(a.definition.goal);
+    const ended = [
+      a.reached ? `${a.reached} ${lower(words.reached)}` : "",
+      a.finished - a.reached ? `${a.finished - a.reached} ${lower(words.notReached)}` : "",
+      a.stopped ? `${a.stopped} stopped early` : "",
+      a.failed ? `${a.failed} failed` : "",
+    ].filter(Boolean);
+    const first = now ? `${now.charAt(0).toUpperCase()}${now.slice(1)}.` : "";
+    return [first, ended.length ? `In the last 30 days: ${and(ended)}.` : ""].filter(Boolean).join(" ");
+  }
+  const parts = [now, a.finished ? `${a.finished} finished` : "", a.stopped ? `${a.stopped} stopped early` : "", a.failed ? `${a.failed} failed` : ""].filter(Boolean);
   if (!parts.length) return "";
-  const [first, ...rest] = parts;
-  const text = rest.length ? `${[first, ...rest.slice(0, -1)].join(", ")} and ${rest.at(-1)}` : first;
+  const text = and(parts);
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}${a.finished || a.stopped || a.failed ? " in the last 30 days" : ""}.`;
 }
 

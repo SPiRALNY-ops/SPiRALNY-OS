@@ -30,10 +30,10 @@ import { acquireLease, readMarker, releaseLease, renewLease } from "@/lib/sync/l
 import { welcomeToken } from "@/lib/forms/security";
 import { addDaysTo, addWallDays, clockLabel, wallTime, zonedInstant } from "@/lib/time";
 import { automationValues, composeEmail, composeText } from "./compose";
-import { compile, DefinitionSchema, sendsEmail, type Definition, type Exit, type Instruction, type Step } from "./definition";
+import { compile, DefinitionSchema, goalWords, sendsEmail, type Definition, type Exit, type Goal, type Instruction, type Step } from "./definition";
 import { emit, matches, MAX_DEPTH, type EventRow } from "./events";
 import { definitionProblems } from "./validate";
-import { evaluate, eventExit, leadState, stateExit, withEventPlan, type LeadState, type RunContext } from "./state";
+import { evaluate, eventExit, goalEvent, goalReached, leadState, stateExit, withEventPlan, type LeadState, type RunContext } from "./state";
 
 type Tx = Pick<Db, "query">;
 
@@ -207,14 +207,20 @@ async function log(tx: Tx, runId: string, stepId: string | null, kind: string, d
   ]);
 }
 
-async function endRun(tx: Tx, run: { id: string; person_id: string; test: boolean; automation_name: string }, status: "done" | "exited" | "failed" | "canceled", reason: string | null) {
+async function endRun(
+  tx: Tx,
+  run: { id: string; person_id: string; test: boolean; automation_name: string },
+  status: "done" | "exited" | "failed" | "canceled",
+  reason: string | null,
+  detail?: string,
+) {
   await tx.query("update spiral.automation_runs set status = $2, finished_at = now(), exit_reason = $3, locked_until = null where id = $1 and status = 'active'", [
     run.id,
     status,
     reason,
   ]);
-  const detail = status === "done" ? "Finished." : reason?.startsWith("stopped by ") ? `S${reason.slice(1)}.` : `Stopped: ${reason ?? status}.`;
-  await log(tx, run.id, null, status === "done" ? "done" : status, detail);
+  const words = detail ?? (status === "done" ? "Finished." : reason?.startsWith("stopped by ") ? `S${reason.slice(1)}.` : `Stopped: ${reason ?? status}.`);
+  await log(tx, run.id, null, status === "done" ? "done" : status, words);
   if (!run.test)
     await tx.query("insert into spiral.lead_events (person_id, actor_id, kind, data) values ($1, null, 'automation_ended', $2::jsonb)", [
       run.person_id,
@@ -298,6 +304,9 @@ async function handleEvent(tx: Tx, deps: EngineDeps, e: EventRow, autos: LiveAut
     const x = eventExit(e, run, run.definition.exits);
     if (x) {
       await endRun(tx, run, "exited", EXIT_WORDS[x]);
+      stopped++;
+    } else if (goalEvent(e, run, run.definition.goal)) {
+      await reachGoal(tx, run);
       stopped++;
     }
   }
@@ -508,7 +517,17 @@ type StepOutcome =
   | { kind: "next"; pc: number; dueAt?: Date | null }
   | { kind: "wait"; pc: number; until: Date; dueAt: Date | null }
   | { kind: "defer"; until: Date }
-  | { kind: "end"; status: "done" | "exited"; reason: string | null };
+  | { kind: "end"; status: "done" | "exited"; reason: string | null; detail?: string };
+
+/** The run has done its job (the lead has the goal's tag): done, called by the goal's words. */
+function goalOutcome(goal: Goal): Extract<StepOutcome, { kind: "end" }> {
+  return { kind: "end", status: "done", reason: goalWords(goal).reached, detail: `Done: they were tagged “${goal.tag}”.` };
+}
+
+async function reachGoal(tx: Tx, run: ActiveRun) {
+  const o = goalOutcome(run.definition.goal!);
+  await endRun(tx, run, o.status, o.reason, o.detail);
+}
 
 /** Walks one claimed run until it waits, ends, or has taken many steps (then carries on next tick). */
 async function advanceRun(deps: EngineDeps, run: ClaimedRun, out: RunDueResult, companyAddress: string) {
@@ -552,7 +571,7 @@ async function advanceRun(deps: EngineDeps, run: ClaimedRun, out: RunDueResult, 
         } else if (o.kind === "defer") {
           await tx.query("update spiral.automation_runs set next_run_at = $2, locked_until = null where id = $1", [run.id, o.until.toISOString()]);
         } else {
-          await endRun(tx, run, o.status, o.reason);
+          await endRun(tx, run, o.status, o.reason, o.detail);
         }
         return o;
       });
@@ -606,6 +625,7 @@ async function doInstruction(tx: Tx, deps: EngineDeps, run: ClaimedRun, dueAt: D
   if (!found) return { kind: "end", status: "exited", reason: "the lead no longer exists" };
   const state = withEventPlan(found, run.context);
   if (state.removed_at) return { kind: "end", status: "exited", reason: EXIT_WORDS.removed };
+  if (goalReached(run.definition.goal, state)) return goalOutcome(run.definition.goal!);
 
   if (ins.op === "branch") {
     const yes = evaluate(ins.when, state, run.context);
@@ -812,7 +832,10 @@ async function doInstruction(tx: Tx, deps: EngineDeps, run: ClaimedRun, dueAt: D
       run.person_id,
       JSON.stringify({ title: step.title, automation: run.automation_name }),
     ]);
-    await log(tx, run.id, step.id, "step", `Added the task “${step.title}”.`);
+    const [who] = state.assigned_to
+      ? await tx.query<{ name: string | null }>("select coalesce(split_part(nullif(trim(full_name), ''), ' ', 1), email) as name from spiral.profiles where user_id = $1", [state.assigned_to])
+      : [];
+    await log(tx, run.id, step.id, "step", `Added the task “${step.title}”${who?.name ? ` for ${who.name}.` : " (nobody is assigned to them, so it's for anyone)."}`);
     return { kind: "next", pc: next };
   }
 

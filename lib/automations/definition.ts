@@ -147,6 +147,19 @@ export const DefinitionSchema = z
       })
       .strict(),
     exits: z.array(z.enum(Object.keys(EXITS) as [Exit, ...Exit[]])).default([]),
+    /**
+     * It has done its job when the lead has this tag ("Documents received"): tagging them ends the run at
+     * once, and runs are labelled by it (`reached` when tagged, `notReached` when every step went by
+     * without it). Optional, so definitions without it are as before.
+     */
+    goal: z
+      .object({
+        tag: z.string().trim().min(1, "Choose the tag that means it's done.").max(60),
+        reached: z.string().trim().min(1).max(60).optional(),
+        notReached: z.string().trim().min(1).max(60).optional(),
+      })
+      .strict()
+      .optional(),
     /** Only ever once for a person (a welcome email), not again on a later event. */
     oncePerPerson: z.boolean().default(false),
     /** Event data that tells runs for the same person apart (one run per appointment). */
@@ -185,6 +198,12 @@ export const DefinitionSchema = z
     walk(d.steps);
   });
 export type Definition = z.infer<typeof DefinitionSchema>;
+export type Goal = NonNullable<Definition["goal"]>;
+
+/** How a run that reached the goal, and one that went through every step without it, are called. */
+export function goalWords(goal: Goal): { reached: string; notReached: string } {
+  return { reached: goal.reached ?? `Tagged “${goal.tag}”`, notReached: goal.notReached ?? "Went through every step" };
+}
 
 // ---------------------------------------------------------------------------------------------
 // The compiled program

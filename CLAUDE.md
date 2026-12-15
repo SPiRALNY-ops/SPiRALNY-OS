@@ -343,6 +343,13 @@ With Cache Components: anything that reads cookies, search params or the databas
   (counted per step). The mode is checked again under a lock where it matters: a run starts only if its automation
   is still in that mode (`stillLive`, share-locking the row `setMode` locks), and a step runs only while the
   automation's mode still matches the run (Off or switched: the run ends).
+  A goal (`goal`: a tag, and optional words for each way it ends, `goalWords`): the tag ends the run at once
+  (`goalEvent`, any spelling via `tagKey`) and every step checks it first (`goalReached`); a run that reached it is
+  "done" with the goal's words as `exit_reason`, one that went through every step is "done" with none. "Who's been
+  through it" sorts runs into groups (`run-filters.ts`, the same rule in SQL in `queries.ts`: everyone, in progress,
+  reached, every step without it, stopped early, failed), counted over everyone (`runTotals`), one group at a time
+  from the server (`automationRunsAction`, 50 a page, `0032_run_lists.sql`), each row with what it did last
+  (`lastAction`; a task's log names whose it is); the page's header line uses the goal's words too (`runCounts`).
   Emails and texts go through the outbox (`queueMessage`) as Spiral NY from info@, branded, with the address and an
   unsubscribe link. Modes: Off, Test (logs "Would email …", changes nothing, sends nothing), On; switching ends runs
   of the other kind. `/api/cron/automations` every 30 s from the scheduler; `/api/dev/automations` (dev only) runs a
@@ -408,8 +415,9 @@ With Cache Components: anything that reads cookies, search params or the databas
   The agreement and W-9 (Spiral NY's ask, 2026-12-15; plan sent to them for review): `agent_documents` (Sign-ups, Off):
   15 minutes after a completed sign-up, their plan's PDF from info@ (Park Your License, Referral, else the Independent
   Contractor Agreement, W-9 and onboarding form for 100%/90% and unknown plans), reminders with it again at 3 and 7 days
-  (10 AM), then a task for the lead's assignee at 10 days; it ends when the team adds the tag "Documents received"
-  (checked before each email; a reply doesn't stop it) or they opt out. The three PDFs are the client's (kept only in
+  (10 AM), then a task for the lead's assignee at 10 days; its goal is the tag "Documents received" (adding it ends
+  the run at once: "Sent the documents back"; ten days without it: "Nothing back after 10 days"; a reply doesn't stop
+  it) and it stops if they opt out. The three PDFs are the client's (kept only in
   gitignored `deliverables/contracts/`, uploaded per database in Details, Files; never in the repo). No phone number
   in it until Spiral NY gives one (the contracts' footer number, 212-381-0596, wasn't one they recognised).
   Onboarding: `lib/onboarding/` — `crypt.ts` (SHA-512 crypt, Drepper's spec and vectors; the password becomes a `$6$`
@@ -484,7 +492,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   text with fields in their {{…}} form; also the email subject, texts, team alerts and Settings → Templates), a live
   email preview (`email-preview.tsx`), move/remove (asks); from `lg`, an outline in words below it),
   Details (two panels like Settings': name, what it's for, folder, archive; then `TriggerEditor`: start + narrowing + "only if" rows from `conditions.tsx`, once
-  per person, exits; archive for custom ones), Try it on a lead (`try-it.tsx` → `dry-run.ts`: every step, when, the
+  per person, exits, "It's done when they're tagged" (the goal); archive for custom ones), Try it on a lead (`try-it.tsx` → `dry-run.ts`: every step, when, the
   lead's own words, checks, quiet hours, a pretend meeting when they have none; sends and changes nothing; uses the
   steps on screen, saved or not), Who's been through it, Every step taken (`history.tsx`). Server: `builder.ts`
   (`createAutomation`, `saveDraft` (a draft may be half-written), `publishDraft` (checked in words by `validate.ts`,

@@ -14,10 +14,10 @@ import { cantText, toE164 } from "@/lib/phone";
 import { addWallDays, zonedInstant, wallTime } from "@/lib/time";
 import { attachmentName } from "./attachments";
 import { automationValues, composeEmail, composeText, fill } from "./compose";
-import { compile, type Definition } from "./definition";
+import { compile, goalWords, type Definition } from "./definition";
 import { describeCondition, describeExits, describeStep, describeTrigger } from "./describe";
 import { duration, waitUntil } from "./engine";
-import { evaluate, leadState, type RunContext } from "./state";
+import { evaluate, goalReached, leadState, type RunContext } from "./state";
 
 type Tx = Pick<Db, "query">;
 
@@ -28,7 +28,7 @@ export type DryStep = {
   text: string;
   preview?: { subject?: string; body: string; files?: { name: string; missing: boolean }[] };
 };
-export type DryRun = { ok: true; lead: string; trigger: string; exits: string[]; notes: string[]; steps: DryStep[] } | { ok: false; error: string };
+export type DryRun = { ok: true; lead: string; trigger: string; exits: string[]; goal: string | null; notes: string[]; steps: DryStep[] } | { ok: false; error: string };
 
 
 export async function dryRun(
@@ -68,6 +68,11 @@ export async function dryRun(
   };
   for (let pc = 0, n = 0; pc < program.length && n < 300; n++) {
     const ins = program[pc];
+    // As the engine: once they have the goal's tag (now, or from a step here), it's done.
+    if (d.goal && goalReached(d.goal, state)) {
+      steps.push({ at: t.toISOString(), kind: "stop", text: `Done: they're tagged “${d.goal.tag}” (${goalWords(d.goal).reached}).` });
+      break;
+    }
     if (ins.op === "jump") {
       pc = ins.to;
       continue;
@@ -169,6 +174,7 @@ export async function dryRun(
         break;
     }
   }
-  if (!steps.length || steps.at(-1)!.kind !== "stop") steps.push({ at: t.toISOString(), kind: "stop", text: "Finished." });
-  return { ok: true, lead: name, trigger: describeTrigger(d), exits: describeExits(d), notes, steps };
+  if (!steps.length || steps.at(-1)!.kind !== "stop")
+    steps.push({ at: t.toISOString(), kind: "stop", text: d.goal ? `Finished: ${goalWords(d.goal).notReached.charAt(0).toLowerCase()}${goalWords(d.goal).notReached.slice(1)}.` : "Finished." });
+  return { ok: true, lead: name, trigger: describeTrigger(d), exits: describeExits(d), goal: d.goal ? `It's done when they're tagged “${d.goal.tag}”.` : null, notes, steps };
 }

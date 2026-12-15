@@ -155,9 +155,6 @@ function documentsByPlan(round: keyof typeof DOCUMENT_EMAILS, maxLateMinutes: nu
   };
 }
 
-/** Stops here once the team has marked the documents received. */
-const unlessReceived = (id: string) => ({ id: `check_${id}`, type: "if" as const, when: { hasTag: DOCUMENTS_RECEIVED }, then: [{ id: `received_${id}`, type: "end" as const }] });
-
 const SPECS: AutomationSpec[] = [
   {
     key: "signup_welcome",
@@ -191,25 +188,23 @@ const SPECS: AutomationSpec[] = [
     key: "agent_documents",
     name: "Agreement and W-9 after a sign-up",
     description:
-      "15 minutes after someone finishes a sign-up form, they get their plan's agreement and W-9 as PDFs from info@, with reminders at 3 and 7 days and a task for the team at 10 days, until the team adds the tag “Documents received” to them. Upload the three PDFs in Details, Files before switching it on.",
+      "15 minutes after someone finishes a sign-up form, they get their plan's agreement and W-9 as PDFs from info@, with reminders at 3 and 7 days and a task for the team at 10 days. It's done the moment the team adds the tag “Documents received” to them. Upload the three PDFs in Details, Files before switching it on.",
     definition: {
       trigger: { event: "form.submitted", match: { entryType: "complete", formKind: "signup" } },
       // A reply doesn't stop it (it may be a question): the team marks the documents received.
       exits: ["removed", "opted_out"],
+      // Tagging them ends it at once (and every step checks for it first), and "Who's been through it" says who.
+      goal: { tag: DOCUMENTS_RECEIVED, reached: "Sent the documents back", notReached: "Nothing back after 10 days" },
       oncePerPerson: true,
       files: AGENT_DOCUMENTS.map((d) => ({ key: d.id, label: d.file })),
       steps: [
         { id: "wait_first", type: "wait", minutes: 15 },
-        unlessReceived("first"),
         documentsByPlan("first", 2880),
         { id: "wait_3", type: "wait", days: 3, at: "10:00" },
-        unlessReceived("3"),
         documentsByPlan("reminder", 1440),
         { id: "wait_7", type: "wait", days: 4, at: "10:00" },
-        unlessReceived("7"),
         documentsByPlan("last", 1440),
         { id: "wait_10", type: "wait", days: 3, at: "10:00" },
-        unlessReceived("10"),
         { id: "follow_up", type: "task", title: "Agreement and W-9 not back after 10 days: follow up", dueInDays: 0 },
       ],
     },

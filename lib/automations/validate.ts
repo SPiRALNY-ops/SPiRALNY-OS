@@ -36,6 +36,7 @@ export function definitionProblems(input: unknown): string[] {
     if (blank(f.label)) out.push(`File ${i + 1} has no name (Details, Files).`);
   });
   if (files.length > FILE_LIMITS.perAutomation) out.push(`An automation can have at most ${FILE_LIMITS.perAutomation} files (Details, Files).`);
+  if (d.goal && blank(d.goal.tag)) out.push("Choose the tag that means it's done, or clear it (Details).");
   const seen = new Set<string>();
   let n = 0;
   const walk = (steps: Step[] | undefined, where: string) => {

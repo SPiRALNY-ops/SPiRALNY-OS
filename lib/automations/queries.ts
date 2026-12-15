@@ -7,6 +7,8 @@ import { displayName } from "@/lib/leads/format";
 import { tagKey } from "@/lib/tag-key";
 import type { Definition, Instruction } from "./definition";
 import { describeStep } from "./describe";
+import { momentIn } from "@/lib/leads/moment";
+import { lastAction, RUN_FILTERS, type RunFilter, type RunTotals } from "./run-filters";
 import type { Mode } from "./engine";
 
 type Tx = Pick<Db, "query">;
@@ -22,6 +24,8 @@ export type AutomationSummary = {
   active: number;
   /** Runs that finished, stopped or failed in the last 30 days. */
   finished: number;
+  /** Of those finished, the ones that reached the goal ("Sent the documents back"). */
+  reached: number;
   stopped: number;
   failed: number;
   lastRunAt: string | null;
@@ -55,6 +59,7 @@ export async function listAutomations(db: Tx, opts: { key?: string } = {}): Prom
     customized_at: Date | string | null;
     active: number;
     finished: number;
+    reached: number;
     stopped: number;
     failed: number;
     last_run_at: Date | string | null;
@@ -62,6 +67,7 @@ export async function listAutomations(db: Tx, opts: { key?: string } = {}): Prom
     `select a.key, a.name, a.description, a.mode, a.mode_changed_at, v.number, v.definition, v.published_at, a.draft, a.draft_updated_at, a.source, a.folder, a.customized_at,
             (select count(*)::int from spiral.automation_runs r where r.automation_id = a.id and r.status = 'active' and r.test = (a.mode = 'test')) as active,
             (select count(*)::int from spiral.automation_runs r where r.automation_id = a.id and r.status = 'done' and r.finished_at > now() - interval '30 days') as finished,
+            (select count(*)::int from spiral.automation_runs r where r.automation_id = a.id and r.status = 'done' and r.exit_reason is not null and r.finished_at > now() - interval '30 days') as reached,
             (select count(*)::int from spiral.automation_runs r where r.automation_id = a.id and r.status in ('exited', 'canceled') and r.finished_at > now() - interval '30 days') as stopped,
             (select count(*)::int from spiral.automation_runs r where r.automation_id = a.id and r.status = 'failed' and r.finished_at > now() - interval '30 days') as failed,
             (select max(started_at) from spiral.automation_runs r where r.automation_id = a.id) as last_run_at
@@ -83,6 +89,7 @@ export async function listAutomations(db: Tx, opts: { key?: string } = {}): Prom
       definition: (r.definition ?? r.draft!.definition)!,
       active: r.active,
       finished: r.finished,
+      reached: r.reached,
       stopped: r.stopped,
       failed: r.failed,
       lastRunAt: iso(r.last_run_at),
@@ -126,7 +133,29 @@ export type RunView = {
   log: { at: string; kind: string; detail: string; messageId: string | null }[];
 };
 
-export async function automationRuns(db: Tx, key: string, limit = 50): Promise<RunView[]> {
+/** Each group of "Who's been through it" as SQL over `spiral.automation_runs r` (the rule in run-filters.ts). */
+const RUN_FILTER_SQL: Record<RunFilter, string> = {
+  all: "true",
+  active: "r.status = 'active'",
+  reached: "r.status = 'done' and r.exit_reason is not null",
+  finished: "r.status = 'done' and r.exit_reason is null",
+  stopped: "r.status in ('exited', 'canceled')",
+  failed: "r.status = 'failed'",
+};
+
+/** How many runs are in each group, over everyone it has ever run for. */
+export async function runTotals(db: Tx, key: string): Promise<RunTotals> {
+  const [row] = await db.query<RunTotals>(
+    `select ${RUN_FILTERS.map((f) => `count(*) filter (where ${RUN_FILTER_SQL[f]})::int as ${f}`).join(", ")}
+       from spiral.automation_runs r join spiral.automations a on a.id = r.automation_id where a.key = $1`,
+    [key],
+  );
+  return row;
+}
+
+/** Runs, newest first: everyone or one group, `limit` at a time from `offset`. */
+export async function automationRuns(db: Tx, key: string, opts: { filter?: RunFilter; limit?: number; offset?: number } = {}): Promise<RunView[]> {
+  const { filter = "all", limit = 50, offset = 0 } = opts;
   const rows = await db.query<{
     id: string;
     person_id: string;
@@ -142,8 +171,8 @@ export async function automationRuns(db: Tx, key: string, limit = 50): Promise<R
   }>(
     `select r.id, r.person_id, p.full_name, p.email, p.phone, r.test, r.status, r.started_at, r.finished_at, r.next_run_at, r.exit_reason
        from spiral.automation_runs r join spiral.automations a on a.id = r.automation_id join spiral.people p on p.id = r.person_id
-      where a.key = $1 order by r.started_at desc limit $2`,
-    [key, limit],
+      where a.key = $1 and ${RUN_FILTER_SQL[filter]} order by r.started_at desc, r.id limit $2 offset $3`,
+    [key, limit, offset],
   );
   const logs = rows.length
     ? await db.query<{ run_id: string; at: Date | string; kind: string; detail: string; message_id: string | null }>(
@@ -162,6 +191,28 @@ export async function automationRuns(db: Tx, key: string, limit = 50): Promise<R
     nextAt: r.status === "active" ? iso(r.next_run_at) : null,
     reason: r.exit_reason,
     log: logs.filter((l) => l.run_id === r.id).map((l) => ({ at: iso(l.at)!, kind: l.kind, detail: l.detail, messageId: l.message_id })),
+  }));
+}
+
+export type LabeledRun = Omit<RunView, "log"> & {
+  startedLabel: string;
+  finishedLabel: string | null;
+  nextLabel: string | null;
+  /** What it did last, in words ("Emailed “Reminder: …”"), skipping waits and checks. */
+  last: string | null;
+  log: (RunView["log"][number] & { label: string })[];
+};
+
+/** Runs with their times in words on New York's clock ("Today, 10:00 AM"), as the page shows them. */
+export function labelRuns(runs: RunView[], timeZone: string, now = new Date()): LabeledRun[] {
+  const label = (iso: string | null) => (iso ? momentIn(new Date(iso), timeZone, now) : null);
+  return runs.map((r) => ({
+    ...r,
+    startedLabel: label(r.startedAt)!,
+    finishedLabel: label(r.finishedAt),
+    nextLabel: label(r.nextAt),
+    last: lastAction(r.log),
+    log: r.log.map((l) => ({ ...l, label: label(l.at)! })),
   }));
 }
 

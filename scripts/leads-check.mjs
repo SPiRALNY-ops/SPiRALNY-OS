@@ -675,6 +675,18 @@ try {
     check("the automation's page lists the test lead, in progress", await p.waitFor(`(${item})?.innerText.includes("In progress") && (${item})?.innerText.includes("Test")`, 5000));
     await p.eval(`(${item})?.querySelector("summary")?.click()`);
     check("its steps say what it would have sent", await p.eval(`(${item})?.innerText.includes("Would email “Keep More of What You Earn")`));
+    check("and the row says what it did last", await p.eval(`(${item})?.innerText.includes("Last: Would email “Keep More of What You Earn")`));
+    // The groups, counted over everyone: one loads from the server when it's chosen.
+    const chip = `[role="group"][aria-label="Show who"] button`;
+    if (await p.eval(`document.querySelectorAll('${chip}').length`)) {
+      await click(chip, "In progress");
+      const rows = `[...document.querySelectorAll('[role="tabpanel"] ul > li.rounded-xl')]`;
+      check(
+        "choosing “In progress” shows only those in it now, the test lead among them",
+        await p.waitFor(`${rows}.length > 0 && ${rows}.every((li) => li.innerText.includes("In progress")) && ${rows}.some((li) => li.innerText.includes(${JSON.stringify(autoName)}))`, 10000),
+      );
+      await click(chip, "Everyone");
+    } else console.log("SKIP  the groups on “Who's been through it” (only one group so far)");
     await click("[role=tab]", "Builder");
     await click("main button[aria-pressed]", "Keep More of What You Earn");
     await click("aside button", "See it as a lead will");
@@ -929,6 +941,18 @@ try {
     check("a change in Settings shows in the change bar", await waitText("Changes not saved yet."));
     await click('[aria-label="Changes"] button', "Undo changes");
     check("Undo changes puts it back", await p.waitFor(`document.querySelector("#a-name")?.value === ${JSON.stringify(flowName)}`, 5000));
+    // A goal: tagging them ends it at once; its words name how runs ended, and Try it says it.
+    await type("#goal-tag", "UI check done");
+    check("a goal's words can be named once its tag is chosen", await p.waitFor(`document.querySelector("#goal-reached")?.placeholder === "Tagged “UI check done”"`, 5000));
+    await type("#goal-reached", "All done");
+    await click("[role=tab]", "Try it on a lead");
+    await type("#try-search", leadName);
+    await p.waitFor(`[...document.querySelectorAll("main ul button")].some((b) => b.innerText.includes(${JSON.stringify(leadName)}))`, 15000);
+    await click("main ul button", leadName);
+    check("Try it says when it's done", await p.waitFor(`document.querySelector("main").innerText.includes("It's done when they're tagged “UI check done”.")`, 20000));
+    await click('[aria-label="Changes"] button', "Undo changes");
+    await click("[role=tab]", "Details");
+    check("and Undo takes the goal off again", await p.waitFor(`document.querySelector("#goal-tag")?.value === "" && !document.querySelector("#goal-reached")`, 5000));
     await click("[role=tab]", "Builder");
     await click("main button[aria-pressed]", "Wait 2 days");
     await click("aside button", "Remove");

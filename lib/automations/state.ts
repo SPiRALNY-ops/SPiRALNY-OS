@@ -5,7 +5,8 @@
  */
 import type { Db } from "@/lib/db/types";
 import { toE164 } from "@/lib/phone";
-import type { Condition, Exit } from "./definition";
+import { tagKey } from "@/lib/tag-key";
+import type { Condition, Exit, Goal } from "./definition";
 import type { EventRow } from "./events";
 
 type Tx = Pick<Db, "query">;
@@ -65,6 +66,21 @@ export function evaluate(c: Condition, s: LeadState, context: RunContext): boole
 }
 
 type RunForExit = { id: string; started_at: Date | string; context: RunContext };
+
+/** Whether the lead has the tag that means the run has done its job (however the tag is spelled). */
+export function goalReached(goal: Goal | undefined, s: LeadState): boolean {
+  if (!goal) return false;
+  const want = tagKey(goal.tag);
+  for (const t of s.tags) if (tagKey(t) === want) return true;
+  return false;
+}
+
+/** Whether this event is the lead getting that tag, after the run started (and not from the run itself). */
+export function goalEvent(e: EventRow, run: RunForExit, goal: Goal | undefined): boolean {
+  if (!goal || e.type !== "tag.added") return false;
+  if (e.cause_run_id === run.id || new Date(e.at) < new Date(run.started_at)) return false;
+  return typeof e.data?.tag === "string" && tagKey(e.data.tag) === tagKey(goal.tag);
+}
 
 /** The reason an event stops this run, if it does (and the run asked to stop for it). */
 export function eventExit(e: EventRow, run: RunForExit, exits: Exit[]): Exit | null {

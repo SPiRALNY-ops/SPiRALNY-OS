@@ -7,7 +7,7 @@ import { ArrowLeft } from "lucide-react";
 import { AutomationWorkspace } from "@/components/automations/workspace";
 import { Skeleton } from "@/components/ui/skeleton";
 import { requireUser } from "@/lib/auth/session";
-import { automationFolders, automationForBuilder, automationRuns } from "@/lib/automations/queries";
+import { automationFolders, automationForBuilder, automationRuns, labelRuns, runTotals } from "@/lib/automations/queries";
 import { automationFiles } from "@/lib/automations/files";
 import { ensureLibrary } from "@/lib/automations/server";
 import { getDb } from "@/lib/db";
@@ -43,9 +43,10 @@ async function Content({ params }: { params: PageProps<"/settings/automations/[k
   if (!/^[a-z][a-z0-9_]{1,59}$/.test(key)) notFound();
   const db = await getDb();
   await ensureLibrary(db);
-  const [data, runs, settings, tags, folders, files] = await Promise.all([
+  const [data, runs, totals, settings, tags, folders, files] = await Promise.all([
     automationForBuilder(db, key),
     automationRuns(db, key),
+    runTotals(db, key),
     readSettings(db),
     allTags(db),
     automationFolders(db),
@@ -70,13 +71,8 @@ async function Content({ params }: { params: PageProps<"/settings/automations/[k
       timeZone={tz}
       companyAddress={settings.companyAddress}
       savedLabel={saved ? saved.charAt(0).toLowerCase() + saved.slice(1) : null}
-      runs={runs.map((r) => ({
-        ...r,
-        startedLabel: label(r.startedAt)!,
-        finishedLabel: label(r.finishedAt),
-        nextLabel: label(r.nextAt),
-        log: r.log.map((l) => ({ ...l, label: label(l.at)! })),
-      }))}
+      runs={labelRuns(runs, tz, now)}
+      runTotals={totals}
     />
   );
 }

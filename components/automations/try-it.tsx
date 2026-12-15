@@ -207,6 +207,7 @@ export function TryIt({ automationKey, definition, timeZone }: { automationKey: 
               It stops early if {result.run.exits.map((x) => x.charAt(0).toLowerCase() + x.slice(1)).join(", ").replace(/, ([^,]*)$/, " or $1")}.
             </p>
           )}
+          {result.run.goal && <p className="text-sm text-muted-foreground">{result.run.goal}</p>}
         </section>
       )}
     </div>

@@ -20,13 +20,16 @@ import { DEFAULT_SETTINGS, writeSettings } from "@/lib/messaging/settings";
 import { localStorageAt, type Storage } from "@/lib/storage";
 import { attachmentName, emailsWithFiles, fileKeyFor, fileProblems, isPdf, labelFromFilename, MAX_EMAIL_FILES_BYTES, MAX_FILE_BYTES, sizeWords } from "./attachments";
 import { publishDraft, saveDraft } from "./builder";
-import { attachedFiles, type Definition, type Step } from "./definition";
+import { buildHistory } from "@/lib/leads/history";
+import { attachedFiles, DefinitionSchema, goalWords, type Definition, type Step } from "./definition";
 import { describeStep } from "./describe";
 import { dryRun } from "./dry-run";
 import { checkDefinition, processEvents, runDue, setMode, syncLibrary, type EngineDeps } from "./engine";
 import { emit } from "./events";
 import { automationFiles, filesNeeded, uploadAutomationFile } from "./files";
 import { DOCUMENTS_RECEIVED, LIBRARY } from "./library";
+import { automationRuns, labelRuns, runTotals } from "./queries";
+import { lastAction, runGroup, runGroupWords } from "./run-filters";
 import { definitionProblems } from "./validate";
 
 const TZ = "America/New_York";
@@ -140,6 +143,54 @@ describe("the rules for files", () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+
+describe("an automation's goal, and how its runs are grouped", () => {
+  it("a goal is optional, and its words fall back to plain ones", () => {
+    const base = { trigger: { event: "tag.added" }, steps: [email()] };
+    expect(DefinitionSchema.parse(base).goal).toBeUndefined();
+    const d = DefinitionSchema.parse({ ...base, goal: { tag: " Documents received " } });
+    expect(d.goal).toEqual({ tag: "Documents received" });
+    expect(goalWords(d.goal!)).toEqual({ reached: "Tagged “Documents received”", notReached: "Went through every step" });
+    expect(definitionProblems({ ...base, goal: { tag: " " } })).toContain("Choose the tag that means it's done, or clear it (Details).");
+    const docs = LIBRARY.find((a) => a.key === "agent_documents")!.definition as Definition;
+    expect(goalWords(docs.goal!)).toEqual({ reached: "Sent the documents back", notReached: "Nothing back after 10 days" });
+    // Only the documents automation has one: the others' definitions don't change.
+    expect(LIBRARY.filter((a) => (a.definition as Definition).goal).map((a) => a.key)).toEqual(["agent_documents"]);
+  });
+
+  it("puts each run in one group, named in the automation's words", () => {
+    expect(runGroup({ status: "active", reason: null })).toBe("active");
+    expect(runGroup({ status: "done", reason: "Sent the documents back" })).toBe("reached");
+    expect(runGroup({ status: "done", reason: null })).toBe("finished");
+    expect(runGroup({ status: "exited", reason: "they opted out" })).toBe("stopped");
+    expect(runGroup({ status: "canceled", reason: null })).toBe("stopped");
+    expect(runGroup({ status: "failed", reason: "boom" })).toBe("failed");
+    const goal = { tag: DOCUMENTS_RECEIVED, reached: "Sent the documents back", notReached: "Nothing back after 10 days" };
+    expect(runGroupWords("reached", goal)).toBe("Sent the documents back");
+    expect(runGroupWords("finished", goal)).toBe("Nothing back after 10 days");
+    expect(runGroupWords("finished", null)).toBe("Finished");
+    // What it did last skips its waits and checks.
+    expect(
+      lastAction([
+        { kind: "sent", detail: "Emailed “Your SPiRALNY agreement and W-9”." },
+        { kind: "waiting", detail: "Waiting until Friday, 10:00 AM." },
+        { kind: "step", detail: "Checked: no." },
+      ]),
+    ).toBe("Emailed “Your SPiRALNY agreement and W-9”.");
+    expect(lastAction([{ kind: "started", detail: "Started." }])).toBeNull();
+  });
+
+  it("a lead's history says how it ended", () => {
+    const history = buildHistory({
+      events: [{ id: "1", at: "2026-12-18T15:00:00Z", actor_id: null, actor_name: null, kind: "automation_ended", data: { automation: "Agreement and W-9 after a sign-up", status: "done", reason: "Sent the documents back" } }],
+      forms: [],
+      instantly: [],
+      actorName: () => "Spiral OS",
+      moment: () => "Dec 18",
+    });
+    expect(history.map((h) => h.text)).toEqual(["finished the automation “Agreement and W-9 after a sign-up” (Sent the documents back)"]);
+  });
+});
 
 describe("the agreement and W-9, end to end", () => {
   let db: Db;
@@ -341,6 +392,54 @@ describe("the agreement and W-9, end to end", () => {
     expect(await db.query("select count(*)::int as n from spiral.lead_tasks where person_id = $1", [park])).toEqual([{ n: 0 }]);
   });
 
+  it("ends the moment they're tagged “Documents received”, and sorts everyone by it", async () => {
+    await uploadAll();
+    await setMode(db, "agent_documents", "on", ME);
+    clock = new Date(Math.max(clock.getTime(), Date.now()));
+    const back = await person("Referral");
+    const nobody = await person("90%");
+    const marcels = await person("100%", { assigned_to: ME });
+    for (const p of [back, nobody, marcels]) await signup(p, null);
+    await tickAll();
+    advance(15);
+    await tickAll();
+    await live(1);
+
+    // Tagged by the team (spelled their own way): the run ends at once, not at its next step.
+    await db.query("insert into spiral.tags (name) values ($1)", [DOCUMENTS_RECEIVED]);
+    await db.query("insert into spiral.person_tags (person_id, tag_id) select $1, id from spiral.tags where name = $2", [back, DOCUMENTS_RECEIVED]);
+    await emit(db, { type: "tag.added", personId: back, data: { tag: "documents  RECEIVED" }, at: clock });
+    await processEvents(deps);
+    expect(await runOf(back)).toEqual({ status: "done", exit_reason: "Sent the documents back" });
+    const [ended] = await db.query<{ detail: string }>(
+      "select l.detail from spiral.automation_run_log l join spiral.automation_runs r on r.id = l.run_id where r.person_id = $1 order by l.id desc limit 1",
+      [back],
+    );
+    expect(ended.detail).toBe("Done: they were tagged “Documents received”.");
+    const [{ data }] = await db.query<{ data: Record<string, unknown> }>("select data from spiral.lead_events where person_id = $1 and kind = 'automation_ended'", [back]);
+    expect(data).toMatchObject({ status: "done", reason: "Sent the documents back" });
+    expect(await runTotals(db, "agent_documents")).toEqual({ all: 3, active: 2, reached: 1, finished: 0, stopped: 0, failed: 0 });
+
+    await live(10);
+    expect((await sent(back)).map((m) => m.step)).toEqual(["first_referral"]);
+    expect(await runOf(nobody)).toEqual({ status: "done", exit_reason: null });
+    expect(await runTotals(db, "agent_documents")).toEqual({ all: 3, active: 0, reached: 1, finished: 2, stopped: 0, failed: 0 });
+
+    // One group at a time, newest first, each with what it did last (the task says whose it is).
+    const reached = await automationRuns(db, "agent_documents", { filter: "reached" });
+    expect(reached.map((r) => r.personId)).toEqual([back]);
+    const finished = labelRuns(await automationRuns(db, "agent_documents", { filter: "finished" }), TZ, clock);
+    expect(finished.map((r) => r.personId).sort()).toEqual([nobody, marcels].sort());
+    const last = new Map(finished.map((r) => [r.personId, r.last]));
+    expect(last.get(marcels)).toBe("Added the task “Agreement and W-9 not back after 10 days: follow up” for Marcel.");
+    expect(last.get(nobody)).toBe("Added the task “Agreement and W-9 not back after 10 days: follow up” (nobody is assigned to them, so it's for anyone).");
+    expect(labelRuns(reached, TZ, clock)[0].last).toBe("Emailed “Your SPiRALNY agreement and W-9” with “SPiRALNY Referral Agent agreement and W-9.pdf”.");
+    // Paged: one at a time from an offset.
+    const page = await automationRuns(db, "agent_documents", { limit: 1, offset: 1 });
+    expect(page).toHaveLength(1);
+    expect(await automationRuns(db, "agent_documents", { filter: "failed" })).toEqual([]);
+  });
+
   it("stops when they opt out, and never sends twice for a second sign-up", async () => {
     await uploadAll();
     await setMode(db, "agent_documents", "on", ME);
@@ -455,5 +554,13 @@ describe("the agreement and W-9, end to end", () => {
     const missing = await dryRun(db, d, other, { now: clock, timeZone: TZ, appUrl: null, uploaded: new Set(["park"]) });
     if (!missing.ok) throw new Error(missing.error);
     expect(missing.notes).toEqual(["“SPiRALNY Referral Agent agreement and W-9.pdf” isn't uploaded yet, so an email that carries it couldn't go: upload it in Details, Files."]);
+    expect(run.goal).toBe("It's done when they're tagged “Documents received”.");
+    expect(run.steps.at(-1)?.text).toBe("Finished: nothing back after 10 days.");
+    // Someone the team already has the documents from: done at once, nothing sent.
+    await db.query("insert into spiral.tags (name) values ($1)", [DOCUMENTS_RECEIVED]);
+    await db.query("insert into spiral.person_tags (person_id, tag_id) select $1, id from spiral.tags where name = $2", [p, DOCUMENTS_RECEIVED]);
+    const done = await dryRun(db, d, p, { now: clock, timeZone: TZ, appUrl: null, uploaded: new Set(["park"]) });
+    if (!done.ok) throw new Error(done.error);
+    expect(done.steps.map((s) => s.text)).toEqual(["Done: they're tagged “Documents received” (Sent the documents back)."]);
   });
 });

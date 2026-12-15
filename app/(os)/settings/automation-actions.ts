@@ -11,6 +11,8 @@ import { archiveAutomation, createAutomation, discardDraft, publishDraft, saveDr
 import { DefinitionSchema } from "@/lib/automations/definition";
 import { dryRun, type DryRun } from "@/lib/automations/dry-run";
 import { automationFiles } from "@/lib/automations/files";
+import { automationRuns, labelRuns, type LabeledRun } from "@/lib/automations/queries";
+import { RUN_FILTERS, RUN_PAGE } from "@/lib/automations/run-filters";
 import { catchUpMeetings, meetingsForCatchUp, postalAddressNeeded, setMode } from "@/lib/automations/engine";
 import { definitionProblems } from "@/lib/automations/validate";
 import { env } from "@/lib/env";
@@ -144,6 +146,15 @@ export async function tryItAction(input: unknown): Promise<ActionResult<{ run: D
   const uploaded = new Set((await automationFiles(db, p.data.key)).map((f) => f.key));
   const run = await dryRun(db, DefinitionSchema.parse(p.data.definition), p.data.personId, { now: new Date(), timeZone: env().TIMEZONE, appUrl: appUrl(), uploaded });
   return { ok: true, run };
+}
+
+/** "Who's been through it", one group at a time ("Sent the documents back"), RUN_PAGE runs from `offset`. */
+export async function automationRunsAction(input: unknown): Promise<ActionResult<{ runs: LabeledRun[] }>> {
+  await requireUser();
+  const p = parse(z.object({ key: Key, filter: z.enum(RUN_FILTERS), offset: z.number().int().min(0).max(1_000_000) }), input);
+  if (!p.ok) return p;
+  const runs = await automationRuns(await getDb(), p.data.key, { filter: p.data.filter, offset: p.data.offset, limit: RUN_PAGE });
+  return { ok: true, runs: labelRuns(runs, env().TIMEZONE) };
 }
 
 /** Going live with a meeting automation: start it for the meetings booked before it went live. */

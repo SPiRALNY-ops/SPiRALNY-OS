@@ -23,12 +23,13 @@ import type { AutomationSummary } from "@/lib/automations/queries";
 import { allIds, findStep, insertStep, moveStep, newStep, positionOf, removeStep, replaceStep, type ListRef } from "@/lib/automations/tree";
 import { definitionProblems } from "@/lib/automations/validate";
 import { cn } from "@/lib/utils";
-import { TriggerEditor } from "./conditions";
+import { TagInput, TriggerEditor } from "./conditions";
 import { isMeetingEvent } from "./config";
 import { FilesPanel, uploadFile, type Uploaded } from "./files";
 import { Flow, type Selection } from "./flow";
 import { FolderPicker } from "./folder-picker";
 import { RunList, StepLog, type LabeledRun } from "./history";
+import type { RunTotals } from "@/lib/automations/run-filters";
 import { StepPanel } from "./step-panel";
 import { TryIt } from "./try-it";
 
@@ -45,6 +46,7 @@ export function AutomationWorkspace({
   published,
   draft,
   runs,
+  runTotals,
   files,
   canPublish,
   canSwitch,
@@ -57,7 +59,9 @@ export function AutomationWorkspace({
   summary: AutomationSummary;
   published: Definition | null;
   draft: Draft | null;
+  /** The newest runs (everyone), and how many there are in each group. */
   runs: LabeledRun[];
+  runTotals: RunTotals;
   /** The PDFs uploaded for its emails (Details, Files). */
   files: AutomationFile[];
   canPublish: boolean;
@@ -294,7 +298,7 @@ export function AutomationWorkspace({
             { key: "builder", label: "Builder" },
             { key: "settings", label: "Details" },
             { key: "try", label: "Try it on a lead" },
-            { key: "people", label: "Who's been through it", count: runs.length || undefined },
+            { key: "people", label: "Who's been through it", count: runTotals.all || undefined },
             { key: "log", label: "Every step taken" },
           ]}
         />
@@ -394,7 +398,7 @@ export function AutomationWorkspace({
         )}
         {tab === "people" && (
           <Panel base={`automation-${summary.key}`} tab="people">
-            <RunList runs={runs} />
+            <RunList automationKey={summary.key} initial={runs} totals={runTotals} goal={live?.definition.goal ?? null} />
           </Panel>
         )}
         {tab === "log" && (
@@ -474,6 +478,45 @@ function Outline({ definition: d }: { definition: Definition }) {
         <p className="text-sm font-semibold">{describeTrigger(d)}:</p>
         {list(d.steps, 0)}
       </div>
+    </div>
+  );
+}
+
+/**
+ * "It's done when they're tagged …": tagging them ends the run at once, and "Who's been through it" is
+ * filtered by it. A blank tag clears it; blank words fall back to plain ones.
+ */
+function GoalEditor({ definition: d, onChange, tags }: { definition: Definition; onChange: (d: Definition) => void; tags: string[] }) {
+  const set = (patch: Partial<NonNullable<Definition["goal"]>>) => {
+    const next = { ...(d.goal ?? { tag: "" }), ...patch };
+    for (const k of ["reached", "notReached"] as const) if (!next[k]?.trim()) delete next[k];
+    const { goal: _, ...rest } = d;
+    void _;
+    onChange(next.tag.trim() ? { ...rest, goal: next } : rest);
+  };
+  return (
+    <div className="flex flex-col gap-2 px-5 py-4">
+      <p className="text-sm font-semibold" id="goal-title">
+        It&apos;s done when they&apos;re tagged <span className="font-normal text-muted-foreground">(optional)</span>
+      </p>
+      <TagInput id="goal-tag" label="It's done when they're tagged" value={d.goal?.tag ?? ""} onChange={(tag) => set({ tag })} tags={tags} />
+      {d.goal && (
+        <div className="grid gap-3 pt-1 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="goal-reached" className="text-sm">
+              Call those who are
+            </label>
+            <Input id="goal-reached" value={d.goal.reached ?? ""} maxLength={60} placeholder={`Tagged “${d.goal.tag}”`} onChange={(e) => set({ reached: e.target.value })} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="goal-not" className="text-sm">
+              And those who never are
+            </label>
+            <Input id="goal-not" value={d.goal.notReached ?? ""} maxLength={60} placeholder="Went through every step" onChange={(e) => set({ notReached: e.target.value })} />
+          </div>
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">Tagging them ends it at once. “Who&apos;s been through it” sorts everyone by it.</p>
     </div>
   );
 }
@@ -603,6 +646,7 @@ function SettingsTab({
           ))}
           <p className="text-xs text-muted-foreground">Checked the moment it happens, and again right before every email or text.</p>
         </fieldset>
+        <GoalEditor definition={d} onChange={setDef} tags={tags} />
       </SettingsPanel>
       {files}
     </div>

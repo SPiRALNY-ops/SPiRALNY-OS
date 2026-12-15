@@ -43,16 +43,23 @@
  *     (the count follows the stages and a tag), Save, a test to yourself (kept, not sent), Schedule
  *     for later (it waits: email is off), Unschedule, leaving with unsaved changes asks, Duplicate,
  *     Delete (asking first), and every width.
+ * 14. Files on automation emails (only against localhost: it writes): a new automation, Details →
+ *     Add a PDF (a file that only says it's a PDF is refused), downloading it back, attaching it to
+ *     the email ("with a file"), publish, Try it lists it, removing it asks and takes it off the
+ *     email, every width; then archived.
  * And the browser saw no console errors, exceptions or failed requests. Exits 1 if anything fails.
  * PARTS=2 runs only some parts.
  */
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchChrome, sleep } from "./lib/chrome.mjs";
 
 const BASE = (process.env.BASE ?? "http://localhost:3000").replace(/\/$/, "");
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE);
 const WIDTHS = [360, 390, 768, 1024, 1280, 1440];
-const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7,8,9,10,11,12,13").split(",").map((s) => s.trim()));
+const PARTS = new Set((process.env.PARTS ?? "1,2,3,4,5,6,7,8,9,10,11,12,13,14").split(",").map((s) => s.trim()));
 const part = (n) => PARTS.has(String(n));
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -1128,6 +1135,118 @@ try {
     if (!hadAddress) await setAddress("");
   } else if (part(13)) {
     console.log("SKIP  Newsletters (it writes data): only runs against localhost");
+  }
+
+  if (part(14) && LOCAL) {
+    await p.viewport(1440, 1000);
+    // Test automations left by an earlier run that was cut short: archived.
+    await open("/settings/automations");
+    for (const href of await p.eval(`[...new Set([...document.querySelectorAll('a[href^="/settings/automations/ui_check_files"]')].map((a) => a.getAttribute("href")))]`)) {
+      await open(href);
+      await click("[role=tab]", "Details");
+      await click("button", "Archive…");
+      await click('[role="group"] button', "Archive");
+      await p.waitFor(`location.pathname === "/settings/automations"`, 15000);
+    }
+    const fstamp = Date.now().toString(36);
+    const filesName = `UI check files ${fstamp}`;
+    const filesLead = `UI check files lead ${fstamp}`;
+    const dir = mkdtempSync(join(tmpdir(), "spiral-ui-files-"));
+    const pdfPath = join(dir, "UI check agreement.pdf");
+    const fakePath = join(dir, "Not really.pdf");
+    writeFileSync(pdfPath, "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
+    writeFileSync(fakePath, "<html><body>Only says it's a PDF</body></html>");
+    /** Chooses a file in the Files panel's hidden picker (0: Add a PDF), as the file chooser would. */
+    const choosePdf = async (index, path) => {
+      const r = await p.send("Runtime.evaluate", { expression: `document.querySelectorAll('section[aria-labelledby="files"] input[type=file]')[${index}]` });
+      await p.send("DOM.setFileInputFiles", { files: [path], objectId: r.result.objectId });
+    };
+
+    await open("/leads");
+    await click("button", "Add lead");
+    await p.waitFor(`!!document.querySelector('#lead-name')`);
+    await type("#lead-name", filesLead);
+    await type("#lead-email", `ui-check-files-${fstamp}@example.com`);
+    await click("button[type=submit]", "Add lead");
+    await p.waitFor(`/^\\/leads\\/[0-9a-f-]{36}$/.test(location.pathname)`, 20000);
+    const filesLeadId = (await p.eval("location.pathname")).split("/")[2];
+
+    await open("/settings/automations");
+    await click("main button", "New automation");
+    await type("#new-a-name", filesName);
+    await choose("#new-a-event", "tag.added");
+    await click("form[aria-label='New automation'] button", "Create and open");
+    await p.waitFor(`/^\\/settings\\/automations\\/ui_check_files_/.test(location.pathname)`, 20000);
+    const filesPath = await p.eval("location.pathname");
+    await p.waitFor(READY, 30000);
+
+    await click("[role=tab]", "Details");
+    check("Files says what to do when there are none", await waitText("None yet. Add a PDF here, then attach it to an email in the Builder."));
+    await choosePdf(0, fakePath);
+    check("a file that only says it's a PDF is refused", await waitText("Only PDF files can be attached."));
+    // That refusal was the point: it isn't a failed request of the page's own.
+    for (let i = p.problems.length - 1; i >= 0; i--) if (/HTTP 415 .*\/api\/automations\//.test(p.problems[i])) p.problems.splice(i, 1);
+    await choosePdf(0, pdfPath);
+    check(
+      "Add a PDF keeps it, named from the file, with its size and who uploaded it",
+      await p.waitFor(`(() => { const s = document.querySelector('section[aria-labelledby="files"]'); return !!s && [...s.querySelectorAll("input:not([type=file])")].some((i) => i.value === "UI check agreement") && /uploaded .* No email carries it yet\\./.test(s.innerText); })()`, 15000),
+    );
+    const dl = await p.eval(
+      `fetch(document.querySelector('section[aria-labelledby="files"] a[href^="/api/automations/"]').href).then(async (r) => ({ status: r.status, cd: r.headers.get("content-disposition") ?? "", head: (await r.text()).slice(0, 5) }))`,
+    );
+    check("the file downloads back as it was uploaded", dl.status === 200 && dl.cd.startsWith("attachment") && dl.head === "%PDF-", JSON.stringify(dl));
+
+    await click("[role=tab]", "Builder");
+    await click("main button[aria-pressed]", "A note from SPiRALNY");
+    await click("aside button", "Attach a file");
+    await click('[role="menuitem"]', "UI check agreement");
+    check("the email carries it, and its card says so", await p.waitFor(`[...document.querySelectorAll("main button[aria-pressed]")].some((b) => b.innerText.includes("with a file"))`, 5000));
+    check("the panel lists it as the lead will see it", await p.waitFor(`document.querySelector('aside[aria-label="The chosen step"]')?.innerText.includes("UI check agreement.pdf")`, 5000));
+    await click('[aria-label="Changes"] button', "Publish");
+    check("it publishes with the file", await waitText("Published: version 1"));
+
+    await click("[role=tab]", "Try it on a lead");
+    await type("#try-search", filesLead);
+    await p.waitFor(`[...document.querySelectorAll("main ul button")].some((b) => b.innerText.includes(${JSON.stringify(filesLead)}))`, 15000);
+    await click("main ul button", filesLead);
+    check("Try it lists the file with the email", await p.waitFor(`!!document.querySelector('main ul[aria-label="Attached files"]') && document.querySelector("main").innerText.includes("UI check agreement.pdf")`, 20000));
+
+    await click("[role=tab]", "Details");
+    // The publish toast sits over the bottom right of the page until it goes.
+    await p.waitFor(`!document.querySelector("[data-sonner-toast]")`, 15000);
+    await click('section[aria-labelledby="files"] button', "Remove “UI check agreement”");
+    check("removing a file an email carries asks first", await waitText("Take it off the email that carries it, and remove it?"));
+    await click('[role="group"] button', "Remove");
+    await click("[role=tab]", "Builder");
+    check("…and takes it off the email", await p.waitFor(`![...document.querySelectorAll("main button[aria-pressed]")].some((b) => b.innerText.includes("with a file"))`, 5000));
+    await click('[aria-label="Changes"] button', "Undo changes");
+
+    for (const theme of ["light", "dark"]) {
+      await p.colorScheme(theme);
+      const failures = [];
+      for (const width of WIDTHS) {
+        await p.viewport(width);
+        await open(filesPath);
+        await click("[role=tab]", "Details");
+        const o = await p.eval(OVERFLOW);
+        if (o.sideways > 0 || o.bad.length) failures.push(`${width}: sideways ${o.sideways}px ${o.bad.join(",")}`);
+        if (await p.eval(BROKEN)) failures.push(`${width}: broken values`);
+      }
+      check(`${theme}: an automation's files at every width, no sideways scroll`, failures.length === 0, failures.join(" | "));
+    }
+    await p.colorScheme("light");
+    await p.viewport(1440, 1000);
+    await open(filesPath);
+    await click("[role=tab]", "Details");
+    await click("button", "Archive…");
+    await click('[role="group"] button', "Archive");
+    await p.waitFor(`location.pathname === "/settings/automations"`, 15000);
+    await open(`/leads/${filesLeadId}`);
+    await click("button", "More actions");
+    await click('[role="menuitem"]', "Remove from Leads");
+    await p.waitFor(`location.pathname === "/leads"`, 15000);
+  } else if (part(14)) {
+    console.log("SKIP  Files on automation emails (it writes data): only runs against localhost");
   }
 
   // Cleanup: the test lead and the test template.

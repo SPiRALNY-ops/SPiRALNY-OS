@@ -9,6 +9,7 @@ import type { Definition } from "@/lib/automations/definition";
 import type { DryRun, DryStep } from "@/lib/automations/dry-run";
 import { actionFailed } from "@/components/leads/use-lead-action";
 import { cn } from "@/lib/utils";
+import { AttachedFiles } from "./attached-files";
 import { StepWords } from "./step-words";
 
 type Lead = { id: string; name: string; detail: string };
@@ -38,7 +39,7 @@ function when(iso: string | null, timeZone: string, startedAt: number): string {
  * Try it on a lead: what the automation as it is on screen (saved or not) would do for one lead,
  * starting now, with their own details in the words. Sends nothing, changes nothing.
  */
-export function TryIt({ definition, timeZone }: { definition: Definition; timeZone: string }) {
+export function TryIt({ automationKey, definition, timeZone }: { automationKey: string; definition: Definition; timeZone: string }) {
   const [q, setQ] = useState("");
   const [leads, setLeads] = useState<Lead[]>([]);
   const [lead, setLead] = useState<Lead | null>(null);
@@ -79,7 +80,7 @@ export function TryIt({ definition, timeZone }: { definition: Definition; timeZo
     startRun(async () => {
       setError(null);
       try {
-        const r = await tryItAction({ personId: who.id, definition });
+        const r = await tryItAction({ key: automationKey, personId: who.id, definition });
         if (!r) return;
         if (r.ok && r.run.ok) setResult({ run: r.run, at: Date.now() });
         else {
@@ -193,6 +194,7 @@ export function TryIt({ definition, timeZone }: { definition: Definition; timeZo
                       <div className="mt-2 rounded-xl border bg-muted/50 p-3 text-sm">
                         {s.preview.subject && <p className="mb-2 font-semibold break-words">{s.preview.subject}</p>}
                         <p className="break-words whitespace-pre-wrap">{withLinks(s.preview.body)}</p>
+                        {s.preview.files && <AttachedFiles files={s.preview.files} className="mt-3" />}
                       </div>
                     )}
                   </div>

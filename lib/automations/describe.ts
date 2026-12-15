@@ -151,7 +151,11 @@ export type DescribedStep = { id: string; text: string; kind: "send" | "wait" | 
 export function describeStep(s: Step): DescribedStep {
   switch (s.type) {
     case "email":
-      return { id: s.id, kind: "send", text: `${s.purpose === "marketing" ? "Email (with unsubscribe)" : "Email"} ${quote(s.subject)}` };
+      return {
+        id: s.id,
+        kind: "send",
+        text: `${s.purpose === "marketing" ? "Email (with unsubscribe)" : "Email"} ${quote(s.subject)}${s.attachments?.length ? `, with ${s.attachments.length === 1 ? "a file" : `${s.attachments.length} files`}` : ""}`,
+      };
     case "text":
       return { id: s.id, kind: "send", text: `Text ${quote(clip(s.body, 89))}${s.quietHours === "skip" ? " (skipped at night)" : ""}` };
     case "alert":

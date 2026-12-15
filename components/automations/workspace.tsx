@@ -14,8 +14,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { panelId, tabId, UnderlineTabs } from "@/components/ui/underline-tabs";
 import { actionFailed } from "@/components/leads/use-lead-action";
 import { LeaveDialog, useUnsavedChanges } from "@/components/shell/unsaved-changes";
+import { fileKeyFor, labelFromFilename, type AutomationFile } from "@/lib/automations/attachments";
 import type { Draft } from "@/lib/automations/builder";
-import { EXITS, type Definition, type Exit, type Step } from "@/lib/automations/definition";
+import { attachedFiles, EXITS, FILE_LIMITS, type Definition, type Exit, type Step } from "@/lib/automations/definition";
 import { describeStep, describeTrigger } from "@/lib/automations/describe";
 import { StepWords } from "./step-words";
 import type { AutomationSummary } from "@/lib/automations/queries";
@@ -24,6 +25,7 @@ import { definitionProblems } from "@/lib/automations/validate";
 import { cn } from "@/lib/utils";
 import { TriggerEditor } from "./conditions";
 import { isMeetingEvent } from "./config";
+import { FilesPanel, uploadFile, type Uploaded } from "./files";
 import { Flow, type Selection } from "./flow";
 import { FolderPicker } from "./folder-picker";
 import { RunList, StepLog, type LabeledRun } from "./history";
@@ -43,6 +45,7 @@ export function AutomationWorkspace({
   published,
   draft,
   runs,
+  files,
   canPublish,
   canSwitch,
   tags,
@@ -55,6 +58,8 @@ export function AutomationWorkspace({
   published: Definition | null;
   draft: Draft | null;
   runs: LabeledRun[];
+  /** The PDFs uploaded for its emails (Details, Files). */
+  files: AutomationFile[];
   canPublish: boolean;
   canSwitch: boolean;
   tags: string[];
@@ -85,6 +90,9 @@ export function AutomationWorkspace({
     return () => ro.disconnect();
   }, []);
   const [busy, start] = useTransition();
+  // Uploads are kept at once (not part of the draft): Marcel and OpsLabs upload, as they publish.
+  const [uploaded, setUploaded] = useState<Uploaded>(() => new Map(files.map((f) => [f.key, f])));
+  const onUploaded = (f: AutomationFile) => setUploaded((m) => new Map(m).set(f.key, f));
   const baseline = saved ?? live;
   const dirty = !same(doc, baseline);
   const hasDraft = Boolean(saved) || dirty;
@@ -105,7 +113,26 @@ export function AutomationWorkspace({
   const { leaving, leaveNow, stay } = useUnsavedChanges(dirty);
 
   const setDef = (next: Definition) => setDoc((x) => ({ ...x, definition: next }));
+  const updateDef = (fn: (d: Definition) => Definition) => setDoc((x) => ({ ...x, definition: fn(x.definition) }));
   const setSteps = (steps: Step[]) => setDef({ ...d, steps });
+  // Files an email carries that nobody has uploaded yet: Test and On wait for them.
+  const notUploaded = useMemo(() => [...attachedFiles(d.steps ?? [])].filter((k) => !uploaded.has(k)).map((k) => d.files?.find((f) => f.key === k)?.label ?? k), [d, uploaded]);
+  /** A new PDF chosen on an email step: uploaded first, then named in Files and attached to that email. */
+  const uploadNew = async (stepId: string, file: File) => {
+    const taken = (d.files ?? []).map((f) => f.key);
+    if (taken.length >= FILE_LIMITS.perAutomation) return void toast.error(`An automation can have at most ${FILE_LIMITS.perAutomation} files.`);
+    const label = labelFromFilename(file.name);
+    const key = fileKeyFor(label, taken);
+    const r = await uploadFile(summary.key, key, file);
+    if (!r.ok) return void toast.error(r.error);
+    onUploaded(r.file);
+    updateDef((x) => {
+      const st = findStep(x.steps, stepId);
+      const steps = st?.type === "email" ? replaceStep(x.steps, stepId, { ...st, attachments: [...(st.attachments ?? []), key] }) : x.steps;
+      return { ...x, files: [...(x.files ?? []), { key, label }], steps };
+    });
+    toast.success(`Attached “${label}”`, { description: "Change its name in Details, Files." });
+  };
   const step = selected && selected !== "trigger" ? findStep(d.steps, selected) : null;
   const pos = step ? positionOf(d.steps, step.id) : null;
 
@@ -157,7 +184,7 @@ export function AutomationWorkspace({
     if (n) {
       setSelected(allIds(d.steps)[Number(n[1]) - 1] ?? null);
       setTab("builder");
-    } else if (/name|starts/i.test(p)) setTab("settings");
+    } else if (/name|starts|Details/i.test(p)) setTab("settings");
   };
 
   return (
@@ -187,6 +214,17 @@ export function AutomationWorkspace({
             </span>
             <span className="text-muted-foreground">{runCounts(summary) || "Nobody has been through it yet."}</span>
           </p>
+          {notUploaded.length > 0 && (
+            <p className="mt-2 flex items-start gap-1.5 text-sm font-semibold text-bad">
+              <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <span>
+                {notUploaded.length === 1 ? `“${notUploaded[0]}” isn't` : `${notUploaded.length} of its files aren't`} uploaded yet, so it can&apos;t go to Test or On.{" "}
+                <button type="button" onClick={() => setTab("settings")} className="underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">
+                  Files
+                </button>
+              </span>
+            </p>
+          )}
         </div>
         {summary.unpublished ? (
           <p className="max-w-56 text-sm text-muted-foreground sm:text-right">Off. Publish it first; then it can be switched to Test or On.</p>
@@ -305,7 +343,16 @@ export function AutomationWorkspace({
                     setSteps(removeStep(d.steps, step.id));
                     setSelected(null);
                   }}
-                  ctx={{ tags, meeting: isMeetingEvent(d.trigger.event), formTrigger: d.trigger.event === "form.submitted", companyAddress }}
+                  ctx={{
+                    tags,
+                    meeting: isMeetingEvent(d.trigger.event),
+                    formTrigger: d.trigger.event === "form.submitted",
+                    companyAddress,
+                    files: d.files ?? [],
+                    uploaded,
+                    canUpload: canPublish,
+                    uploadNew: (file) => uploadNew(step.id, file),
+                  }}
                 />
               ) : (
                 <Help />
@@ -320,6 +367,17 @@ export function AutomationWorkspace({
             <SettingsTab
               doc={doc}
               setDoc={setDoc}
+              files={
+                <FilesPanel
+                  automationKey={summary.key}
+                  definition={d}
+                  uploaded={uploaded}
+                  canUpload={canPublish}
+                  timeZone={timeZone}
+                  onDefinition={updateDef}
+                  onUploaded={onUploaded}
+                />
+              }
               tags={tags}
               folders={folders}
               summary={summary}
@@ -331,7 +389,7 @@ export function AutomationWorkspace({
         )}
         {tab === "try" && (
           <Panel base={`automation-${summary.key}`} tab="try">
-            <TryIt definition={d} timeZone={timeZone} />
+            <TryIt automationKey={summary.key} definition={d} timeZone={timeZone} />
           </Panel>
         )}
         {tab === "people" && (
@@ -423,6 +481,7 @@ function Outline({ definition: d }: { definition: Definition }) {
 function SettingsTab({
   doc,
   setDoc,
+  files,
   tags,
   folders,
   summary,
@@ -431,6 +490,7 @@ function SettingsTab({
 }: {
   doc: Doc;
   setDoc: (fn: (d: Doc) => Doc) => void;
+  files: React.ReactNode;
   tags: string[];
   folders: string[];
   summary: AutomationSummary;
@@ -544,6 +604,7 @@ function SettingsTab({
           <p className="text-xs text-muted-foreground">Checked the moment it happens, and again right before every email or text.</p>
         </fieldset>
       </SettingsPanel>
+      {files}
     </div>
   );
 }

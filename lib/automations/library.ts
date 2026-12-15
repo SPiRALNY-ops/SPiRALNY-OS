@@ -97,6 +97,67 @@ const NOT_INTERESTED = [
   },
 ];
 
+// ---- A new agent's agreement and W-9 (asked for by Spiral NY, 2026-12-15) ----------------------
+
+/** Each plan's documents: one PDF each, as Spiral NY sent them (uploaded in the automation's Details, Files). */
+const AGENT_DOCUMENTS = [
+  { id: "park", plan: "Park Your License", file: "SPiRALNY Park Your License agreement and W-9", docs: ["Your Park Your License agreement", "Form W-9"] },
+  { id: "referral", plan: "Referral", file: "SPiRALNY Referral Agent agreement and W-9", docs: ["Your Referral Agent agreement", "Form W-9"] },
+  // The 100% and 90% plans, and anyone whose plan isn't known (as the welcome email does).
+  { id: "ica", plan: null, file: "SPiRALNY Independent Contractor Agreement, W-9 and onboarding form", docs: ["Your Independent Contractor Agreement", "Form W-9", "The onboarding form"] },
+] as const;
+export const DOCUMENTS_RECEIVED = "Documents received";
+const DOCS_SIGN_OFF = "Warmest regards,\nSPiRALNY";
+const docWords = (docs: readonly string[]) => (docs.length > 2 ? "agreement, W-9 and onboarding form" : "agreement and W-9");
+
+const DOCUMENT_EMAILS = {
+  first: (d: (typeof AGENT_DOCUMENTS)[number]) => ({
+    subject: "Your SPiRALNY agreement and W-9",
+    body: [
+      "Hi {{first_name|there}},",
+      `Welcome to SPiRALNY! To finish setting you up, please complete and sign the documents attached:\n${d.docs.map((x) => `• ${x}`).join("\n")}`,
+      "You can fill them in on screen in any PDF app, or print, sign and scan them. When they're done, reply to this email with the signed copies attached.",
+      // No phone number until Spiral NY gives one: the contracts' footer has 212-381-0596, which they didn't recognise (2026-12-15).
+      "Questions? Just reply to this email.",
+      DOCS_SIGN_OFF,
+    ].join("\n\n"),
+  }),
+  reminder: (d: (typeof AGENT_DOCUMENTS)[number]) => ({
+    subject: "Reminder: your SPiRALNY agreement and W-9",
+    body: [
+      "Hi {{first_name|there}},",
+      `Just a reminder: we haven't received your signed ${docWords(d.docs)} yet. They're attached again here, so everything is in one place.`,
+      "Once they're signed, reply to this email with the copies attached and we'll take it from there. Questions? Just reply to this email.",
+      DOCS_SIGN_OFF,
+    ].join("\n\n"),
+  }),
+  last: (d: (typeof AGENT_DOCUMENTS)[number]) => ({
+    subject: "Last reminder: your SPiRALNY agreement and W-9",
+    body: [
+      "Hi {{first_name|there}},",
+      `We still need your signed ${docWords(d.docs)} to finish setting you up at SPiRALNY. They're attached once more.`,
+      "Reply to this email with the signed copies attached, or just reply if anything is holding you up. We're happy to help.",
+      DOCS_SIGN_OFF,
+    ].join("\n\n"),
+  }),
+};
+
+/** One round of the documents email, its words and files chosen by plan (Park Your License, Referral, else the agreement for 100% and 90%). */
+function documentsByPlan(round: keyof typeof DOCUMENT_EMAILS, maxLateMinutes: number) {
+  const [park, referral, ica] = AGENT_DOCUMENTS;
+  const email = (d: (typeof AGENT_DOCUMENTS)[number]) => ({ id: `${round}_${d.id}`, type: "email" as const, ...DOCUMENT_EMAILS[round](d), maxLateMinutes, attachments: [d.id] });
+  return {
+    id: `${round}_by_plan`,
+    type: "if" as const,
+    when: { planIs: [park.plan] },
+    then: [email(park)],
+    else: [{ id: `${round}_is_referral`, type: "if" as const, when: { planIs: [referral.plan] }, then: [email(referral)], else: [email(ica)] }],
+  };
+}
+
+/** Stops here once the team has marked the documents received. */
+const unlessReceived = (id: string) => ({ id: `check_${id}`, type: "if" as const, when: { hasTag: DOCUMENTS_RECEIVED }, then: [{ id: `received_${id}`, type: "end" as const }] });
+
 const SPECS: AutomationSpec[] = [
   {
     key: "signup_welcome",
@@ -123,6 +184,33 @@ const SPECS: AutomationSpec[] = [
             },
           ],
         },
+      ],
+    },
+  },
+  {
+    key: "agent_documents",
+    name: "Agreement and W-9 after a sign-up",
+    description:
+      "15 minutes after someone finishes a sign-up form, they get their plan's agreement and W-9 as PDFs from info@, with reminders at 3 and 7 days and a task for the team at 10 days, until the team adds the tag “Documents received” to them. Upload the three PDFs in Details, Files before switching it on.",
+    definition: {
+      trigger: { event: "form.submitted", match: { entryType: "complete", formKind: "signup" } },
+      // A reply doesn't stop it (it may be a question): the team marks the documents received.
+      exits: ["removed", "opted_out"],
+      oncePerPerson: true,
+      files: AGENT_DOCUMENTS.map((d) => ({ key: d.id, label: d.file })),
+      steps: [
+        { id: "wait_first", type: "wait", minutes: 15 },
+        unlessReceived("first"),
+        documentsByPlan("first", 2880),
+        { id: "wait_3", type: "wait", days: 3, at: "10:00" },
+        unlessReceived("3"),
+        documentsByPlan("reminder", 1440),
+        { id: "wait_7", type: "wait", days: 4, at: "10:00" },
+        unlessReceived("7"),
+        documentsByPlan("last", 1440),
+        { id: "wait_10", type: "wait", days: 3, at: "10:00" },
+        unlessReceived("10"),
+        { id: "follow_up", type: "task", title: "Agreement and W-9 not back after 10 days: follow up", dueInDays: 0 },
       ],
     },
   },
@@ -508,6 +596,7 @@ const SPECS: AutomationSpec[] = [
 /** Where each sits in Settings → Automations (a person can move them; the library never moves one back). */
 const FOLDERS: Record<string, string> = {
   signup_welcome: "Sign-ups",
+  agent_documents: "Sign-ups",
   unfinished_signup: "Sign-ups",
   licensing_association_welcome: "Sign-ups",
   benefits_100: "Offers",

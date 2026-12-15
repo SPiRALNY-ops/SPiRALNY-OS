@@ -14,7 +14,8 @@ import type { TwilioConfig } from "@/lib/sources/twilio";
 import { readMarker } from "@/lib/sync/lease";
 import { importMail, type ImportResult } from "./inbound";
 import { dispatch, reconcile, type DispatchDeps, type DispatchSummary } from "./outbox";
-import { gmailProvider, twilioProvider, type Providers } from "./providers";
+import { gmailProvider, SendFailure, twilioProvider, type Providers } from "./providers";
+import { storageFromEnv } from "@/lib/storage";
 import { ceilingFrom } from "./settings";
 
 export function twilioConfig(): TwilioConfig | null {
@@ -63,6 +64,17 @@ function encryptionKey(): Buffer | null {
   }
 }
 
+/**
+ * The team's own files an email carries (an automation's PDFs, a new agent's photo), from this
+ * server's storage. Without storage (production before Supabase Storage is set up) the email waits.
+ */
+async function readStoredFile(path: string): Promise<Buffer | null> {
+  const storage = storageFromEnv();
+  if (!storage) throw new SendFailure("Files can't be read on this server yet (storage isn't set up).", "retry", "no_storage");
+  const bytes = await storage.get(path);
+  return bytes ? Buffer.from(bytes) : null;
+}
+
 export function dispatchDeps(db: Db): DispatchDeps {
   const e = env();
   return {
@@ -73,6 +85,7 @@ export function dispatchDeps(db: Db): DispatchDeps {
     timeZone: e.TIMEZONE,
     appUrl: appUrl(),
     encryptionKey: encryptionKey(),
+    readFile: readStoredFile,
   };
 }
 

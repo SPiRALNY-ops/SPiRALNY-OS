@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TokenEditor, type TokenField } from "@/components/ui/token-editor";
+import { attachmentName, sizeWords } from "@/lib/automations/attachments";
 import { AUTOMATION_FIELDS, type Step } from "@/lib/automations/definition";
 import { describeStep } from "@/lib/automations/describe";
 import { StepWords } from "./step-words";
@@ -16,13 +17,26 @@ import { smsSegments } from "@/lib/messaging/sms";
 import { cn } from "@/lib/utils";
 import { Checks, ConditionEditor, TagInput } from "./conditions";
 import { LATE_CHOICES, STEP_ICON } from "./config";
+import { AttachedFiles } from "./attached-files";
 import { EmailPreview } from "./email-preview";
+import { EmailFiles, type FileSlot, type Uploaded } from "./files";
 
 const label = "text-sm font-semibold";
 const hint = "text-xs text-muted-foreground";
 const select = "h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm";
 
-type Ctx = { tags: string[]; meeting: boolean; formTrigger: boolean; companyAddress: string };
+type Ctx = {
+  tags: string[];
+  meeting: boolean;
+  formTrigger: boolean;
+  companyAddress: string;
+  /** The automation's files (Details, Files), the ones uploaded, and whether this person may upload. */
+  files: FileSlot[];
+  uploaded: Uploaded;
+  canUpload: boolean;
+  /** Uploads a new PDF and attaches it to this email. */
+  uploadNew: (file: File) => Promise<void>;
+};
 
 /** Steps whose words are edited in the panel: titled by what they do, not by those words again. */
 const WORDY_TITLE = { email: "Send an email", text: "Send a text", alert: "Text the team" } as const;
@@ -230,6 +244,10 @@ function Late({ id, value, onChange }: { id: string; value: number; onChange: (m
 
 function EmailFields({ s, set, ctx }: { s: Extract<Step, { type: "email" }>; set: (p: Partial<Step>) => void; ctx: Ctx }) {
   const [preview, setPreview] = useState(false);
+  const carried = (s.attachments ?? []).map((k) => {
+    const up = ctx.uploaded.get(k);
+    return { name: attachmentName(ctx.files.find((f) => f.key === k)?.label ?? k), size: up ? sizeWords(up.sizeBytes) : undefined, missing: !up };
+  });
   return (
     <>
       <TokenEditor id={`subject-${s.id}`} label="Subject" labelClassName={label} value={s.subject} onChange={(subject) => set({ subject })} fields={fieldsFor(ctx)} multiline={false} />
@@ -244,8 +262,25 @@ function EmailFields({ s, set, ctx }: { s: Extract<Step, { type: "email" }>; set
         >
           {preview ? "Hide the preview" : "See it as a lead will"}
         </button>
-        {preview && <LivePreview body={s.body} companyAddress={ctx.companyAddress} />}
+        {preview && (
+          <>
+            <LivePreview body={s.body} companyAddress={ctx.companyAddress} />
+            <AttachedFiles files={carried} />
+          </>
+        )}
       </div>
+      <EmailFiles
+        step={s}
+        slots={ctx.files}
+        uploaded={ctx.uploaded}
+        canUpload={ctx.canUpload}
+        onAttach={(key) => set({ attachments: [...(s.attachments ?? []), key] })}
+        onDetach={(key) => {
+          const rest = (s.attachments ?? []).filter((k) => k !== key);
+          set({ attachments: rest.length ? rest : undefined });
+        }}
+        onUploadNew={ctx.uploadNew}
+      />
       <fieldset className="flex flex-col gap-1.5">
         <legend className={label}>Kind of email</legend>
         {(

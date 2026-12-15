@@ -105,8 +105,8 @@ export type DispatchDeps = {
   /** For unsubscribe links (automated and marketing email). */
   appUrl: string | null;
   encryptionKey: Buffer | null;
-  /** Reads a stored attachment (the team's own files). */
-  readFile?: (path: string) => Promise<Buffer>;
+  /** Reads a stored attachment (the team's own files): null when it isn't there. */
+  readFile?: (path: string) => Promise<Buffer | null>;
 };
 
 type Row = {
@@ -247,8 +247,19 @@ async function outgoingEmail(deps: DispatchDeps, row: Row): Promise<OutgoingEmai
     [row.id],
   );
   if (attachments.length && !deps.readFile) throw new SendFailure("Attachments can't be read on this server.", "retry");
+  // Read before anything is sent: a storage hiccup is tried again; a file that's gone never will be.
   const files = await Promise.all(
-    attachments.map(async (a) => ({ filename: a.filename, contentType: a.content_type, content: await deps.readFile!(a.storage_path!) })),
+    attachments.map(async (a) => {
+      let content: Buffer | null = null;
+      try {
+        content = a.storage_path ? await deps.readFile!(a.storage_path) : null;
+      } catch (error) {
+        if (error instanceof SendFailure) throw error;
+        throw new SendFailure(`The file “${a.filename}” couldn't be read just now.`, "retry");
+      }
+      if (!content) throw new SendFailure(`The file “${a.filename}” it carries is missing, so it wasn't sent.`, "rejected", "file_missing");
+      return { filename: a.filename, contentType: a.content_type, content };
+    }),
   );
   const unsubscribe =
     (row.purpose === "automated" || row.purpose === "marketing") && deps.appUrl && deps.encryptionKey

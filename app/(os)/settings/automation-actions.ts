@@ -10,6 +10,7 @@ import { getDb } from "@/lib/db";
 import { archiveAutomation, createAutomation, discardDraft, publishDraft, saveDraft } from "@/lib/automations/builder";
 import { DefinitionSchema } from "@/lib/automations/definition";
 import { dryRun, type DryRun } from "@/lib/automations/dry-run";
+import { automationFiles } from "@/lib/automations/files";
 import { catchUpMeetings, meetingsForCatchUp, postalAddressNeeded, setMode } from "@/lib/automations/engine";
 import { definitionProblems } from "@/lib/automations/validate";
 import { env } from "@/lib/env";
@@ -135,11 +136,13 @@ export async function findLeadsAction(input: unknown): Promise<ActionResult<{ le
 /** What the automation as it's on screen would do for this lead, from now. Sends and changes nothing. */
 export async function tryItAction(input: unknown): Promise<ActionResult<{ run: DryRun }>> {
   await requireUser();
-  const p = parse(z.object({ personId: z.uuid(), definition: z.unknown() }), input);
+  const p = parse(z.object({ key: Key, personId: z.uuid(), definition: z.unknown() }), input);
   if (!p.ok) return p;
   const problems = definitionProblems(p.data.definition);
   if (problems.length) return { ok: false, error: `Fix this first: ${problems[0]}` };
-  const run = await dryRun(await getDb(), DefinitionSchema.parse(p.data.definition), p.data.personId, { now: new Date(), timeZone: env().TIMEZONE, appUrl: appUrl() });
+  const db = await getDb();
+  const uploaded = new Set((await automationFiles(db, p.data.key)).map((f) => f.key));
+  const run = await dryRun(db, DefinitionSchema.parse(p.data.definition), p.data.personId, { now: new Date(), timeZone: env().TIMEZONE, appUrl: appUrl(), uploaded });
   return { ok: true, run };
 }
 

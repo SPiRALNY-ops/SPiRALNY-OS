@@ -1,0 +1,459 @@
+/**
+ * Files on automation emails, and the new agent's agreement and W-9 (asked for by Spiral NY,
+ * 2026-12-15): the rules (PDFs only, small enough for one Gmail request), the upload (checked by its
+ * bytes, a replaced file's bytes kept), the guards (no Test or On, and no live publish, while a file
+ * an email carries isn't uploaded), and the whole flow on embedded Postgres with a clock the tests
+ * move: each plan's PDF 15 minutes after the sign-up, reminders at 3 and 7 days with the files again,
+ * a task at 10 days, and the tag "Documents received" or an opt-out ending it; then the outbox hands
+ * Gmail the exact bytes under the name the team gave them.
+ */
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { openPglite } from "@/lib/db/drivers";
+import { runMigrations } from "@/lib/db/migrate";
+import type { Db } from "@/lib/db/types";
+import { dispatch, suppress } from "@/lib/messaging/outbox";
+import type { EmailProvider, OutgoingEmail } from "@/lib/messaging/providers";
+import { DEFAULT_SETTINGS, writeSettings } from "@/lib/messaging/settings";
+import { localStorageAt, type Storage } from "@/lib/storage";
+import { attachmentName, emailsWithFiles, fileKeyFor, fileProblems, isPdf, labelFromFilename, MAX_EMAIL_FILES_BYTES, MAX_FILE_BYTES, sizeWords } from "./attachments";
+import { publishDraft, saveDraft } from "./builder";
+import { attachedFiles, type Definition, type Step } from "./definition";
+import { describeStep } from "./describe";
+import { dryRun } from "./dry-run";
+import { checkDefinition, processEvents, runDue, setMode, syncLibrary, type EngineDeps } from "./engine";
+import { emit } from "./events";
+import { automationFiles, filesNeeded, uploadAutomationFile } from "./files";
+import { DOCUMENTS_RECEIVED, LIBRARY } from "./library";
+import { definitionProblems } from "./validate";
+
+const TZ = "America/New_York";
+const ME = "11111111-1111-4111-8111-111111111111";
+const GENE = "22222222-2222-4222-8222-222222222222";
+const KEY = Buffer.alloc(32, 7);
+const pdf = (words: string, size = 0) => {
+  const head = Buffer.from(`%PDF-1.7\n% ${words}\n`);
+  return size > head.length ? Buffer.concat([head, Buffer.alloc(size - head.length, 32)]) : head;
+};
+
+const email = (over: Partial<Extract<Step, { type: "email" }>> = {}): Extract<Step, { type: "email" }> => ({
+  id: "e",
+  type: "email",
+  subject: "Your documents",
+  body: "Hi {{first_name|there}}",
+  maxLateMinutes: 60,
+  ...over,
+});
+
+// ---------------------------------------------------------------------------------------------
+
+describe("the rules for files", () => {
+  it("knows a PDF by its bytes, not its name", () => {
+    expect(isPdf(pdf("agreement"))).toBe(true);
+    expect(isPdf(Buffer.concat([Buffer.from("\xef\xbb\xbf junk "), pdf("late header")]))).toBe(true); // readers allow a little before it
+    expect(isPdf(Buffer.from("<html><script>alert(1)</script>"))).toBe(false);
+    expect(isPdf(Buffer.from([0xff, 0xd8, 0xff, 0xe0]))).toBe(false); // a JPEG
+    expect(isPdf(Buffer.concat([Buffer.alloc(2000, 32), pdf("too far in")]))).toBe(false);
+  });
+
+  it("names files the way the lead will see them", () => {
+    expect(attachmentName("SPiRALNY Park Your License agreement and W-9")).toBe("SPiRALNY Park Your License agreement and W-9.pdf");
+    expect(attachmentName("W-9.pdf")).toBe("W-9.pdf");
+    expect(attachmentName('../../etc/"passwd"\n')).toBe(".. .. etc passwd.pdf");
+    expect(attachmentName("   ")).toBe("Document.pdf");
+    expect(labelFromFilename("C:\\Users\\Marcel\\Park_Your_License - W9 (1).pdf")).toBe("Park Your License - W9");
+    expect(labelFromFilename(".pdf")).toBe("Document");
+    expect(fileKeyFor("Park Your License agreement", [])).toBe("park_your_license_agreement");
+    expect(fileKeyFor("Park Your License agreement", ["park_your_license_agreement"])).toBe("park_your_license_agreement_2");
+    expect(fileKeyFor("2024 W-9", [])).toBe("file_2024_w_9");
+    expect(fileKeyFor("¡¡¡", [])).toBe("file");
+    expect(sizeWords(300 * 1024)).toBe("300 KB");
+    expect(sizeWords(MAX_FILE_BYTES)).toBe("2 MB");
+    expect(sizeWords(MAX_EMAIL_FILES_BYTES)).toBe("2.5 MB");
+  });
+
+  it("checks a definition's files: every one an email carries is in the list, once", () => {
+    const base = { trigger: { event: "tag.added" }, files: [{ key: "w9", label: "Form W-9" }], steps: [email({ attachments: ["w9"] })] };
+    expect(checkDefinition(base)).toMatchObject({ ok: true });
+    expect(definitionProblems({ ...base, files: [] })).toEqual(["Step 1 (Email): it carries a file that was removed from Files."]);
+    expect(definitionProblems({ ...base, files: [{ key: "w9", label: " " }] })).toEqual(["File 1 has no name (Details, Files)."]);
+    expect(checkDefinition({ ...base, steps: [email({ attachments: ["w9", "w9"] })] })).toMatchObject({ ok: false, error: expect.stringContaining("the same file twice") });
+    expect(checkDefinition({ ...base, files: [...base.files, { key: "w9", label: "Again" }] })).toMatchObject({ ok: false, error: expect.stringContaining("Two files") });
+    expect(definitionProblems({ ...base, steps: [email({ attachments: ["w9", "a", "b", "c"] })], files: ["w9", "a", "b", "c"].map((key) => ({ key, label: key })) })).toEqual([
+      "Step 1 (Email): an email can carry at most 3 files.",
+    ]);
+    // Without files a definition is as before (the library's other automations don't change).
+    expect(checkDefinition({ trigger: { event: "tag.added" }, steps: [email()] })).toMatchObject({ ok: true, definition: expect.not.objectContaining({ files: expect.anything() }) });
+  });
+
+  it("finds the files on every path, says what's missing, and what's too large", () => {
+    const steps: Step[] = [
+      { id: "i", type: "if", when: { hasEmail: true }, then: [email({ id: "a", attachments: ["one"] })], else: [email({ id: "b", subject: "Both", attachments: ["one", "two"] })] },
+    ];
+    expect([...attachedFiles(steps)]).toEqual(["one", "two"]);
+    // A half-written draft (an if with no paths yet) is walked without tripping.
+    const half = [{ id: "h", type: "if" }, email({ id: "c", attachments: ["one"] })] as unknown as Step[];
+    expect(emailsWithFiles(half).map((e) => e.id)).toEqual(["c"]);
+    expect([...attachedFiles(half)]).toEqual(["one"]);
+    expect(emailsWithFiles(steps).map((e) => e.id)).toEqual(["a", "b"]);
+    const files = [
+      { key: "one", label: "Agreement" },
+      { key: "two", label: "Form W-9" },
+    ];
+    expect(fileProblems({ steps, files }, new Map([["one", 1000]]))).toEqual(["Upload “Form W-9” first (Details, Files)."]);
+    expect(fileProblems({ steps, files }, new Map([["one", 2_000_000], ["two", 1_000_000]]))).toEqual(["The email “Both” carries 2.9 MB of files; an email can carry 2.5 MB."]);
+    expect(fileProblems({ steps, files }, new Map([["one", 1], ["two", 1]]))).toEqual([]);
+  });
+
+  it("says in a step's words that it carries files", () => {
+    expect(describeStep(email({ attachments: ["a"] })).text).toBe("Email “Your documents”, with a file");
+    expect(describeStep(email({ attachments: ["a", "b"] })).text).toBe("Email “Your documents”, with 2 files");
+    expect(describeStep(email()).text).toBe("Email “Your documents”");
+  });
+
+  it("the library's documents automation has each plan's PDF, and starts Off", () => {
+    const spec = LIBRARY.find((a) => a.key === "agent_documents")!;
+    const d = spec.definition as Definition;
+    expect(checkDefinition(d)).toMatchObject({ ok: true });
+    expect(d.files).toEqual([
+      { key: "park", label: "SPiRALNY Park Your License agreement and W-9" },
+      { key: "referral", label: "SPiRALNY Referral Agent agreement and W-9" },
+      { key: "ica", label: "SPiRALNY Independent Contractor Agreement, W-9 and onboarding form" },
+    ]);
+    // A reply doesn't stop it (it may be a question); the team marks the documents received.
+    expect(d.exits).toEqual(["removed", "opted_out"]);
+    expect(d.oncePerPerson).toBe(true);
+    expect(emailsWithFiles(d.steps).map((e) => `${e.id}:${e.keys.join(",")}`)).toEqual([
+      "first_park:park",
+      "first_referral:referral",
+      "first_ica:ica",
+      "reminder_park:park",
+      "reminder_referral:referral",
+      "reminder_ica:ica",
+      "last_park:park",
+      "last_referral:referral",
+      "last_ica:ica",
+    ]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+
+describe("the agreement and W-9, end to end", () => {
+  let db: Db;
+  let clock: Date;
+  let deps: EngineDeps;
+  let storage: Storage;
+  let dir: string;
+  const files: Record<string, Buffer> = {
+    park: pdf("Park Your License agreement and W-9", 4000),
+    referral: pdf("Referral Agent agreement and W-9", 5000),
+    ica: pdf("Independent Contractor Agreement, W-9 and onboarding form", 6000),
+  };
+
+  const advance = (minutes: number) => {
+    clock = new Date(clock.getTime() + minutes * 60_000);
+  };
+  const tickAll = async () => {
+    for (let i = 0; i < 20; i++) {
+      const e = await processEvents(deps);
+      const r = await runDue(deps, { budgetMs: 0 });
+      if (!e.processed && !r.claimed) return;
+    }
+  };
+  /** Moves the clock on in 2-hour steps, running what's due at each, as the scheduler would. */
+  const live = async (days: number) => {
+    for (let h = 0; h < days * 24; h += 2) {
+      advance(120);
+      await tickAll();
+    }
+  };
+  const person = async (plan: string | null, over: { assigned_to?: string } = {}) => {
+    const [{ id }] = await db.query<{ id: string }>(
+      "insert into spiral.people (full_name, email, origin, stage, plan, kind, assigned_to) values ('Jane Doe', $1, 'website', 'new', $2, 'lead', $3) returning id",
+      [`jane${Math.random().toString(36).slice(2, 8)}@example.com`, plan, over.assigned_to ?? null],
+    );
+    return id;
+  };
+  const signup = (personId: string, plan: string | null) =>
+    emit(db, { type: "form.submitted", personId, data: { formName: "Sign up", formKind: "signup", entryType: "complete", plan }, at: clock });
+  const sent = (personId: string) =>
+    db.query<{ step: string; subject: string; files: string[] | null }>(
+      `select m.automation_step as step, m.subject,
+              (select array_agg(a.filename order by a.created_at) from spiral.message_attachments a where a.message_id = m.id) as files
+         from spiral.messages m where m.person_id = $1 and m.automation_run_id is not null order by m.created_at, m.id`,
+      [personId],
+    );
+  const runOf = async (personId: string) =>
+    (await db.query<{ status: string; exit_reason: string | null }>("select r.status, r.exit_reason from spiral.automation_runs r where r.person_id = $1", [personId]))[0];
+  const upload = (slot: string, bytes: Uint8Array, filename = `${slot}.pdf`, automationKey = "agent_documents") =>
+    uploadAutomationFile(db, storage, { automationKey, slot, filename, bytes, actorId: ME });
+  const uploadAll = async () => {
+    for (const [slot, bytes] of Object.entries(files)) expect(await upload(slot, bytes)).toMatchObject({ ok: true });
+  };
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "spiral-docs-"));
+    storage = localStorageAt(dir);
+    db = await openPglite();
+    await runMigrations(db, { local: true });
+    await syncLibrary(db, LIBRARY);
+    await writeSettings(db, ME, { ...DEFAULT_SETTINGS, modes: { email: "live", sms: "live" }, companyAddress: "575 Fifth Ave, Floor 14, New York, NY 10017" });
+    await db.query("insert into spiral.profiles (user_id, email, full_name, role) values ($1, 'marcel@spiralny.com', 'Marcel Bellucci', 'owner')", [ME]);
+    // A Tuesday, 2:00 PM in New York.
+    clock = new Date(Math.max(Date.now(), Date.parse("2026-12-15T19:00:00Z")));
+    deps = { db, timeZone: TZ, appUrl: "https://os.spiralny.com", encryptionKey: KEY, mailFrom: "info@spiralny.com", mailboxConnected: false, now: () => clock };
+  });
+  afterEach(async () => {
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("an upload is checked by its bytes and its size, and a replaced file's bytes stay", async () => {
+    expect(await upload("park", new Uint8Array())).toEqual({ ok: false, status: 400, error: "That file is empty." });
+    expect(await upload("park", Buffer.from("<html>not a pdf</html>"), "agreement.pdf")).toEqual({ ok: false, status: 415, error: "Only PDF files can be attached." });
+    expect(await upload("park", pdf("big", MAX_FILE_BYTES + 1))).toMatchObject({ ok: false, status: 413, error: expect.stringContaining("a file can be at most 2 MB") });
+    expect(await upload("park", files.park, "x.pdf", "no_such_automation")).toMatchObject({ ok: false, status: 404 });
+
+    const first = await upload("park", files.park, "C:\\fakepath\\Park Your License - Completed.pdf");
+    expect(first).toMatchObject({ ok: true, file: { key: "park", filename: "Park Your License - Completed.pdf", sizeBytes: 4000, uploadedBy: "Marcel" } });
+    const second = await upload("park", pdf("version 2", 4100), "Park v2");
+    expect(second).toMatchObject({ ok: true, file: { key: "park", filename: "Park v2.pdf", sizeBytes: 4100 } });
+    expect((await automationFiles(db, "agent_documents")).map((f) => f.filename)).toEqual(["Park v2.pdf"]);
+    // Both copies are kept: an email already queued with the first still finds it.
+    const kept = await db.query<{ storage_path: string }>("select storage_path from spiral.files order by created_at");
+    expect(kept).toHaveLength(2);
+    for (const f of kept) expect(await storage.get(f.storage_path)).not.toBeNull();
+  });
+
+  it("refuses a file that would make an email that carries it too large", async () => {
+    // A custom automation whose one email carries two files.
+    await db.query("insert into spiral.automations (key, name, description, source) values ('two_files', 'Two files', '', 'custom')");
+    const d = {
+      trigger: { event: "tag.added" },
+      files: [
+        { key: "a", label: "A" },
+        { key: "b", label: "B" },
+      ],
+      steps: [email({ attachments: ["a", "b"] })],
+    };
+    expect(await saveDraft(db, "two_files", { name: "Two files", description: "", folder: null, definition: d }, ME)).toEqual({ ok: true });
+    expect(await upload("a", pdf("a", 1_500_000), "a.pdf", "two_files")).toMatchObject({ ok: true });
+    expect(await upload("b", pdf("b", 1_500_000), "b.pdf", "two_files")).toEqual({
+      ok: false,
+      status: 413,
+      error: "With this file, the email “Your documents” would carry 2.9 MB of files; an email can carry 2.5 MB.",
+    });
+    expect(await upload("b", pdf("b", 900_000), "b.pdf", "two_files")).toMatchObject({ ok: true });
+  });
+
+  it("can't go to Test or On, or publish while live, until every file an email carries is uploaded", async () => {
+    expect(await filesNeeded(db, "agent_documents")).toEqual([
+      "Upload “SPiRALNY Park Your License agreement and W-9” first (Details, Files).",
+      "Upload “SPiRALNY Referral Agent agreement and W-9” first (Details, Files).",
+      "Upload “SPiRALNY Independent Contractor Agreement, W-9 and onboarding form” first (Details, Files).",
+    ]);
+    expect(await setMode(db, "agent_documents", "test", ME)).toMatchObject({ ok: false, error: expect.stringContaining("Upload “SPiRALNY Park Your License agreement and W-9” first") });
+    await upload("park", files.park);
+    await upload("referral", files.referral);
+    expect(await setMode(db, "agent_documents", "on", ME)).toEqual({ ok: false, error: "Upload “SPiRALNY Independent Contractor Agreement, W-9 and onboarding form” first (Details, Files)." });
+    await upload("ica", files.ica);
+    expect(await setMode(db, "agent_documents", "on", ME)).toEqual({ ok: true, canceled: 0 });
+    // Off always works.
+    expect(await setMode(db, "agent_documents", "off", ME)).toEqual({ ok: true, canceled: 0 });
+
+    // Live, a new version can't carry a file that isn't there yet; Off, it can (it's uploaded before Test or On).
+    await setMode(db, "agent_documents", "on", ME);
+    const spec = LIBRARY.find((a) => a.key === "agent_documents")!.definition as Definition;
+    const withExtra = { ...spec, files: [...spec.files!, { key: "handbook", label: "Agent handbook" }], steps: [...spec.steps, email({ id: "handbook_email", attachments: ["handbook"] })] };
+    await saveDraft(db, "agent_documents", { name: "Agreement and W-9 after a sign-up", description: "", folder: "Sign-ups", definition: withExtra }, ME);
+    expect(await publishDraft(db, "agent_documents", ME)).toEqual({ ok: false, error: "Upload “Agent handbook” first (Details, Files)." });
+    await setMode(db, "agent_documents", "off", ME);
+    expect(await publishDraft(db, "agent_documents", ME)).toMatchObject({ ok: true, version: 2 });
+  });
+
+  it("sends each plan its own PDF, reminds at 3 and 7 days with it again, and gives the team a task at 10 days", async () => {
+    await uploadAll();
+    await setMode(db, "agent_documents", "on", ME);
+    clock = new Date(Math.max(clock.getTime(), Date.now()));
+    const park = await person("Park Your License");
+    const referral = await person("Referral");
+    const commission = await person("90%", { assigned_to: GENE });
+    const unknown = await person(null);
+    for (const [p, plan] of [
+      [park, "Park Your License"],
+      [referral, "Referral"],
+      [commission, "90%"],
+      [unknown, null],
+    ] as const)
+      await signup(p, plan);
+    await tickAll();
+    // Nothing at once: the welcome email goes first.
+    expect(await sent(park)).toEqual([]);
+    advance(15);
+    await tickAll();
+    expect(await sent(park)).toEqual([{ step: "first_park", subject: "Your SPiRALNY agreement and W-9", files: ["SPiRALNY Park Your License agreement and W-9.pdf"] }]);
+    expect(await sent(referral)).toEqual([{ step: "first_referral", subject: "Your SPiRALNY agreement and W-9", files: ["SPiRALNY Referral Agent agreement and W-9.pdf"] }]);
+    expect(await sent(commission)).toEqual([
+      { step: "first_ica", subject: "Your SPiRALNY agreement and W-9", files: ["SPiRALNY Independent Contractor Agreement, W-9 and onboarding form.pdf"] },
+    ]);
+    // A plan nobody knows gets the agreement for 100% and 90%, as the welcome email does.
+    expect((await sent(unknown)).map((m) => m.step)).toEqual(["first_ica"]);
+    const [words] = await db.query<{ body_text: string }>("select body_text from spiral.messages where person_id = $1", [park]);
+    expect(words.body_text).toContain("• Your Park Your License agreement\n• Form W-9");
+    // No phone number until Spiral NY gives one (the contracts' footer number wasn't theirs to recognise).
+    expect(words.body_text).toContain("Questions? Just reply to this email.");
+    expect(words.body_text).not.toMatch(/\d{3}-\d{3}-\d{4}/);
+    const [ica] = await db.query<{ body_text: string }>("select body_text from spiral.messages where person_id = $1", [commission]);
+    expect(ica.body_text).toContain("• Your Independent Contractor Agreement\n• Form W-9\n• The onboarding form");
+
+    // The team has Park Your License's back on day 2.
+    await live(2);
+    await db.query("insert into spiral.tags (name) values ($1)", [DOCUMENTS_RECEIVED]);
+    await db.query("insert into spiral.person_tags (person_id, tag_id) select $1, id from spiral.tags where name = $2", [park, DOCUMENTS_RECEIVED]);
+    await live(2);
+    expect((await sent(park)).map((m) => m.step)).toEqual(["first_park"]);
+    expect(await runOf(park)).toMatchObject({ status: "done" });
+    expect((await sent(commission)).map((m) => m.step)).toEqual(["first_ica", "reminder_ica"]);
+    const [reminder] = await sent(commission).then((m) => m.slice(1));
+    expect(reminder).toEqual({ step: "reminder_ica", subject: "Reminder: your SPiRALNY agreement and W-9", files: ["SPiRALNY Independent Contractor Agreement, W-9 and onboarding form.pdf"] });
+    // At 10 AM their time, not the minute of the sign-up.
+    const [{ at }] = await db.query<{ at: string }>(
+      "select to_char(send_after at time zone 'America/New_York', 'HH24') as at from spiral.messages where person_id = $1 and automation_step = 'reminder_ica'",
+      [commission],
+    );
+    expect(Number(at)).toBeGreaterThanOrEqual(10);
+    expect(Number(at)).toBeLessThan(12);
+
+    await live(7);
+    expect((await sent(commission)).map((m) => m.step)).toEqual(["first_ica", "reminder_ica", "last_ica"]);
+    expect((await sent(commission))[2]).toMatchObject({ subject: "Last reminder: your SPiRALNY agreement and W-9", files: ["SPiRALNY Independent Contractor Agreement, W-9 and onboarding form.pdf"] });
+    expect((await sent(referral)).map((m) => m.step)).toEqual(["first_referral", "reminder_referral", "last_referral"]);
+    // No more emails after the last reminder: a task for whoever has the lead, due that day.
+    const tasks = await db.query<{ title: string; assigned_to: string | null; due_on: string | null }>(
+      "select title, assigned_to, due_on::text from spiral.lead_tasks where person_id = $1",
+      [commission],
+    );
+    expect(tasks).toEqual([{ title: "Agreement and W-9 not back after 10 days: follow up", assigned_to: GENE, due_on: expect.any(String) }]);
+    expect(await runOf(commission)).toMatchObject({ status: "done" });
+    expect(await db.query("select count(*)::int as n from spiral.lead_tasks where person_id = $1", [park])).toEqual([{ n: 0 }]);
+  });
+
+  it("stops when they opt out, and never sends twice for a second sign-up", async () => {
+    await uploadAll();
+    await setMode(db, "agent_documents", "on", ME);
+    clock = new Date(Math.max(clock.getTime(), Date.now()));
+    const p = await person("100%");
+    await signup(p, "100%");
+    await tickAll();
+    advance(15);
+    await tickAll();
+    const [{ email: address }] = await db.query<{ email: string }>("select email from spiral.people where id = $1", [p]);
+    advance(60);
+    await db.transaction((tx) => suppress(tx, { channel: "email", address, reason: "unsubscribed", personId: p }));
+    // On the test's clock (it runs ahead of the database's own).
+    await db.query("update spiral.suppressions set created_at = $1", [clock]);
+    await db.query("update spiral.automation_events set at = $1 where type = 'opted_out'", [clock]);
+    await tickAll();
+    await live(11);
+    expect((await sent(p)).map((m) => m.step)).toEqual(["first_ica"]);
+    expect(await runOf(p)).toMatchObject({ status: "exited" });
+    await signup(p, "100%");
+    await live(1);
+    expect(await db.query("select count(*)::int as n from spiral.automation_runs where person_id = $1", [p])).toEqual([{ n: 1 }]);
+  });
+
+  it("Test mode says which files it would send, and sends nothing", async () => {
+    await uploadAll();
+    await setMode(db, "agent_documents", "test", ME);
+    clock = new Date(Math.max(clock.getTime(), Date.now()));
+    const p = await person("Park Your License");
+    await signup(p, "Park Your License");
+    await tickAll();
+    advance(15);
+    await tickAll();
+    expect(await sent(p)).toEqual([]);
+    const log = await db.query<{ detail: string }>(
+      "select l.detail from spiral.automation_run_log l join spiral.automation_runs r on r.id = l.run_id where r.person_id = $1 and l.kind = 'would_send'",
+      [p],
+    );
+    expect(log).toEqual([{ detail: "Would email “Your SPiRALNY agreement and W-9” with “SPiRALNY Park Your License agreement and W-9.pdf”." }]);
+  });
+
+  it("a file that's gone by the time it's due fails the step in words, and nothing goes without it", async () => {
+    await uploadAll();
+    await setMode(db, "agent_documents", "on", ME);
+    clock = new Date(Math.max(clock.getTime(), Date.now()));
+    const p = await person("Referral");
+    await signup(p, "Referral");
+    await tickAll();
+    await db.query("delete from spiral.automation_files where key = 'referral'");
+    advance(15);
+    await tickAll();
+    expect(await sent(p)).toEqual([]);
+    const [failed] = await db.query<{ detail: string }>(
+      "select l.detail from spiral.automation_run_log l join spiral.automation_runs r on r.id = l.run_id where r.person_id = $1 and l.kind = 'failed'",
+      [p],
+    );
+    expect(failed.detail).toContain("The file “SPiRALNY Referral Agent agreement and W-9” hasn't been uploaded");
+  });
+
+  it("the outbox hands Gmail the exact bytes, under the name the team gave them", async () => {
+    await uploadAll();
+    await setMode(db, "agent_documents", "on", ME);
+    clock = new Date(Math.max(clock.getTime(), Date.now()));
+    const p = await person("Park Your License");
+    await signup(p, "Park Your License");
+    await tickAll();
+    advance(15);
+    await tickAll();
+    const out: OutgoingEmail[] = [];
+    const gmail: EmailProvider = {
+      address: "info@spiralny.com",
+      async send(m) {
+        out.push(m);
+        return { providerId: "gm1", threadKey: "th1" };
+      },
+      async findSent() {
+        return null;
+      },
+    };
+    const summary = await dispatch({
+      db,
+      providers: { email: gmail, sms: null },
+      ceiling: { email: "live", sms: "live" },
+      timeZone: TZ,
+      now: () => clock,
+      appUrl: "https://os.spiralny.com",
+      encryptionKey: KEY,
+      readFile: async (path) => {
+        const b = await storage.get(path);
+        return b ? Buffer.from(b) : null;
+      },
+    });
+    expect(summary.sent).toBe(1);
+    expect(out[0].subject).toBe("Your SPiRALNY agreement and W-9");
+    expect(out[0].attachments).toEqual([{ filename: "SPiRALNY Park Your License agreement and W-9.pdf", contentType: "application/pdf", content: files.park }]);
+    // Automated: the postal address and an unsubscribe link, and it never counts as the team's contact.
+    expect(out[0].listUnsubscribe).not.toBeNull();
+    expect(await db.query("select first_contacted_at from spiral.people where id = $1", [p])).toEqual([{ first_contacted_at: null }]);
+  });
+
+  it("Try it lists each email's files, and says when one isn't uploaded", async () => {
+    await upload("park", files.park);
+    const p = await person("Park Your License");
+    const d = LIBRARY.find((a) => a.key === "agent_documents")!.definition as Definition;
+    const run = await dryRun(db, d, p, { now: clock, timeZone: TZ, appUrl: "https://os.spiralny.com", uploaded: new Set(["park"]) });
+    if (!run.ok) throw new Error(run.error);
+    const emails = run.steps.filter((s) => s.kind === "send");
+    expect(emails).toHaveLength(3);
+    expect(emails[0].preview?.files).toEqual([{ name: "SPiRALNY Park Your License agreement and W-9.pdf", missing: false }]);
+    expect(run.notes).toEqual([]);
+    const other = await person("Referral");
+    const missing = await dryRun(db, d, other, { now: clock, timeZone: TZ, appUrl: null, uploaded: new Set(["park"]) });
+    if (!missing.ok) throw new Error(missing.error);
+    expect(missing.notes).toEqual(["“SPiRALNY Referral Agent agreement and W-9.pdf” isn't uploaded yet, so an email that carries it couldn't go: upload it in Details, Files."]);
+  });
+});

@@ -21,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import type { Db } from "@/lib/db/types";
 import { alertTeam } from "@/lib/messaging/inbound";
 import { queueMessage } from "@/lib/messaging/outbox";
+import { emailAttachments, filesNeeded } from "./files";
 import { hasPostalAddress, NO_POSTAL_ADDRESS, readSettings } from "@/lib/messaging/settings";
 import { unsubscribeToken, unsubscribeUrls } from "@/lib/messaging/unsubscribe";
 import { stageLabel } from "@/lib/leads/types";
@@ -148,6 +149,11 @@ export async function setMode(db: Db, key: string, mode: Mode, actorId: string |
     if (a.mode === mode) return { ok: true, canceled: 0 };
     // An archived automation is listed nowhere, so nobody could switch it off again: it stays Off.
     if (a.archived && mode !== "off") return { ok: false, error: "That automation was archived, so it can't be switched on." };
+    // An email that promises its files never goes without them.
+    if (mode !== "off") {
+      const needed = await filesNeeded(tx, key);
+      if (needed.length) return { ok: false, error: needed.join(" ") };
+    }
     await tx.query("update spiral.automations set mode = $2, mode_changed_at = now(), mode_changed_by = $3, updated_at = now() where id = $1", [a.id, mode, actorId]);
     const keepTest = mode === "test";
     const ended = await tx.query<{ id: string }>(
@@ -669,8 +675,11 @@ async function doInstruction(tx: Tx, deps: EngineDeps, run: ClaimedRun, dueAt: D
         await log(tx, run.id, step.id, "skipped", `Not sent: ${composed.error}`);
         return { kind: "next", pc: next };
       }
+      // Its files, named as the automation names them; one not uploaded fails the step (tried again, then said in the history).
+      const files = step.attachments?.length ? await emailAttachments(tx, run.automation_id, run.definition, step.attachments) : [];
+      const carrying = files.length ? ` with ${files.map((f) => `“${f.filename}”`).join(" and ")}` : "";
       if (run.test) {
-        await log(tx, run.id, step.id, "would_send", `Would email “${composed.email.subject}”.`);
+        await log(tx, run.id, step.id, "would_send", `Would email “${composed.email.subject}”${carrying}.`);
         return { kind: "next", pc: next };
       }
       await queueMessage(tx, {
@@ -692,7 +701,15 @@ async function doInstruction(tx: Tx, deps: EngineDeps, run: ClaimedRun, dueAt: D
         sendAfter: now,
         maxLateAt: new Date(due.getTime() + step.maxLateMinutes * 60_000),
       });
-      await log(tx, run.id, step.id, "sent", `Emailed “${composed.email.subject}”.`, id);
+      for (const f of files)
+        await tx.query("insert into spiral.message_attachments (message_id, filename, content_type, size_bytes, storage_path) values ($1, $2, $3, $4, $5)", [
+          id,
+          f.filename,
+          f.contentType,
+          f.sizeBytes,
+          f.storagePath,
+        ]);
+      await log(tx, run.id, step.id, "sent", `Emailed “${composed.email.subject}”${carrying}.`, id);
       out.sent++;
       return { kind: "next", pc: next };
     }

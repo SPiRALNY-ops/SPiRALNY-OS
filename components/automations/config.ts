@@ -122,5 +122,6 @@ export const LATE_CHOICES = [
   { minutes: 60, label: "Within an hour, or skip it" },
   { minutes: 240, label: "Within 4 hours, or skip it" },
   { minutes: 1440, label: "Within a day, or skip it" },
+  { minutes: 2880, label: "Within 2 days, or skip it" },
   { minutes: 4320, label: "Within 3 days, or skip it" },
 ];

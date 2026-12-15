@@ -12,6 +12,7 @@ import { readSettings } from "@/lib/messaging/settings";
 import { formatPhone } from "@/lib/leads/format";
 import { cantText, toE164 } from "@/lib/phone";
 import { addWallDays, zonedInstant, wallTime } from "@/lib/time";
+import { attachmentName } from "./attachments";
 import { automationValues, composeEmail, composeText, fill } from "./compose";
 import { compile, type Definition } from "./definition";
 import { describeCondition, describeExits, describeStep, describeTrigger } from "./describe";
@@ -25,12 +26,17 @@ export type DryStep = {
   at: string | null;
   kind: "send" | "wait" | "check" | "change" | "skip" | "stop";
   text: string;
-  preview?: { subject?: string; body: string };
+  preview?: { subject?: string; body: string; files?: { name: string; missing: boolean }[] };
 };
 export type DryRun = { ok: true; lead: string; trigger: string; exits: string[]; notes: string[]; steps: DryStep[] } | { ok: false; error: string };
 
 
-export async function dryRun(db: Tx, d: Definition, personId: string, o: { now: Date; timeZone: string; appUrl: string | null }): Promise<DryRun> {
+export async function dryRun(
+  db: Tx,
+  d: Definition,
+  personId: string,
+  o: { now: Date; timeZone: string; appUrl: string | null; /** Keys of the files uploaded for it. */ uploaded?: Set<string> },
+): Promise<DryRun> {
   const [lead, settings] = await Promise.all([leadState(db, personId), readSettings(db)]);
   if (!lead) return { ok: false, error: "That lead doesn't exist." };
   // Settings → Sending's quiet hours, as the outbox will use them.
@@ -101,7 +107,17 @@ export async function dryRun(db: Tx, d: Definition, personId: string, o: { now: 
         else {
           // The words as written, links and all ("Try it" shows a link as its words, like an email does).
           const words = fill(s.body, state, values());
-          steps.push({ at: t.toISOString(), kind: "send", text: `Emails ${state.email}`, preview: { subject: c.email.subject, body: words.ok ? words.text.trim() : c.email.text.split("\n--\n")[0] } });
+          const files = (s.attachments ?? []).map((k) => ({ name: attachmentName(d.files?.find((f) => f.key === k)?.label ?? k), missing: !o.uploaded?.has(k) }));
+          for (const f of files) {
+            const note = `“${f.name}” isn't uploaded yet, so an email that carries it couldn't go: upload it in Details, Files.`;
+            if (f.missing && !notes.includes(note)) notes.push(note);
+          }
+          steps.push({
+            at: t.toISOString(),
+            kind: "send",
+            text: `Emails ${state.email}`,
+            preview: { subject: c.email.subject, body: words.ok ? words.text.trim() : c.email.text.split("\n--\n")[0], ...(files.length ? { files } : {}) },
+          });
         }
         break;
       }

@@ -327,8 +327,8 @@ With Cache Components: anything that reads cookies, search params or the databas
 - Automations (Leads v2 R3): `lib/automations/`. An automation is a zod-checked JSON definition (`definition.ts`:
   trigger event + match + optional condition, exits, `oncePerPerson`, `subjectKey`, steps: email, text, alert, wait
   (minutes/hours/days keep the New York clock across DST; `at` = a time of day), before_appointment (minutes, negative
-  = after), if/else, tags, stage, task, end), compiled to a flat program; each run is pinned to its version. The 11 in
-  `library.ts` (wording copied from what HighLevel sent; Marcel approves before any is On) are kept in step with the
+  = after), if/else, tags, stage, task, end), compiled to a flat program; each run is pinned to its version. The 12 in
+  `library.ts` (wording copied from what HighLevel sent, or Spiral NY's own ask; Marcel approves before any is On) are kept in step with the
   code by `syncLibrary` (new ones start Off; a changed definition publishes a new version). Events: `emit(tx, …)` in
   the same transaction as the change (`events.ts`; people, forms, Leads mutations, tags, opt-outs, texts and mail in,
   HighLevel replies); `starts: false` for imports and syncs; a run's own events carry `cause` + depth (an automation
@@ -352,6 +352,20 @@ With Cache Components: anything that reads cookies, search params or the databas
   panel (what each does next; "Stop for this lead" asks first). Test runs leave no lead history. Data:
   `0013_automations.sql` (automations, automation_versions, automation_events, automation_runs with one active run
   per automation + person + subject, automation_run_log; lead_events `automation_started`/`automation_ended`).
+  Files on emails: a definition names its PDFs (`files`: key + the name the lead sees) and an email step carries up to 3
+  (`attachments`: keys); the PDFs themselves are uploaded apart from the definition (`spiral.automation_files` →
+  `spiral.files` → `lib/storage`, `0031_automation_files.sql`), so the library's automations keep following the code and
+  a replaced file goes with every email from then on (the old bytes stay: queued and sent emails point at them).
+  `attachments.ts` (client-safe rules: PDFs only, known by their bytes; 2 MB a file, 2.5 MB an email, since Gmail takes
+  the whole email in one request), `files.ts` (upload, `filesNeeded`, `emailAttachments`). Uploads:
+  `POST /api/automations/<key>/files` (Marcel/OpsLabs, same-site only, body capped as it arrives); GET
+  `/api/automations/<key>/files/<slot>` downloads it (sandboxed). Test/On (`setMode`) and a publish while live refuse
+  while a file an email carries isn't uploaded or an email's files are too large; at send a missing file fails the
+  step in words, and the outbox never sends an email without a file it carries (gone: failed `file_missing`; a storage
+  hiccup: tried again). The outbox reads stored files through `dispatchDeps().readFile` (`lib/storage`). Builder:
+  Details → "Files its emails carry" (`components/automations/files.tsx`: names, upload/replace, download, remove asks
+  and takes it off its emails), the email step's "Files it carries" (Attach a file: its files, or upload a new PDF),
+  the preview and Try it list them, a step reads "Email “…”, with a file", and the header says what isn't uploaded.
 - Forms, onboarding and calendar (Leads v2 R4). Forms: `lib/forms/` — `definition.ts` (client-safe zod definition:
   fields text/long_text/email/phone/select/checkbox/sms_consent/photo/password, `target` = what an answer fills on the
   record, wording, thanks, consent `links`, Welcome `accounts`; `formProblems` in words; `FORM_LIBRARY` = HighLevel's
@@ -391,6 +405,13 @@ With Cache Components: anything that reads cookies, search params or the databas
   and sent it twice when both the WPForms and Stripe Zaps tagged) → the Welcome form link → onboarding. "Successful
   licensing asociation" (a tag the team adds) → `licensing_association_welcome` (the card to Signed first, then the email). The six agent tags (`AGENT_TAGS`, confirmed by Spiral NY 2026-12-11) are spelled as HighLevel has them ("no licence", "asociation"); a tag matches however it's spelled (`lib/tag-key.ts` `tagKey`) in the import, tag triggers and the tag picker. Unfinished sign-up →
   `unfinished_signup` ("✅ You're Almost There!", linking back to `{{form_page}}`). Stripe itself is never connected.
+  The agreement and W-9 (Spiral NY's ask, 2026-12-15; plan sent to them for review): `agent_documents` (Sign-ups, Off):
+  15 minutes after a completed sign-up, their plan's PDF from info@ (Park Your License, Referral, else the Independent
+  Contractor Agreement, W-9 and onboarding form for 100%/90% and unknown plans), reminders with it again at 3 and 7 days
+  (10 AM), then a task for the lead's assignee at 10 days; it ends when the team adds the tag "Documents received"
+  (checked before each email; a reply doesn't stop it) or they opt out. The three PDFs are the client's (kept only in
+  gitignored `deliverables/contracts/`, uploaded per database in Details, Files; never in the repo). No phone number
+  in it until Spiral NY gives one (the contracts' footer number, 212-381-0596, wasn't one they recognised).
   Onboarding: `lib/onboarding/` — `crypt.ts` (SHA-512 crypt, Drepper's spec and vectors; the password becomes a `$6$`
   hash at once and only that is kept, AES-GCM encrypted, until Google has it; dropped on decline or after 30 days),
   `store.ts` (made from a Welcome form with a proposed `firstlast@spiralny.com`, team text; approve (anyone on the
@@ -587,7 +608,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   team's day end to end, Settings, a conversation and a reply on the board, which write "UI check …" data, so only against
   localhost; part 7 checks what HighLevel brought over, read-only; part 8 walks an automation in Test mode and puts
   it back; part 9 sends the contact form and a Welcome form and approves and declines on Onboarding; part 10 Calls
-  settings; part 11 builds, publishes, tries and archives an automation; part 12 the switch-over checklist) — real
-  headless Chrome, no packages
+  settings; part 11 builds, publishes, tries and archives an automation; part 12 the switch-over checklist; part 13
+  newsletters; part 14 files on an automation's emails) — real headless Chrome, no packages
 - `DATABASE_URL=… npm run db:migrate` — apply migrations to Supabase
 - `DATABASE_URL=… npm run grant -- <email> <owner|team|opslabs> ["Name"]` — give a Supabase Auth user access

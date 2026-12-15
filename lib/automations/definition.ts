@@ -77,8 +77,14 @@ export const ConditionSchema: z.ZodType<Condition> = z.lazy(() =>
 const id = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, "Step ids are short lower-case words.");
 const text = (max: number) => z.string().trim().min(1).max(max);
 
+/** A file's short name in a definition ("agreement"); the file itself is uploaded in the builder. */
+const fileKey = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, "A file's key is a short lower-case word.");
+
+/** How many files an automation can name, and one email can carry. */
+export const FILE_LIMITS = { perAutomation: 10, perEmail: 3 } as const;
+
 export type Step =
-  | { id: string; type: "email"; subject: string; body: string; maxLateMinutes: number; purpose?: "automated" | "marketing" }
+  | { id: string; type: "email"; subject: string; body: string; maxLateMinutes: number; purpose?: "automated" | "marketing"; attachments?: string[] }
   | { id: string; type: "text"; body: string; maxLateMinutes: number; quietHours: "defer" | "skip" }
   | { id: string; type: "alert"; text: string }
   | { id: string; type: "wait"; minutes?: number; hours?: number; days?: number; at?: string }
@@ -91,7 +97,18 @@ export type Step =
 
 export const StepSchema: z.ZodType<Step> = z.lazy(() =>
   z.discriminatedUnion("type", [
-    z.object({ id, type: z.literal("email"), subject: text(200), body: text(20_000), maxLateMinutes: z.number().int().min(1).max(60 * 24 * 14), purpose: z.enum(["automated", "marketing"]).optional() }).strict(),
+    z
+      .object({
+        id,
+        type: z.literal("email"),
+        subject: text(200),
+        body: text(20_000),
+        maxLateMinutes: z.number().int().min(1).max(60 * 24 * 14),
+        purpose: z.enum(["automated", "marketing"]).optional(),
+        /** Keys of the automation's `files`, sent with the email as attachments. */
+        attachments: z.array(fileKey).min(1).max(FILE_LIMITS.perEmail).optional(),
+      })
+      .strict(),
     z.object({ id, type: z.literal("text"), body: text(1600), maxLateMinutes: z.number().int().min(1).max(60 * 24 * 14), quietHours: z.enum(["defer", "skip"]) }).strict(),
     z.object({ id, type: z.literal("alert"), text: text(600) }).strict(),
     z
@@ -135,9 +152,19 @@ export const DefinitionSchema = z
     /** Event data that tells runs for the same person apart (one run per appointment). */
     subjectKey: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/).optional(),
     steps: z.array(StepSchema).min(1),
+    /** Files its emails can carry, each by a key and a name ("Park Your License agreement and W-9"). */
+    files: z
+      .array(z.object({ key: fileKey, label: z.string().trim().min(1).max(120) }).strict())
+      .max(FILE_LIMITS.perAutomation)
+      .optional(),
   })
   .strict()
   .superRefine((d, ctx) => {
+    const fileKeys = new Set<string>();
+    for (const f of d.files ?? []) {
+      if (fileKeys.has(f.key)) ctx.addIssue({ code: "custom", message: `Two files are called “${f.key}”.` });
+      fileKeys.add(f.key);
+    }
     const seen = new Set<string>();
     const walk = (steps: Step[]) => {
       for (const s of steps) {
@@ -147,6 +174,10 @@ export const DefinitionSchema = z
           walk(s.then);
           walk(s.else ?? []);
         }
+        if (s.type === "email")
+          for (const k of s.attachments ?? []) if (!fileKeys.has(k)) ctx.addIssue({ code: "custom", message: `The email “${s.id}” carries a file that isn't in the list.` });
+        if (s.type === "email" && new Set(s.attachments ?? []).size !== (s.attachments ?? []).length)
+          ctx.addIssue({ code: "custom", message: `The email “${s.id}” carries the same file twice.` });
         if (s.type === "before_appointment" && d.subjectKey !== "appointmentId")
           ctx.addIssue({ code: "custom", message: "A wait for an appointment needs runs kept per appointment (subjectKey: appointmentId)." });
       }
@@ -163,6 +194,18 @@ export type Instruction =
   | { op: "branch"; stepId: string; when: Condition; elseAt: number }
   | { op: "jump"; to: number }
   | { op: "end"; stepId: string };
+
+/** The keys of the files the emails carry, on any path, each once. */
+export function attachedFiles(steps: Step[] | undefined, out = new Set<string>()): Set<string> {
+  for (const s of steps ?? []) {
+    if (s?.type === "email") for (const k of s.attachments ?? []) out.add(k);
+    if (s?.type === "if") {
+      attachedFiles(s.then, out);
+      attachedFiles(s.else ?? [], out);
+    }
+  }
+  return out;
+}
 
 /** Whether any step, on any path, sends an email (each one carries Spiral NY's postal address). */
 export function sendsEmail(steps: Step[]): boolean {

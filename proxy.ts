@@ -43,7 +43,7 @@ export async function proxy(request: NextRequest) {
   if (!signedIn && !isSignIn && !isAction) {
     // Data the page fetches in the background (the detail panel) answers plainly instead of redirecting,
     // so the page can say "sign in again" rather than trying to read the sign-in page as data.
-    if (request.nextUrl.pathname.startsWith("/api/analytics/") || request.nextUrl.pathname.startsWith("/api/leads/")) {
+    if (["/api/analytics/", "/api/leads/", "/api/automations/"].some((p) => request.nextUrl.pathname.startsWith(p))) {
       return copyAuth(response, NextResponse.json({ error: "Sign in to see this." }, { status: 401 }));
     }
     const target = request.nextUrl.clone();

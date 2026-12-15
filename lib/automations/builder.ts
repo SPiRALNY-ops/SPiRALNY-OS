@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { Db } from "@/lib/db/types";
 import { compile, EVENT_TYPES, type Definition, type EventType } from "./definition";
 import { checkDefinition, setMode } from "./engine";
+import { filesNeeded } from "./files";
 
 type Tx = Pick<Db, "query">;
 type Result = { ok: true } | { ok: false; error: string };
@@ -99,11 +100,19 @@ export async function discardDraft(db: Tx, key: string): Promise<Result> {
 /** The draft becomes the next version (checked in full first). Runs already going keep theirs. */
 export async function publishDraft(db: Db, key: string, actorId: string): Promise<{ ok: true; version: number } | { ok: false; error: string }> {
   return db.transaction(async (tx) => {
-    const [a] = await tx.query<{ id: string; draft: Draft | null; source: string }>("select id, draft, source from spiral.automations where key = $1 and archived_at is null for update", [key]);
+    const [a] = await tx.query<{ id: string; draft: Draft | null; source: string; mode: string }>(
+      "select id, draft, source, mode from spiral.automations where key = $1 and archived_at is null for update",
+      [key],
+    );
     if (!a) return { ok: false, error: "That automation doesn't exist." };
     if (!a.draft) return { ok: false, error: "There are no changes to publish." };
     const checked = checkDefinition(a.draft.definition);
     if (!checked.ok) return { ok: false, error: checked.error };
+    // Live (Test or On), its emails' files must be there before the version that carries them is.
+    if (a.mode !== "off") {
+      const needed = await filesNeeded(tx, key, checked.definition);
+      if (needed.length) return { ok: false, error: needed.join(" ") };
+    }
     const [latest] = await tx.query<{ number: number }>("select number from spiral.automation_versions where automation_id = $1 order by number desc limit 1", [a.id]);
     const number = (latest?.number ?? 0) + 1;
     await tx.query("insert into spiral.automation_versions (automation_id, number, definition, program, published_by) values ($1, $2, $3::jsonb, $4::jsonb, $5)", [

@@ -223,6 +223,31 @@ describe("sending", () => {
     expect(email.sent[0].attachments).toEqual([{ filename: "guide.pdf", contentType: "application/pdf", content: Buffer.from("a/b") }]);
   });
 
+  it("never sends an email without a file it carries: a missing file fails it, a storage hiccup tries again", async () => {
+    const p = await person();
+    const gone = await queueMessage(db, emailTo(p, { subject: "Gone" }));
+    const later = await queueMessage(db, emailTo(p, { subject: "Later" }));
+    for (const [id, path] of [
+      [gone, "files/gone"],
+      [later, "files/later"],
+    ])
+      await db.query(
+        "insert into spiral.message_attachments (message_id, filename, content_type, size_bytes, storage_path) values ($1, 'Agreement.pdf', 'application/pdf', 3, $2)",
+        [id, path],
+      );
+    await dispatch(
+      deps({
+        readFile: async (path) => {
+          if (path === "files/gone") return null;
+          throw new Error("storage timed out");
+        },
+      }),
+    );
+    expect(email.sent).toEqual([]);
+    expect(await msg(gone)).toMatchObject({ status: "failed", error_code: "file_missing", error: "The file “Agreement.pdf” it carries is missing, so it wasn't sent." });
+    expect(await msg(later)).toMatchObject({ status: "queued", error: "The file “Agreement.pdf” couldn't be read just now." });
+  });
+
   it("waits for a scheduled time", async () => {
     const p = await person();
     const id = await queueMessage(db, emailTo(p, { sendAfter: new Date(AFTERNOON.getTime() + 3_600_000) }));

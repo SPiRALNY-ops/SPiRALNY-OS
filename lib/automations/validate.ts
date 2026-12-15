@@ -4,7 +4,7 @@
  * published). Client-safe. The schema's own check runs last and catches anything else.
  */
 import { unusableFields } from "./compose";
-import { DefinitionSchema, type Definition, type Step } from "./definition";
+import { DefinitionSchema, FILE_LIMITS, type Definition, type Step } from "./definition";
 
 const TYPE_WORDS: Record<Step["type"], string> = {
   email: "Email",
@@ -30,6 +30,12 @@ export function definitionProblems(input: unknown): string[] {
   const out: string[] = [];
   if (!d.trigger?.event) out.push("Choose what starts it.");
   if (!Array.isArray(d.steps) || d.steps.length === 0) out.push("Add at least one step.");
+  const files = Array.isArray(d.files) ? d.files : [];
+  const fileKeys = new Set(files.map((f) => f.key));
+  files.forEach((f, i) => {
+    if (blank(f.label)) out.push(`File ${i + 1} has no name (Details, Files).`);
+  });
+  if (files.length > FILE_LIMITS.perAutomation) out.push(`An automation can have at most ${FILE_LIMITS.perAutomation} files (Details, Files).`);
   const seen = new Set<string>();
   let n = 0;
   const walk = (steps: Step[] | undefined, where: string) => {
@@ -42,6 +48,8 @@ export function definitionProblems(input: unknown): string[] {
         case "email":
           if (blank(s.subject)) out.push(`${at}: the subject is empty.`);
           if (blank(s.body)) out.push(`${at}: the email is empty.`);
+          if (s.attachments?.some((k) => !fileKeys.has(k))) out.push(`${at}: it carries a file that was removed from Files.`);
+          if ((s.attachments?.length ?? 0) > FILE_LIMITS.perEmail) out.push(`${at}: an email can carry at most ${FILE_LIMITS.perEmail} files.`);
           break;
         case "text":
           if (blank(s.body)) out.push(`${at}: the text is empty.`);

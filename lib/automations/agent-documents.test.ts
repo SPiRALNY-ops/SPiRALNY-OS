@@ -16,21 +16,26 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openPglite } from "@/lib/db/drivers";
 import { runMigrations } from "@/lib/db/migrate";
 import type { Db } from "@/lib/db/types";
+import { importMail } from "@/lib/messaging/inbound";
 import { dispatch, suppress } from "@/lib/messaging/outbox";
 import type { EmailProvider, OutgoingEmail } from "@/lib/messaging/providers";
 import { DEFAULT_SETTINGS, writeSettings } from "@/lib/messaging/settings";
 import { localStorageAt, type Storage } from "@/lib/storage";
+import type { GmailFullMessage, Mailbox } from "@/lib/sources/gmail-workspace";
+import { buildMime } from "@/lib/sources/mime";
+import { writeMarker } from "@/lib/sync/lease";
+import { addTag } from "@/lib/leads/messaging";
 import { attachmentName, emailsWithFiles, fileKeyFor, fileProblems, isPdf, labelFromFilename, MAX_EMAIL_FILES_BYTES, MAX_FILE_BYTES, sizeWords } from "./attachments";
 import { publishDraft, saveDraft } from "./builder";
 import { buildHistory } from "@/lib/leads/history";
-import { attachedFiles, DefinitionSchema, goalWords, MAX_ALSO, startsOf, type Definition, type Step } from "./definition";
+import { attachedFiles, DefinitionSchema, goalWords, MAX_ALSO, replyAddressProblem, startsOf, type Definition, type Step } from "./definition";
 import { describeCondition, describeStep, describeTrigger } from "./describe";
 import { dryRun } from "./dry-run";
 import { checkDefinition, processEvents, runDue, setMode, syncLibrary, type EngineDeps } from "./engine";
 import { emit } from "./events";
 import { automationFiles, filesNeeded, uploadAutomationFile } from "./files";
-import { DOCUMENTS_RECEIVED, LIBRARY, WELCOME_TAGS } from "./library";
-import { automationRuns, automationsByTag, labelRuns, runTotals } from "./queries";
+import { DOCUMENTS_BACK_TO, DOCUMENTS_RECEIVED, LIBRARY, WELCOME_TAGS } from "./library";
+import { automationRuns, automationsByTag, labelRuns, personRuns, runTotals } from "./queries";
 import { lastAction, runGroup, runGroupWords } from "./run-filters";
 import { evaluate, type LeadState } from "./state";
 import { definitionProblems } from "./validate";
@@ -142,6 +147,22 @@ describe("the rules for files", () => {
     // A reply doesn't stop it (it may be a question); the team marks the documents received.
     expect(d.exits).toEqual(["removed", "opted_out"]);
     expect(d.oncePerPerson).toBe(true);
+    // Every one of its emails sends their replies (the signed copies) to info@ and support@ both; no other automation's does.
+    const replyTos: string[] = [];
+    const walk = (steps: Step[]) => {
+      for (const s of steps) {
+        if (s.type === "email") replyTos.push(`${s.id}:${(s.replyTo ?? []).join(",")}`);
+        if (s.type === "if") {
+          walk(s.then);
+          walk(s.else ?? []);
+        }
+      }
+    };
+    walk(d.steps);
+    expect(replyTos).toHaveLength(9);
+    expect(new Set(replyTos.map((r) => r.split(":")[1]))).toEqual(new Set(["info@spiralny.com,support@spiralny.com"]));
+    expect(DOCUMENTS_BACK_TO).toEqual(["info@spiralny.com", "support@spiralny.com"]);
+    expect(JSON.stringify(LIBRARY.filter((a) => a.key !== "agent_documents").map((a) => a.definition))).not.toContain("replyTo");
     expect(emailsWithFiles(d.steps).map((e) => `${e.id}:${e.keys.join(",")}`)).toEqual([
       "first_park:park",
       "first_referral:referral",
@@ -248,6 +269,44 @@ describe("more than one way in", () => {
     expect(evaluate(c, { ...lead, plan: "Park Your License" }, {})).toBe(true);
     // Other context keys stay as they were: any case, same words.
     expect(evaluate({ contextIs: { key: "formKind", equals: "signup" } }, lead, { formKind: "SignUp" })).toBe(true);
+  });
+});
+
+describe("where replies go", () => {
+  it("only to Spiral NY's own addresses, a few at most, each once, said in words", () => {
+    expect(replyAddressProblem("Support@SpiralNY.com ")).toBeNull();
+    expect(replyAddressProblem("gene@spiralnyrealestate.com")).toBeNull();
+    expect(replyAddressProblem("someone@gmail.com")).toBe("Replies can only go to Spiral NY's own addresses (@spiralny.com), not someone@gmail.com.");
+    expect(replyAddressProblem("support@spiralny.com.evil.io")).toBe("Replies can only go to Spiral NY's own addresses (@spiralny.com), not support@spiralny.com.evil.io.");
+    expect(replyAddressProblem("support")).toBe("“support” isn't an email address.");
+    const base = { trigger: { event: "tag.added" }, steps: [email({ replyTo: ["info@spiralny.com", "support@spiralny.com"] })] };
+    expect((DefinitionSchema.parse(base).steps[0] as Extract<Step, { type: "email" }>).replyTo).toEqual(["info@spiralny.com", "support@spiralny.com"]);
+    expect(DefinitionSchema.parse({ ...base, steps: [email({ replyTo: [" Support@SpiralNY.com"] })] }).steps[0]).toMatchObject({ replyTo: ["support@spiralny.com"] });
+    expect(DefinitionSchema.safeParse({ ...base, steps: [email({ replyTo: ["someone@gmail.com"] })] }).success).toBe(false);
+    expect(DefinitionSchema.safeParse({ ...base, steps: [email({ replyTo: ["info@spiralny.com", "info@spiralny.com"] })] }).success).toBe(false);
+    expect(DefinitionSchema.safeParse({ ...base, steps: [email({ replyTo: [] })] }).success).toBe(false);
+    expect(DefinitionSchema.safeParse({ ...base, steps: [email({ replyTo: ["a@spiralny.com", "b@spiralny.com", "c@spiralny.com", "d@spiralny.com"] })] }).success).toBe(false);
+    expect(definitionProblems({ ...base, steps: [email({ replyTo: ["someone@gmail.com"] })] })).toEqual([
+      "Step 1 (Email): Replies can only go to Spiral NY's own addresses (@spiralny.com), not someone@gmail.com.",
+    ]);
+    expect(definitionProblems(base)).toEqual([]);
+  });
+
+  it("the email says it in its Reply-To header, and a header can't be smuggled in", () => {
+    const mime = buildMime({
+      from: { name: "Spiral NY", address: "info@spiralny.com" },
+      to: { address: "jane@example.com" },
+      subject: "Hi",
+      text: "Hi",
+      html: "<p>Hi</p>",
+      messageId: "<1@spiralny.com>",
+      replyTo: [{ address: "info@spiralny.com" }, { address: "support@spiralny.com" }],
+    });
+    expect(mime).toContain("\r\nReply-To: info@spiralny.com, support@spiralny.com\r\n");
+    expect(buildMime({ from: { address: "info@spiralny.com" }, to: { address: "jane@example.com" }, subject: "Hi", text: "", html: "", messageId: "<2@spiralny.com>" })).not.toContain("Reply-To");
+    expect(() =>
+      buildMime({ from: { address: "info@spiralny.com" }, to: { address: "jane@example.com" }, subject: "Hi", text: "", html: "", messageId: "<3@x>", replyTo: [{ address: "a@spiralny.com\r\nBcc: x@evil.io" }] }),
+    ).toThrow(/Not an email address/);
   });
 });
 
@@ -427,7 +486,6 @@ describe("the agreement and W-9, end to end", () => {
 
     // The team has Park Your License's back on day 2.
     await live(2);
-    await db.query("insert into spiral.tags (name) values ($1)", [DOCUMENTS_RECEIVED]);
     await db.query("insert into spiral.person_tags (person_id, tag_id) select $1, id from spiral.tags where name = $2", [park, DOCUMENTS_RECEIVED]);
     await live(2);
     expect((await sent(park)).map((m) => m.step)).toEqual(["first_park"]);
@@ -471,7 +529,6 @@ describe("the agreement and W-9, end to end", () => {
     await live(1);
 
     // Tagged by the team (spelled their own way): the run ends at once, not at its next step.
-    await db.query("insert into spiral.tags (name) values ($1)", [DOCUMENTS_RECEIVED]);
     await db.query("insert into spiral.person_tags (person_id, tag_id) select $1, id from spiral.tags where name = $2", [back, DOCUMENTS_RECEIVED]);
     await emit(db, { type: "tag.added", personId: back, data: { tag: "documents  RECEIVED" }, at: clock });
     await processEvents(deps);
@@ -503,6 +560,104 @@ describe("the agreement and W-9, end to end", () => {
     const page = await automationRuns(db, "agent_documents", { limit: 1, offset: 1 });
     expect(page).toHaveLength(1);
     expect(await automationRuns(db, "agent_documents", { filter: "failed" })).toEqual([]);
+  });
+
+  it("their reply to info@ and support@ lands once on their page with the signed PDFs, and “Mark Documents received” ends it", async () => {
+    await uploadAll();
+    await setMode(db, "agent_documents", "on", ME);
+    clock = new Date(Math.max(clock.getTime(), Date.now()));
+    const jane = await person("Park Your License");
+    const [{ email: address }] = await db.query<{ email: string }>("select email from spiral.people where id = $1", [jane]);
+    await signup(jane, null);
+    await tickAll();
+    advance(15);
+    await tickAll();
+    const [first] = await db.query<{ rfc_message_id: string; reply_to: string[] }>(
+      "select rfc_message_id, reply_to from spiral.messages where person_id = $1 and automation_step = 'first_park'",
+      [jane],
+    );
+    expect(first.reply_to).toEqual(DOCUMENTS_BACK_TO);
+
+    // They press Reply: their email goes to both addresses, with the signed copies. info@ gets it
+    // twice when support@ passes its mail on to info@ (a group info@ is in): Gmail can keep both.
+    const b64 = (x: string) => Buffer.from(x).toString("base64url");
+    const copy = (id: string): GmailFullMessage =>
+      ({
+        id,
+        threadId: `thread-${id}`,
+        labelIds: ["INBOX", "UNREAD"],
+        internalDate: String(clock.getTime()),
+        payload: {
+          mimeType: "multipart/mixed",
+          headers: [
+            { name: "From", value: `Jane Doe <${address}>` },
+            { name: "To", value: "info@spiralny.com, support@spiralny.com" },
+            { name: "Subject", value: "Re: Your SPiRALNY agreement and W-9" },
+            { name: "Message-ID", value: "<signed-copies@example.com>" },
+            { name: "In-Reply-To", value: first.rfc_message_id ?? "" },
+          ],
+          parts: [
+            { mimeType: "text/plain", body: { data: b64("Signed copies attached. Thanks!") } },
+            { mimeType: "application/pdf", filename: "Agreement signed.pdf", body: { attachmentId: `${id}-a`, size: 52_000 } },
+            { mimeType: "application/pdf", filename: "W-9 signed.pdf", body: { attachmentId: `${id}-b`, size: 48_000 } },
+          ],
+        },
+      }) as never;
+    let inbox: string[] = [];
+    const mailbox = {
+      profile: async () => ({ emailAddress: "info@spiralny.com", historyId: "200" }),
+      messagesAddedSince: async () => {
+        const ids = inbox;
+        inbox = [];
+        return { ids, historyId: "200" };
+      },
+      search: async () => [],
+      metadata: async (id: string) => copy(id),
+      full: async (id: string) => copy(id),
+      attachment: async () => Buffer.alloc(0),
+      send: async () => {
+        throw new Error("not used");
+      },
+    } as unknown as Mailbox;
+    await writeMarker(db, "gmail_history_id", "100");
+    await writeMarker(db, "gmail_import_at", clock.toISOString());
+    const read = () => importMail({ db, mailbox, mailAddress: "info@spiralny.com" });
+    inbox = ["g-direct"];
+    expect(await read()).toMatchObject({ status: "ok", stored: 1 });
+    inbox = ["g-via-support"];
+    expect(await read()).toMatchObject({ status: "ok", stored: 0 });
+
+    // On their page once, unread, with both PDFs as Gmail's pointers (no copy kept in Spiral OS).
+    const theirs = await db.query<{ id: string; read_at: Date | null; subject: string }>(
+      "select id, read_at, subject from spiral.messages where person_id = $1 and direction = 'in'",
+      [jane],
+    );
+    expect(theirs).toEqual([{ id: expect.any(String), read_at: null, subject: "Re: Your SPiRALNY agreement and W-9" }]);
+    expect(
+      await db.query("select filename, size_bytes, storage_path, provider_ref from spiral.message_attachments where message_id = $1 order by filename", [theirs[0].id]),
+    ).toEqual([
+      { filename: "Agreement signed.pdf", size_bytes: 52_000, storage_path: null, provider_ref: "g-direct-a" },
+      { filename: "W-9 signed.pdf", size_bytes: 48_000, storage_path: null, provider_ref: "g-direct-b" },
+    ]);
+    const [{ n: received }] = await db.query<{ n: number }>(
+      "select count(*)::int as n from spiral.automation_events where person_id = $1 and type = 'message.received'",
+      [jane],
+    );
+    expect(received).toBe(1);
+
+    // A reply doesn't stop it (it may be a question): the team marks it, from the run on their page.
+    await processEvents(deps);
+    expect(await runOf(jane)).toMatchObject({ status: "active" });
+    expect((await personRuns(db, jane)).active.map((r) => r.goal)).toEqual([{ tag: DOCUMENTS_RECEIVED, met: false }]);
+    expect(await addTag(db, GENE, { id: jane, name: DOCUMENTS_RECEIVED })).toMatchObject({ ok: true, changed: true });
+    // Until the next tick ends it, the page says it's ending, and every step checks the tag first.
+    expect((await personRuns(db, jane)).active.map((r) => r.goal)).toEqual([{ tag: DOCUMENTS_RECEIVED, met: true }]);
+    await processEvents(deps);
+    expect(await runOf(jane)).toEqual({ status: "done", exit_reason: "Sent the documents back" });
+    await live(10);
+    expect((await sent(jane)).map((m) => m.step)).toEqual(["first_park"]);
+    // One tag: the library made it, so the button and the tag picker use the same one.
+    expect(await db.query("select name from spiral.tags where lower(name) like 'documents%'")).toEqual([{ name: DOCUMENTS_RECEIVED }]);
   });
 
   it("stops when they opt out, and never sends twice for a second sign-up", async () => {
@@ -655,6 +810,10 @@ describe("the agreement and W-9, end to end", () => {
     expect(summary.sent).toBe(1);
     expect(out[0].subject).toBe("Your SPiRALNY agreement and W-9");
     expect(out[0].attachments).toEqual([{ filename: "SPiRALNY Park Your License agreement and W-9.pdf", contentType: "application/pdf", content: files.park }]);
+    // Their reply, with the signed copies, goes to info@ and support@ both (Spiral NY keeps a record of every contract).
+    expect(out[0].replyTo).toEqual([{ address: "info@spiralny.com" }, { address: "support@spiralny.com" }]);
+    expect(buildMime({ ...out[0], messageId: out[0].rfcMessageId })).toContain("\r\nReply-To: info@spiralny.com, support@spiralny.com\r\n");
+    expect(out[0].text).toContain("reply to this email with the signed copies attached: your reply goes to info@spiralny.com and support@spiralny.com.");
     // Automated: the postal address and an unsubscribe link, and it never counts as the team's contact.
     expect(out[0].listUnsubscribe).not.toBeNull();
     expect(await db.query("select first_contacted_at from spiral.people where id = $1", [p])).toEqual([{ first_contacted_at: null }]);
@@ -669,6 +828,7 @@ describe("the agreement and W-9, end to end", () => {
     const emails = run.steps.filter((s) => s.kind === "send");
     expect(emails).toHaveLength(3);
     expect(emails[0].preview?.files).toEqual([{ name: "SPiRALNY Park Your License agreement and W-9.pdf", missing: false }]);
+    expect(emails[0].text).toMatch(/^Emails jane\w+@example\.com; their replies go to info@spiralny\.com and support@spiralny\.com$/);
     expect(run.notes).toEqual([]);
     const other = await person("Referral");
     const missing = await dryRun(db, d, other, { now: clock, timeZone: TZ, appUrl: null, uploaded: new Set(["park"]) });
@@ -677,7 +837,6 @@ describe("the agreement and W-9, end to end", () => {
     expect(run.goal).toBe("It's done when they're tagged “Documents received”.");
     expect(run.steps.at(-1)?.text).toBe("Finished: nothing back after 10 days.");
     // Someone the team already has the documents from: done at once, nothing sent.
-    await db.query("insert into spiral.tags (name) values ($1)", [DOCUMENTS_RECEIVED]);
     await db.query("insert into spiral.person_tags (person_id, tag_id) select $1, id from spiral.tags where name = $2", [p, DOCUMENTS_RECEIVED]);
     const done = await dryRun(db, d, p, { now: clock, timeZone: TZ, appUrl: null, uploaded: new Set(["park"]) });
     if (!done.ok) throw new Error(done.error);

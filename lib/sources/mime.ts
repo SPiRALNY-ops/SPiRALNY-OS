@@ -21,6 +21,8 @@ export type MimeMessage = {
   messageId: string;
   inReplyTo?: string | null;
   references?: string | null;
+  /** Where replies go, when not to From (RFC 5322 Reply-To: one address or a few). */
+  replyTo?: Address[] | null;
   /** RFC 2369 + RFC 8058: the one-click URL first, then a mailto. */
   listUnsubscribe?: { url: string; mailto?: string } | null;
   attachments?: MimeAttachment[];
@@ -106,6 +108,7 @@ export function buildMime(m: MimeMessage): string {
     `Date: ${(m.date ?? new Date()).toUTCString().replace("GMT", "+0000")}`,
     `Message-ID: ${oneLine(m.messageId)}`,
   ];
+  if (m.replyTo?.length) headers.push(`Reply-To: ${m.replyTo.map(formatAddress).join(", ")}`);
   if (m.inReplyTo) headers.push(`In-Reply-To: ${oneLine(m.inReplyTo)}`);
   if (m.references) headers.push(`References: ${oneLine(m.references)}`);
   if (m.listUnsubscribe) {

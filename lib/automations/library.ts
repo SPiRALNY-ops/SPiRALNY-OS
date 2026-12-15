@@ -116,6 +116,8 @@ const AGENT_DOCUMENTS = [
  */
 export const WELCOME_TAGS = ["welcome new agent", "welcome new agent no licence", "referral agent", "park license", "successful licensing asociation"];
 export const DOCUMENTS_RECEIVED = "Documents received";
+/** Where the signed copies go back (Spiral NY, 2026-12-16: both, to keep a record of every contract): the emails' Reply-To. */
+export const DOCUMENTS_BACK_TO = ["info@spiralny.com", "support@spiralny.com"];
 const DOCS_SIGN_OFF = "Warmest regards,\nSPiRALNY";
 const docWords = (docs: readonly string[]) => (docs.length > 2 ? "agreement, W-9 and onboarding form" : "agreement and W-9");
 
@@ -125,7 +127,7 @@ const DOCUMENT_EMAILS = {
     body: [
       "Hi {{first_name|there}},",
       `Welcome to SPiRALNY! To finish setting you up, please complete and sign the documents attached:\n${d.docs.map((x) => `• ${x}`).join("\n")}`,
-      "You can fill them in on screen in any PDF app, or print, sign and scan them. When they're done, reply to this email with the signed copies attached.",
+      "You can fill them in on screen in any PDF app, or print, sign and scan them. When they're done, reply to this email with the signed copies attached: your reply goes to info@spiralny.com and support@spiralny.com.",
       // No phone number until Spiral NY gives one: the contracts' footer has 212-381-0596, which they didn't recognise (2026-12-15).
       "Questions? Just reply to this email.",
       DOCS_SIGN_OFF,
@@ -158,7 +160,14 @@ const DOCUMENT_EMAILS = {
  */
 function documentsByPlan(round: keyof typeof DOCUMENT_EMAILS, maxLateMinutes: number) {
   const [park, referral, ica] = AGENT_DOCUMENTS;
-  const email = (d: (typeof AGENT_DOCUMENTS)[number]) => ({ id: `${round}_${d.id}`, type: "email" as const, ...DOCUMENT_EMAILS[round](d), maxLateMinutes, attachments: [d.id] });
+  const email = (d: (typeof AGENT_DOCUMENTS)[number]) => ({
+    id: `${round}_${d.id}`,
+    type: "email" as const,
+    ...DOCUMENT_EMAILS[round](d),
+    maxLateMinutes,
+    attachments: [d.id],
+    replyTo: DOCUMENTS_BACK_TO,
+  });
   const isPlan = (d: typeof park | typeof referral) => ({ any: [{ planIs: [d.plan] }, { contextIs: { key: "tag", equals: d.tag } }] });
   return {
     id: `${round}_by_plan`,
@@ -202,7 +211,7 @@ const SPECS: AutomationSpec[] = [
     key: "agent_documents",
     name: "Agreement and W-9 after a sign-up",
     description:
-      "15 minutes after someone finishes a sign-up form, or is given a welcome tag (welcome new agent, welcome new agent no licence, referral agent, park license or successful licensing association), they get their plan's agreement and W-9 as PDFs from info@, once, with reminders at 3 and 7 days and a task for the team at 10 days. It's done the moment the team adds the tag “Documents received” to them. Upload the three PDFs in Details, Files before switching it on.",
+      "15 minutes after someone finishes a sign-up form, or is given a welcome tag (welcome new agent, welcome new agent no licence, referral agent, park license or successful licensing association), they get their plan's agreement and W-9 as PDFs from info@, once, with reminders at 3 and 7 days and a task for the team at 10 days. Their replies, with the signed copies, go to info@ and support@. It's done the moment the team adds the tag “Documents received” to them. Upload the three PDFs in Details, Files before switching it on.",
     definition: {
       trigger: { event: "form.submitted", match: { entryType: "complete", formKind: "signup" } },
       // Or a welcome tag: added by the team, or by a Zap once they point here (an import never starts it).

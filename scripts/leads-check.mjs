@@ -936,6 +936,8 @@ try {
     check("the change bar says it isn't saved", await waitText("Changes not saved yet."));
     await click('[aria-label="Changes"] button', "Save draft");
     check("Save draft keeps it without making it live", await waitText("Draft saved"));
+    // The page refreshes after a save: Publish is pressed once it can be (a click while it can't is lost).
+    await p.waitFor(`(() => { const b = ${find('[aria-label="Changes"] button', "Publish")}; return !!b && !b.disabled; })()`, 10000);
     await click('[aria-label="Changes"] button', "Publish");
     check("Publish makes it version 1", await waitText("Published: version 1"));
     await open(flowPath);
@@ -993,6 +995,64 @@ try {
     }
     await p.colorScheme("light");
     await p.viewport(1440, 1000);
+
+    // A goal in one click on the lead's page ("Mark “Documents received”"): the run offers it, it
+    // asks first, and the tag ends the run. In Test, on this part's own lead and automation only.
+    const devTick = () =>
+      p.eval(`fetch("/api/dev/automations", { method: "POST", headers: { "content-type": "application/json" }, body: '{"kind":"tick"}' }).then((r) => r.json())`);
+    await open(flowPath);
+    await click("[role=tab]", "Details");
+    await type("#goal-tag", "UI check done");
+    await p.waitFor(`(() => { const b = ${find('[aria-label="Changes"] button', "Publish")}; return !!b && !b.disabled; })()`, 10000);
+    await click('[aria-label="Changes"] button', "Publish");
+    check("a goal is published with it", await waitText("Published: version 2"));
+    await open(flowPath);
+    const flowMode = `[role="radiogroup"][aria-label$="Off, Test or On"] [role="radio"]`;
+    await click(flowMode, "Test");
+    check("and it goes to Test", await p.waitFor(`[...document.querySelectorAll('${flowMode}')].some((b) => b.innerText.trim() === "Test" && b.getAttribute("aria-checked") === "true")`, 10000));
+    await open(`/leads/${builderLead}`);
+    await click("button", "Add a tag");
+    await type(`#tag-${builderLead}`, "ui check tag");
+    await p.press("Enter", "Enter");
+    await p.waitFor(`document.body.textContent.includes("tagged them “ui check tag”")`);
+    const goalTick = await devTick();
+    check("the tag starts it for the lead", goalTick?.events?.started >= 1, JSON.stringify(goalTick?.events));
+    await open(`/leads/${builderLead}`);
+    const runPanel = `[aria-labelledby="automations-${builderLead}"]`;
+    check("the run on their page offers its goal", await p.waitFor(`!!${find(`${runPanel} button`, "Mark “UI check done”")}`, 10000));
+    {
+      const failures = [];
+      for (const theme of ["light", "dark"]) {
+        await p.colorScheme(theme);
+        for (const width of [390, 1024, 1470]) {
+          await p.viewport(width);
+          await open(`/leads/${builderLead}`);
+          const o = await p.eval(OVERFLOW);
+          if (o.sideways > 0 || o.bad.length) failures.push(`${theme} ${width}: sideways ${o.sideways}px ${o.bad.join(",")}`);
+        }
+      }
+      check("the lead's page with the goal button, no sideways scroll", failures.length === 0, failures.join(" | "));
+      await p.colorScheme("light");
+      await p.viewport(1440, 1000);
+      await open(`/leads/${builderLead}`);
+    }
+    await click(`${runPanel} button`, "Mark “UI check done”");
+    check(
+      "marking it asks first (Not yet has the focus)",
+      await p.waitFor(`!!${find('[role="group"]', "Mark “UI check done”? It ends this test for them.")} && document.activeElement?.innerText === "Not yet"`, 4000),
+    );
+    await click('[role="group"] button', "Not yet");
+    check("Not yet leaves it as it was", await p.waitFor(`!document.querySelector('${runPanel} [role="group"]') && !!${find(`${runPanel} button`, "Mark “UI check done”")}`, 4000));
+    await click(`${runPanel} button`, "Mark “UI check done”");
+    await click('[role="group"] button', "Yes, mark it");
+    check(
+      "Yes tags them, and the run says it's ending",
+      await p.waitFor(`(document.querySelector('${runPanel}')?.innerText ?? "").includes("They have “UI check done”: it ends within a minute") && document.body.textContent.includes("tagged them “UI check done”")`, 10000),
+    );
+    await devTick();
+    await open(`/leads/${builderLead}`);
+    check("the next tick ends it, and the panel goes (a test leaves no history)", await p.waitFor(`!document.querySelector('${runPanel}')`, 10000));
+
     await open(flowPath);
     await click("[role=tab]", "Details");
     await click("button", "Archive…");
@@ -1240,6 +1300,12 @@ try {
     await click('[role="menuitem"]', "UI check agreement");
     check("the email carries it, and its card says so", await p.waitFor(`[...document.querySelectorAll("main button[aria-pressed]")].some((b) => b.innerText.includes("with a file"))`, 5000));
     check("the panel lists it as the lead will see it", await p.waitFor(`document.querySelector('aside[aria-label="The chosen step"]')?.innerText.includes("UI check agreement.pdf")`, 5000));
+    // Where their replies go: only Spiral NY's own addresses (a reply can carry a W-9).
+    const replyTo = 'aside[aria-label="The chosen step"] input[id^="reply-to-"]';
+    await type(replyTo, "someone@gmail.com");
+    check("replies can't go outside Spiral NY, said under the field", await p.waitFor(`document.querySelector('aside[aria-label="The chosen step"]').innerText.includes("Replies can only go to Spiral NY's own addresses (@spiralny.com), not someone@gmail.com.")`, 5000));
+    await type(replyTo, "info@spiralny.com, support@spiralny.com");
+    check("…and can go to two of its own", await p.waitFor(`!document.querySelector('aside[aria-label="The chosen step"]').innerText.includes("Replies can only go") && document.querySelector(${JSON.stringify(replyTo)}).getAttribute("aria-invalid") === null`, 5000));
     await click('[aria-label="Changes"] button', "Publish");
     check("it publishes with the file", await waitText("Published: version 1"));
 
@@ -1248,6 +1314,7 @@ try {
     await p.waitFor(`[...document.querySelectorAll("main ul button")].some((b) => b.innerText.includes(${JSON.stringify(filesLead)}))`, 15000);
     await click("main ul button", filesLead);
     check("Try it lists the file with the email", await p.waitFor(`!!document.querySelector('main ul[aria-label="Attached files"]') && document.querySelector("main").innerText.includes("UI check agreement.pdf")`, 20000));
+    check("…and says where their replies go", await p.eval(`document.querySelector("main").innerText.includes("their replies go to info@spiralny.com and support@spiralny.com")`));
 
     await click("[role=tab]", "Details");
     // The publish toast sits over the bottom right of the page until it goes.

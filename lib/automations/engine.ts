@@ -118,6 +118,9 @@ export async function syncLibrary(db: Db, library: AutomationSpec[]): Promise<{ 
       const [row] = a ? [a] : await tx.query<{ id: string; customized_at: Date | null }>("select id, customized_at from spiral.automations where key = $1", [spec.key]);
       const automationId = row.id;
       if (a?.inserted) created++;
+      // Its goal's tag ("Documents received") is there to pick from the start, so nobody has to
+      // type it (a misspelling would never end it).
+      if (checked.definition.goal) await tx.query("insert into spiral.tags (name) values ($1) on conflict (lower(name)) do nothing", [checked.definition.goal.tag]);
       if (!a && (row as { customized_at: Date | null }).customized_at) return; // a person's version now
       const [latest] = await tx.query<{ number: number; definition: unknown }>(
         "select number, definition from spiral.automation_versions where automation_id = $1 order by number desc limit 1 for update",
@@ -724,6 +727,7 @@ async function doInstruction(tx: Tx, deps: EngineDeps, run: ClaimedRun, dueAt: D
         quietHours: "ignore",
         sendAfter: now,
         maxLateAt: new Date(due.getTime() + step.maxLateMinutes * 60_000),
+        replyTo: step.replyTo ?? null,
       });
       for (const f of files)
         await tx.query("insert into spiral.message_attachments (message_id, filename, content_type, size_bytes, storage_path) values ($1, $2, $3, $4, $5)", [

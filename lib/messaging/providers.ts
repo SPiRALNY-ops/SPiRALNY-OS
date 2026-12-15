@@ -24,6 +24,8 @@ export type OutgoingEmail = {
   threadKey: string | null;
   inReplyTo: string | null;
   references: string | null;
+  /** Where replies go, when not to From (empty: From). */
+  replyTo: Address[];
   listUnsubscribe: { url: string; mailto?: string } | null;
   attachments: MimeAttachment[];
 };
@@ -94,6 +96,7 @@ export function gmailProvider(mailbox: Mailbox, address: string): EmailProvider 
         messageId: m.rfcMessageId,
         inReplyTo: m.inReplyTo,
         references: m.references,
+        replyTo: m.replyTo,
         listUnsubscribe: m.listUnsubscribe,
         attachments: m.attachments,
       });

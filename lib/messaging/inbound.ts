@@ -448,6 +448,16 @@ async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }
   }
   person ??= await personByThread(db, meta.threadId, refs);
   if (!person) return "skipped";
+  // The same email a second time: sent to info@ and to an address that passes mail on to info@
+  // (support@, when it's a group info@ is in, for the signed documents), Gmail can keep both
+  // copies. The conversation shows it once, and it counts as one reply.
+  if (!outgoing && messageId) {
+    const [seen] = await db.query(
+      "select 1 from spiral.messages where person_id = $1 and channel = 'email' and direction = 'in' and rfc_message_id = $2 limit 1",
+      [person.id, messageId],
+    );
+    if (seen) return "skipped";
+  }
 
   const full: GmailFullMessage = await mailbox.full(id);
   const read = readPayload(full.payload);

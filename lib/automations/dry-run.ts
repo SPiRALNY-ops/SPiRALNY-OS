@@ -21,6 +21,8 @@ import { evaluate, goalReached, leadState, type RunContext } from "./state";
 
 type Tx = Pick<Db, "query">;
 
+const andList = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : (xs[0] ?? ""));
+
 export type DryStep = {
   /** When it would happen (ISO), or null for checks that take no time. */
   at: string | null;
@@ -120,7 +122,7 @@ export async function dryRun(
           steps.push({
             at: t.toISOString(),
             kind: "send",
-            text: `Emails ${state.email}`,
+            text: `Emails ${state.email}${s.replyTo?.length ? `; their replies go to ${andList(s.replyTo)}` : ""}`,
             preview: { subject: c.email.subject, body: words.ok ? words.text.trim() : c.email.text.split("\n--\n")[0], ...(files.length ? { files } : {}) },
           });
         }

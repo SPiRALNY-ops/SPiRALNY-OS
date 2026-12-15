@@ -5,6 +5,7 @@
  * Client-safe: no database or network code.
  */
 import { z } from "zod";
+import { OWN_DOMAINS } from "@/lib/highlevel/rules";
 
 /** Things that happen to a lead that an automation can start on (or stop on). */
 export const EVENT_TYPES = [
@@ -83,8 +84,22 @@ const fileKey = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, "A file's key is a sh
 /** How many files an automation can name, and one email can carry. */
 export const FILE_LIMITS = { perAutomation: 10, perEmail: 3 } as const;
 
+/** How many addresses an email's replies can go to. */
+export const REPLY_TO_MAX = 3;
+
+/**
+ * Why replies can't go to this address, in words, or null. Only Spiral NY's own addresses: a signed W-9
+ * carries a tax ID, so a typo must never send it outside.
+ */
+export function replyAddressProblem(raw: string): string | null {
+  const a = raw.trim().toLowerCase();
+  if (!/^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(a)) return `“${raw.trim()}” isn't an email address.`;
+  if (!OWN_DOMAINS.includes(a.split("@")[1])) return `Replies can only go to Spiral NY's own addresses (@${OWN_DOMAINS[0]}), not ${a}.`;
+  return null;
+}
+
 export type Step =
-  | { id: string; type: "email"; subject: string; body: string; maxLateMinutes: number; purpose?: "automated" | "marketing"; attachments?: string[] }
+  | { id: string; type: "email"; subject: string; body: string; maxLateMinutes: number; purpose?: "automated" | "marketing"; attachments?: string[]; replyTo?: string[] }
   | { id: string; type: "text"; body: string; maxLateMinutes: number; quietHours: "defer" | "skip" }
   | { id: string; type: "alert"; text: string }
   | { id: string; type: "wait"; minutes?: number; hours?: number; days?: number; at?: string }
@@ -107,6 +122,13 @@ export const StepSchema: z.ZodType<Step> = z.lazy(() =>
         purpose: z.enum(["automated", "marketing"]).optional(),
         /** Keys of the automation's `files`, sent with the email as attachments. */
         attachments: z.array(fileKey).min(1).max(FILE_LIMITS.perEmail).optional(),
+        /** Where their replies go (Reply-To), when not only to info@: Spiral NY's own addresses only. */
+        replyTo: z
+          .array(z.string().trim().toLowerCase().refine((a) => !replyAddressProblem(a), "Replies can only go to Spiral NY's own email addresses."))
+          .min(1)
+          .max(REPLY_TO_MAX)
+          .refine((xs) => new Set(xs).size === xs.length, "The same address is there twice.")
+          .optional(),
       })
       .strict(),
     z.object({ id, type: z.literal("text"), body: text(1600), maxLateMinutes: z.number().int().min(1).max(60 * 24 * 14), quietHours: z.enum(["defer", "skip"]) }).strict(),

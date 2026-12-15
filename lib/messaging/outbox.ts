@@ -46,6 +46,8 @@ export type QueueInput = {
   threadKey?: string | null;
   inReplyTo?: string | null;
   references?: string | null;
+  /** Where replies go, when not to From (an automation's email: the agreement and W-9 back to info@ and support@). */
+  replyTo?: string[] | null;
   automationRunId?: string | null;
   automationStep?: string | null;
   newsletterId?: string | null;
@@ -63,9 +65,9 @@ export async function queueMessage(tx: Tx, m: QueueInput): Promise<string> {
     `insert into spiral.messages
        (id, person_id, channel, direction, status, purpose, from_address, to_address, from_name, subject, body_text, body_html,
         snippet, thread_key, rfc_message_id, in_reply_to, references_header, sender_id, automation_run_id, automation_step,
-        template_id, quiet_hours, send_after, max_late_at, newsletter_id)
+        template_id, quiet_hours, send_after, max_late_at, newsletter_id, reply_to)
      values ($1, $2, $3, 'out', 'queued', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-             coalesce($21::timestamptz, now()), $22::timestamptz, $23)`,
+             coalesce($21::timestamptz, now()), $22::timestamptz, $23, $24::text[])`,
     [
       id,
       m.personId,
@@ -90,6 +92,7 @@ export async function queueMessage(tx: Tx, m: QueueInput): Promise<string> {
       m.sendAfter?.toISOString() ?? null,
       m.maxLateAt?.toISOString() ?? null,
       m.newsletterId ?? null,
+      m.channel === "email" && m.replyTo?.length ? m.replyTo : null,
     ],
   );
   return id;
@@ -125,6 +128,7 @@ type Row = {
   rfc_message_id: string | null;
   in_reply_to: string | null;
   references_header: string | null;
+  reply_to: string[] | null;
   sender_id: string | null;
   quiet_hours: QuietPolicy;
   max_late_at: Date | string | null;
@@ -135,8 +139,8 @@ type Row = {
 };
 
 const ROW_SELECT = `m.id, m.person_id, m.channel, m.purpose, m.status, m.from_address, m.to_address, m.from_name, m.subject, m.body_text,
-  m.body_html, m.thread_key, m.rfc_message_id, m.in_reply_to, m.references_header, m.sender_id, m.quiet_hours, m.max_late_at,
-  m.attempts, m.claimed_at, p.removed_at as person_removed_at, p.full_name as to_name`;
+  m.body_html, m.thread_key, m.rfc_message_id, m.in_reply_to, m.references_header, m.reply_to, m.sender_id, m.quiet_hours,
+  m.max_late_at, m.attempts, m.claimed_at, p.removed_at as person_removed_at, p.full_name as to_name`;
 
 /** How many times a message that certainly didn't go out is tried (rate limits, access not set up yet). */
 export const MAX_ATTEMPTS = 5;
@@ -275,6 +279,7 @@ async function outgoingEmail(deps: DispatchDeps, row: Row): Promise<OutgoingEmai
     threadKey: row.thread_key,
     inReplyTo: row.in_reply_to,
     references: row.references_header,
+    replyTo: (row.reply_to ?? []).map((address) => ({ address })),
     listUnsubscribe: unsubscribe ? { url: unsubscribe.oneClick } : null,
     attachments: files,
   };

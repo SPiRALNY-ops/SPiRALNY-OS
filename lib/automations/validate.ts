@@ -4,7 +4,7 @@
  * published). Client-safe. The schema's own check runs last and catches anything else.
  */
 import { unusableFields } from "./compose";
-import { DefinitionSchema, FILE_LIMITS, isMeetingEvent, MAX_ALSO, type Definition, type Step } from "./definition";
+import { DefinitionSchema, FILE_LIMITS, isMeetingEvent, MAX_ALSO, replyAddressProblem, REPLY_TO_MAX, type Definition, type Step } from "./definition";
 
 const TYPE_WORDS: Record<Step["type"], string> = {
   email: "Email",
@@ -56,6 +56,14 @@ export function definitionProblems(input: unknown): string[] {
           if (blank(s.body)) out.push(`${at}: the email is empty.`);
           if (s.attachments?.some((k) => !fileKeys.has(k))) out.push(`${at}: it carries a file that was removed from Files.`);
           if ((s.attachments?.length ?? 0) > FILE_LIMITS.perEmail) out.push(`${at}: an email can carry at most ${FILE_LIMITS.perEmail} files.`);
+          if (Array.isArray(s.replyTo)) {
+            for (const a of s.replyTo) {
+              const problem = typeof a === "string" ? replyAddressProblem(a) : "an address is missing.";
+              if (problem) out.push(`${at}: ${problem}`);
+            }
+            if (s.replyTo.length > REPLY_TO_MAX) out.push(`${at}: replies can go to at most ${REPLY_TO_MAX} addresses.`);
+            if (new Set(s.replyTo.map((a) => String(a).trim().toLowerCase())).size !== s.replyTo.length) out.push(`${at}: an address for replies is there twice.`);
+          }
           break;
         case "text":
           if (blank(s.body)) out.push(`${at}: the text is empty.`);

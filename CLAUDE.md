@@ -220,7 +220,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   (`lib/sources/google-service-account.ts`, `gmail-workspace.ts`, `mime.ts`; scopes gmail.send + gmail.readonly
   only); `inbound.ts importMail` reads info@'s history every minute (past 20 pages it carries on from the last record
   read, never the newest; a message Gmail no longer has is skipped, one that keeps failing is skipped after 3 runs;
-  our own sent copy settles its outbox row by Message-ID instead of showing twice; keeps only leads' mail and
+  our own sent copy settles its outbox row by Message-ID instead of showing twice, and a lead's email Gmail kept twice
+  (sent to info@ and to an address that passes it on to info@, like support@) shows once; keeps only leads' mail and
   Spiral OS threads;
   bounces → opt-out only when they name one of our messages (thread or Message-ID); out-of-office kept but never a
   reply; Gmail-sent mail kept as "from Gmail" (`sent_outside`, `0029_sent_outside.sql`; with auto-sent, list or
@@ -345,7 +346,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   is still in that mode (`stillLive`, share-locking the row `setMode` locks), and a step runs only while the
   automation's mode still matches the run (Off or switched: the run ends).
   A goal (`goal`: a tag, and optional words for each way it ends, `goalWords`): the tag ends the run at once
-  (`goalEvent`, any spelling via `tagKey`) and every step checks it first (`goalReached`); a run that reached it is
+  (`goalEvent`, any spelling via `tagKey`) and every step checks it first (`goalReached`); `syncLibrary` makes a
+  library goal's tag, so it's there to pick, never typed; a run that reached it is
   "done" with the goal's words as `exit_reason`, one that went through every step is "done" with none. "Who's been
   through it" sorts runs into groups (`run-filters.ts`, the same rule in SQL in `queries.ts`: everyone, in progress,
   reached, every step without it, stopped early, failed), counted over everyone (`runTotals`), one group at a time
@@ -357,7 +359,9 @@ With Cache Components: anything that reads cookies, search params or the databas
   tick or skips a lead's wait. UI: Settings → Automations (`automations-section.tsx`: Off/Test/On, On asks first;
   owner/OpsLabs only), `/settings/automations/<key>` (steps in words, "Read the email" in the branded layout with
   merge fields as labelled blanks from `preview.ts`, exits, runs with their step log), and the record's Automations
-  panel (what each does next; "Stop for this lead" asks first). Test runs leave no lead history. Data:
+  panel (what each does next; "Stop for this lead" asks first; a run with a goal has "Mark “<tag>”", which asks first,
+  adds the tag and says the run is ending until the next tick ends it: `PersonRun.goal`). Test runs leave no lead
+  history. Data:
   `0013_automations.sql` (automations, automation_versions, automation_events, automation_runs with one active run
   per automation + person + subject, automation_run_log; lead_events `automation_started`/`automation_ended`).
   Files on emails: a definition names its PDFs (`files`: key + the name the lead sees) and an email step carries up to 3
@@ -374,6 +378,10 @@ With Cache Components: anything that reads cookies, search params or the databas
   Details → "Files its emails carry" (`components/automations/files.tsx`: names, upload/replace, download, remove asks
   and takes it off its emails), the email step's "Files it carries" (Attach a file: its files, or upload a new PDF),
   the preview and Try it list them, a step reads "Email “…”, with a file", and the header says what isn't uploaded.
+  Where replies go: an email step's `replyTo` (up to 3, only Spiral NY's own domains, `replyAddressProblem`, since a
+  reply can carry a W-9; the builder's "Their replies go to", blank = info@; Try it says it) → `messages.reply_to`
+  (`0033_reply_to.sql`) → a Reply-To header. Mail read from info@ keeps only Gmail's pointer to an attachment, never
+  a copy, so a signed W-9 stays in Gmail.
 - Forms, onboarding and calendar (Leads v2 R4). Forms: `lib/forms/` — `definition.ts` (client-safe zod definition:
   fields text/long_text/email/phone/select/checkbox/sms_consent/photo/password, `target` = what an answer fills on the
   record, wording, thanks, consent `links`, Welcome `accounts`; `formProblems` in words; `FORM_LIBRARY` = HighLevel's
@@ -418,9 +426,11 @@ With Cache Components: anything that reads cookies, search params or the databas
   not "spiralny agent"; Spiral NY: "agents who got tagged with the Welcome email"), once per person, their plan's PDF from
   info@ (Park Your License, Referral, else the Independent Contractor Agreement, W-9 and onboarding form for 100%/90% and
   unknown plans; with no plan on file, the tag that started it, "park license" or "referral agent", never an old tag), reminders with it again at 3 and 7 days
-  (10 AM), then a task for the lead's assignee at 10 days; its goal is the tag "Documents received" (adding it ends
+  (10 AM), then a task for the lead's assignee at 10 days; its goal is the tag "Documents received" (one click on the
+  lead's page, the run's "Mark “Documents received”"; adding it ends
   the run at once: "Sent the documents back"; ten days without it: "Nothing back after 10 days"; a reply doesn't stop
-  it) and it stops if they opt out. The three PDFs are the client's (kept only in
+  it) and it stops if they opt out. Their replies, the signed copies, go to info@ and support@ both (`DOCUMENTS_BACK_TO`,
+  Spiral NY 2026-12-16, to keep a record of every contract; the first email says so). The three PDFs are the client's (kept only in
   gitignored `deliverables/contracts/`, uploaded per database in Details, Files; never in the repo). No phone number
   in it until Spiral NY gives one (the contracts' footer number, 212-381-0596, wasn't one they recognised).
   Onboarding: `lib/onboarding/` — `crypt.ts` (SHA-512 crypt, Drepper's spec and vectors; the password becomes a `$6$`

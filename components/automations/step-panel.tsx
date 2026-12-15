@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TokenEditor, type TokenField } from "@/components/ui/token-editor";
 import { attachmentName, sizeWords } from "@/lib/automations/attachments";
-import { AUTOMATION_FIELDS, type Step } from "@/lib/automations/definition";
+import { AUTOMATION_FIELDS, replyAddressProblem, REPLY_TO_MAX, type Step } from "@/lib/automations/definition";
 import { describeStep } from "@/lib/automations/describe";
 import { StepWords } from "./step-words";
 import { emailPreviewHtml } from "@/lib/automations/preview";
@@ -281,6 +281,7 @@ function EmailFields({ s, set, ctx }: { s: Extract<Step, { type: "email" }>; set
         }}
         onUploadNew={ctx.uploadNew}
       />
+      <ReplyTo s={s} set={set} />
       <fieldset className="flex flex-col gap-1.5">
         <legend className={label}>Kind of email</legend>
         {(
@@ -298,6 +299,58 @@ function EmailFields({ s, set, ctx }: { s: Extract<Step, { type: "email" }>; set
       </fieldset>
       <Late id={`late-${s.id}`} value={s.maxLateMinutes} onChange={(m) => set({ maxLateMinutes: m })} />
     </>
+  );
+}
+
+const replyList = (words: string) =>
+  words
+    .split(/[\s,;]+/)
+    .map((a) => a.trim().toLowerCase())
+    .filter(Boolean);
+
+/** Where their replies go (Reply-To): blank is info@, as every email; a few of Spiral NY's own addresses otherwise. */
+function ReplyTo({ s, set }: { s: Extract<Step, { type: "email" }>; set: (p: Partial<Step>) => void }) {
+  const saved = (s.replyTo ?? []).join(", ");
+  const [words, setWords] = useState(saved);
+  // Undo (or Discard) changes the step under it: show what it holds now (what's being typed stays).
+  const [seen, setSeen] = useState(saved);
+  if (seen !== saved) {
+    setSeen(saved);
+    if (replyList(words).join(", ") !== saved) setWords(saved);
+  }
+  const list = replyList(words);
+  const problem = list.map(replyAddressProblem).find(Boolean) ?? (list.length > REPLY_TO_MAX ? `At most ${REPLY_TO_MAX} addresses.` : null);
+  const id = `reply-to-${s.id}`;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className={label}>
+        Their replies go to
+      </label>
+      <input
+        id={id}
+        value={words}
+        placeholder="info@spiralny.com"
+        inputMode="email"
+        autoComplete="off"
+        spellCheck={false}
+        aria-describedby={`${id}-hint${problem ? ` ${id}-problem` : ""}`}
+        aria-invalid={problem ? true : undefined}
+        onChange={(e) => {
+          setWords(e.target.value);
+          const next = replyList(e.target.value);
+          set({ replyTo: next.length ? next : undefined });
+        }}
+        className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm"
+      />
+      {problem && (
+        <p id={`${id}-problem`} className="text-sm font-semibold text-bad">
+          {problem}
+        </p>
+      )}
+      <p id={`${id}-hint`} className={hint}>
+        Blank: info@, like every email. Or up to {REPLY_TO_MAX} of Spiral NY&apos;s own addresses, separated by commas: a reply can carry documents like a W-9.
+      </p>
+    </div>
   );
 }
 

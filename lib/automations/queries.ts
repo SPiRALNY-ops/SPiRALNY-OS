@@ -225,6 +225,11 @@ export type PersonRun = {
   /** What it does next, in words ("Email “You're Almost There!”"). */
   next: string | null;
   last: string | null;
+  /**
+   * The tag that means it has done its job ("Documents received"), if it has one, and whether the
+   * lead has it already (any spelling): the run ends on the next tick, and nothing more is sent.
+   */
+  goal: { tag: string; met: boolean } | null;
 };
 
 /** Runs going on for one lead (and how many finished before). */
@@ -238,14 +243,22 @@ export async function personRuns(db: Tx, personId: string): Promise<{ active: Pe
     pc: number;
     program: Instruction[];
     last: string | null;
+    goal: string | null;
   }>(
-    `select r.id, a.name, a.key, r.test, r.next_run_at, r.pc, v.program,
+    `select r.id, a.name, a.key, r.test, r.next_run_at, r.pc, v.program, v.definition->'goal'->>'tag' as goal,
             (select detail from spiral.automation_run_log l where l.run_id = r.id order by l.id desc limit 1) as last
        from spiral.automation_runs r join spiral.automations a on a.id = r.automation_id join spiral.automation_versions v on v.id = r.version_id
       where r.person_id = $1 and r.status = 'active' order by r.next_run_at`,
     [personId],
   );
   const [{ n }] = await db.query<{ n: number }>("select count(*)::int as n from spiral.automation_runs where person_id = $1 and status <> 'active' and not test", [personId]);
+  const has = rows.some((r) => r.goal)
+    ? new Set(
+        (await db.query<{ name: string }>("select t.name from spiral.person_tags pt join spiral.tags t on t.id = pt.tag_id where pt.person_id = $1", [personId])).map((t) =>
+          tagKey(t.name),
+        ),
+      )
+    : new Set<string>();
   return {
     active: rows.map((r) => {
       // The next thing it will do: skip over waits and checks to the next action.
@@ -257,7 +270,8 @@ export async function personRuns(db: Tx, personId: string): Promise<{ active: Pe
           break;
         }
       }
-      return { id: r.id, automation: r.name, key: r.key, test: r.test, nextAt: iso(r.next_run_at), next, last: r.last };
+      const goal = r.goal ? { tag: r.goal, met: has.has(tagKey(r.goal)) } : null;
+      return { id: r.id, automation: r.name, key: r.key, test: r.test, nextAt: iso(r.next_run_at), next, last: r.last, goal };
     }),
     earlier: n,
   };

@@ -431,8 +431,9 @@ With Cache Components: anything that reads cookies, search params or the databas
   the run at once: "Sent the documents back"; ten days without it: "Nothing back after 10 days"; a reply doesn't stop
   it) and it stops if they opt out. Their replies, the signed copies, go to info@ and support@ both (`DOCUMENTS_BACK_TO`,
   Spiral NY 2026-12-16, to keep a record of every contract; the first email says so). The three PDFs are the client's (kept only in
-  gitignored `deliverables/contracts/`, uploaded per database in Details, Files; never in the repo). No phone number
-  in it until Spiral NY gives one (the contracts' footer number, 212-381-0596, wasn't one they recognised).
+  gitignored `deliverables/contracts/`, uploaded per database in Details, Files; never in the repo). Every email gives
+  `DOCUMENTS_PHONE`, (917) 397-6356, Agent Support's (Spiral NY, 2026-12-16), for questions; the PDFs stay as they are,
+  with their own footer number (212-381-0596).
   Onboarding: `lib/onboarding/` — `crypt.ts` (SHA-512 crypt, Drepper's spec and vectors; the password becomes a `$6$`
   hash at once and only that is kept, AES-GCM encrypted, until Google has it; dropped on decline or after 30 days),
   `store.ts` (made from a Welcome form with a proposed `firstlast@spiralny.com`, team text; approve (anyone on the

@@ -34,7 +34,7 @@ import { dryRun } from "./dry-run";
 import { checkDefinition, processEvents, runDue, setMode, syncLibrary, type EngineDeps } from "./engine";
 import { emit } from "./events";
 import { automationFiles, filesNeeded, uploadAutomationFile } from "./files";
-import { DOCUMENTS_BACK_TO, DOCUMENTS_RECEIVED, LIBRARY, WELCOME_TAGS } from "./library";
+import { DOCUMENTS_BACK_TO, DOCUMENTS_PHONE, DOCUMENTS_RECEIVED, LIBRARY, WELCOME_TAGS } from "./library";
 import { automationRuns, automationsByTag, labelRuns, personRuns, runTotals } from "./queries";
 import { lastAction, runGroup, runGroupWords } from "./run-filters";
 import { evaluate, type LeadState } from "./state";
@@ -149,9 +149,11 @@ describe("the rules for files", () => {
     expect(d.oncePerPerson).toBe(true);
     // Every one of its emails sends their replies (the signed copies) to info@ and support@ both; no other automation's does.
     const replyTos: string[] = [];
+    const bodies: string[] = [];
     const walk = (steps: Step[]) => {
       for (const s of steps) {
         if (s.type === "email") replyTos.push(`${s.id}:${(s.replyTo ?? []).join(",")}`);
+        if (s.type === "email") bodies.push(s.body);
         if (s.type === "if") {
           walk(s.then);
           walk(s.else ?? []);
@@ -162,6 +164,10 @@ describe("the rules for files", () => {
     expect(replyTos).toHaveLength(9);
     expect(new Set(replyTos.map((r) => r.split(":")[1]))).toEqual(new Set(["info@spiralny.com,support@spiralny.com"]));
     expect(DOCUMENTS_BACK_TO).toEqual(["info@spiralny.com", "support@spiralny.com"]);
+    // Each of its emails gives Spiral NY's number for questions (2026-12-16), and none the PDFs' footer number.
+    expect(DOCUMENTS_PHONE).toBe("(917) 397-6356");
+    expect(bodies.filter((b) => b.includes("call us at (917) 397-6356"))).toHaveLength(9);
+    expect(bodies.join("\n")).not.toContain("212-381-0596");
     expect(JSON.stringify(LIBRARY.filter((a) => a.key !== "agent_documents").map((a) => a.definition))).not.toContain("replyTo");
     expect(emailsWithFiles(d.steps).map((e) => `${e.id}:${e.keys.join(",")}`)).toEqual([
       "first_park:park",
@@ -478,9 +484,9 @@ describe("the agreement and W-9, end to end", () => {
     expect((await sent(unknown)).map((m) => m.step)).toEqual(["first_ica"]);
     const [words] = await db.query<{ body_text: string }>("select body_text from spiral.messages where person_id = $1", [park]);
     expect(words.body_text).toContain("• Your Park Your License agreement\n• Form W-9");
-    // No phone number until Spiral NY gives one (the contracts' footer number wasn't theirs to recognise).
-    expect(words.body_text).toContain("Questions? Just reply to this email.");
-    expect(words.body_text).not.toMatch(/\d{3}-\d{3}-\d{4}/);
+    // The number Spiral NY gave for the emails (Agent Support's), never the PDFs' footer number.
+    expect(words.body_text).toContain("Questions? Just reply to this email or call us at (917) 397-6356.");
+    expect(words.body_text).not.toContain("212-381-0596");
     const [ica] = await db.query<{ body_text: string }>("select body_text from spiral.messages where person_id = $1", [commission]);
     expect(ica.body_text).toContain("• Your Independent Contractor Agreement\n• Form W-9\n• The onboarding form");
 

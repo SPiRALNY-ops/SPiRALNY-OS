@@ -118,6 +118,11 @@ export const WELCOME_TAGS = ["welcome new agent", "welcome new agent no licence"
 export const DOCUMENTS_RECEIVED = "Documents received";
 /** Where the signed copies go back (Spiral NY, 2026-12-16: both, to keep a record of every contract): the emails' Reply-To. */
 export const DOCUMENTS_BACK_TO = ["info@spiralny.com", "support@spiralny.com"];
+/**
+ * The number the emails give for questions (Spiral NY, 2026-12-16: "on the email, the contact number should be
+ * (917) 397-6356", Agent Support's). The PDFs stay as they are, with their own footer number.
+ */
+export const DOCUMENTS_PHONE = "(917) 397-6356";
 const DOCS_SIGN_OFF = "Warmest regards,\nSPiRALNY";
 const docWords = (docs: readonly string[]) => (docs.length > 2 ? "agreement, W-9 and onboarding form" : "agreement and W-9");
 
@@ -128,8 +133,7 @@ const DOCUMENT_EMAILS = {
       "Hi {{first_name|there}},",
       `Welcome to SPiRALNY! To finish setting you up, please complete and sign the documents attached:\n${d.docs.map((x) => `• ${x}`).join("\n")}`,
       "You can fill them in on screen in any PDF app, or print, sign and scan them. When they're done, reply to this email with the signed copies attached: your reply goes to info@spiralny.com and support@spiralny.com.",
-      // No phone number until Spiral NY gives one: the contracts' footer has 212-381-0596, which they didn't recognise (2026-12-15).
-      "Questions? Just reply to this email.",
+      `Questions? Just reply to this email or call us at ${DOCUMENTS_PHONE}.`,
       DOCS_SIGN_OFF,
     ].join("\n\n"),
   }),
@@ -138,7 +142,7 @@ const DOCUMENT_EMAILS = {
     body: [
       "Hi {{first_name|there}},",
       `Just a reminder: we haven't received your signed ${docWords(d.docs)} yet. They're attached again here, so everything is in one place.`,
-      "Once they're signed, reply to this email with the copies attached and we'll take it from there. Questions? Just reply to this email.",
+      `Once they're signed, reply to this email with the copies attached and we'll take it from there. Questions? Just reply to this email or call us at ${DOCUMENTS_PHONE}.`,
       DOCS_SIGN_OFF,
     ].join("\n\n"),
   }),
@@ -147,7 +151,7 @@ const DOCUMENT_EMAILS = {
     body: [
       "Hi {{first_name|there}},",
       `We still need your signed ${docWords(d.docs)} to finish setting you up at SPiRALNY. They're attached once more.`,
-      "Reply to this email with the signed copies attached, or just reply if anything is holding you up. We're happy to help.",
+      `Reply to this email with the signed copies attached. If anything is holding you up, just reply or call us at ${DOCUMENTS_PHONE}. We're happy to help.`,
       DOCS_SIGN_OFF,
     ].join("\n\n"),
   }),

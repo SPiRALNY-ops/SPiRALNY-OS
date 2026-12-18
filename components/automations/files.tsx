@@ -142,7 +142,6 @@ export function FilesPanel({
   return (
     <SettingsPanel
       id="files"
-      className="lg:col-span-2"
       title="Files its emails carry"
       description={`PDFs sent with an email, like a contract to sign. Up to ${sizeWords(MAX_FILE_BYTES)} each.`}
       actions={
@@ -166,17 +165,30 @@ export function FilesPanel({
             const up = uploaded.get(f.key);
             const n = used.get(f.key) ?? 0;
             return (
-              <li key={f.key} className="flex flex-col gap-2 px-5 py-4">
-                {/* On a phone the buttons wrap under the name, so the name keeps the row. */}
+              <li key={f.key} className="flex flex-col gap-1.5 px-5 py-4">
+                {/* The name has the row to itself, so a long one reads whole in half the page (under About it);
+                    what it is and the buttons share the line under it, which wraps on a phone. */}
+                <Input
+                  aria-label={`Name of file ${i + 1}, as the lead sees it`}
+                  value={f.label}
+                  maxLength={120}
+                  onChange={(e) => onDefinition((x) => ({ ...x, files: (x.files ?? []).map((y) => (y.key === f.key ? { ...y, label: e.target.value } : y)) }))}
+                  className="px-2 font-semibold"
+                />
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <FileText aria-hidden className="size-5 shrink-0 text-muted-foreground" />
-                  <Input
-                    aria-label={`Name of file ${i + 1}, as the lead sees it`}
-                    value={f.label}
-                    maxLength={120}
-                    onChange={(e) => onDefinition((x) => ({ ...x, files: (x.files ?? []).map((y) => (y.key === f.key ? { ...y, label: e.target.value } : y)) }))}
-                    className="min-w-0 flex-1 basis-56 font-semibold"
-                  />
+                  <p className={cn("min-w-0 flex-1 basis-56 text-sm", up ? "text-muted-foreground" : "flex items-start gap-1.5 font-semibold text-bad")}>
+                    {up ? (
+                      <>
+                        {sizeWords(up.sizeBytes)}, uploaded {day(up.uploadedAt, timeZone)}
+                        {up.uploadedBy ? ` by ${up.uploadedBy}` : ""}. {n ? `${n === 1 ? "1 email carries" : `${n} emails carry`} it.` : "No email carries it yet."}
+                      </>
+                    ) : (
+                      <>
+                        <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+                        Not uploaded yet: {canUpload ? "upload it" : "Marcel or OpsLabs uploads it"} before this goes to Test or On.
+                      </>
+                    )}
+                  </p>
                   <span className="ml-auto flex shrink-0 gap-1">
                     {up && (
                       <Button asChild variant="ghost" size="icon" title={`Download ${up.filename} to check it`}>
@@ -205,21 +217,8 @@ export function FilesPanel({
                     </Button>
                   </span>
                 </div>
-                <p className={cn("pl-8 text-sm", up ? "text-muted-foreground" : "flex items-start gap-1.5 font-semibold text-bad")}>
-                  {up ? (
-                    <>
-                      {sizeWords(up.sizeBytes)}, uploaded {day(up.uploadedAt, timeZone)}
-                      {up.uploadedBy ? ` by ${up.uploadedBy}` : ""}. {n ? `${n === 1 ? "1 email carries" : `${n} emails carry`} it.` : "No email carries it yet."}
-                    </>
-                  ) : (
-                    <>
-                      <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-                      Not uploaded yet: {canUpload ? "upload it" : "Marcel or OpsLabs uploads it"} before this goes to Test or On.
-                    </>
-                  )}
-                </p>
                 {removing === f.key && (
-                  <div role="group" aria-label={`Remove “${f.label}”`} className="flex flex-wrap items-center gap-2 pl-8 text-sm">
+                  <div role="group" aria-label={`Remove “${f.label}”`} className="flex flex-wrap items-center gap-2 text-sm">
                     {n ? `Take it off ${n === 1 ? "the email that carries" : `the ${n} emails that carry`} it, and remove it?` : "Remove it?"}
                     <span className="flex gap-2">
                       <Button

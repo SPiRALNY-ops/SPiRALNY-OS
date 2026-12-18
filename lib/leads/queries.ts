@@ -115,11 +115,18 @@ function toCard(r: CardRow, { today, tz, now, viewerId }: Clock): LeadCard {
   };
 }
 
+/**
+ * Whether a lead's stage date means something (`LeadCard.stageKnown`): someone moved it, or it's when
+ * they came in. HighLevel's import dates every imported lead's stage to the import itself, so one
+ * nobody has moved since isn't known.
+ */
+const STAGE_KNOWN = `(p.origin <> 'highlevel' or exists (select 1 from spiral.lead_events se where se.person_id = p.id and se.kind = 'stage'))`;
+
 const CARD_SELECT = `
   p.id, p.full_name, p.email, p.phone, p.stage, p.plan, p.source, p.state, p.assigned_to,
   coalesce(pr.full_name, pr.email) as assigned_name,
   p.stage_changed_at, p.first_seen_at, p.last_contacted_at,
-  (p.origin <> 'highlevel' or exists (select 1 from spiral.lead_events se where se.person_id = p.id and se.kind = 'stage')) as stage_known,
+  ${STAGE_KNOWN} as stage_known,
   t.title as task_title, t.due_on::text as task_due, t.due_time::text as task_time,
   ${LAST_MESSAGE_SELECT}`;
 
@@ -265,9 +272,14 @@ const LIST_ORDER: Record<ListSort, string> = {
   // The earliest open task's day and time (one with no time counts at the day's end, as its label does).
   due: `(select t.due_on + coalesce(t.due_time, time '23:59:59') from spiral.lead_tasks t
           where t.person_id = p.id and t.done_at is null and t.due_on is not null order by 1 limit 1) asc nulls last, p.first_seen_at desc, p.id`,
-  moved: "p.stage_changed_at desc, p.id",
-  contact: "p.last_contacted_at asc nulls first, p.first_seen_at, p.id",
-  name: "lower(coalesce(p.full_name, p.email, p.phone)) asc, p.id",
+  // Stages someone moved (or set when they came in) first, the newest first; then the leads whose only
+  // stage date is HighLevel's import, which says nothing about when they moved.
+  moved: `${STAGE_KNOWN} desc, p.stage_changed_at desc, p.id`,
+  // Who has waited longest for the team: never contacted (the oldest first), then the longest since
+  // the last contact. Signed and Not interested wait for nobody, so they follow the open stages.
+  contact: "(p.stage in ('signed', 'not_interested')), p.last_contacted_at asc nulls first, p.first_seen_at, p.id",
+  // Leads with a name, A to Z; then those known only by an email, then only by a number.
+  name: "(nullif(btrim(p.full_name), '') is null), (p.email is null), lower(coalesce(nullif(btrim(p.full_name), ''), p.email, p.phone)) asc, p.id",
 };
 
 export async function listData(filters: Filters, viewerId: string, sort: ListSort, limit: number): Promise<ListData> {
@@ -494,7 +506,11 @@ export async function readRecord(db: Db, id: string, viewerId: string, c: Clock)
       [id],
     ),
     db.query<{ id: string; filename: string; content_type: string; size_bytes: number; label: string | null; created_at: Date | string }>(
-      "select id, filename, content_type, size_bytes, label, created_at from spiral.files where person_id = $1 order by created_at desc",
+      // The same file kept twice (HighLevel had it on two form answers) is listed once: same bytes, same file.
+      `select id, filename, content_type, size_bytes, label, created_at from (
+         select distinct on (sha256) id, filename, content_type, size_bytes, label, created_at
+           from spiral.files where person_id = $1 order by sha256, created_at desc
+       ) f order by created_at desc`,
       [id],
     ),
   ]);

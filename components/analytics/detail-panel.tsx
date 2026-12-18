@@ -14,6 +14,8 @@ export type ItemKind = "page" | "search";
 
 /** Was the open panel opened from inside the app? Then Back closes it; otherwise we just drop ?item. */
 let openedHere = false;
+/** The row or link that opened the panel, so the focus goes back to it when the panel closes. */
+let opener: { element: HTMLElement; item: string } | null = null;
 
 /**
  * Opens a page's or a search's panel without asking the server for the page again: the address
@@ -21,6 +23,11 @@ let openedHere = false;
  * and the address can be shared.
  */
 export function openItem(kind: ItemKind, id: string) {
+  // A row inside the panel opening another item keeps the first opener: that's where the panel closes to.
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active !== document.body && !active.closest("[role='dialog']")) {
+    opener = { element: active, item: active.closest<HTMLElement>("[data-item]")?.dataset.item ?? `${kind}:${id}` };
+  }
   const url = new URL(window.location.href);
   url.searchParams.set("item", `${kind}:${id}`);
   url.hash = "";
@@ -53,11 +60,23 @@ const subscribeWide = (cb: () => void) => {
   return () => mq.removeEventListener("change", cb);
 };
 
+/** Puts the focus back on what opened the panel (found again by its item if the page redrew it). */
+function returnFocus(event: Event) {
+  const from = opener;
+  opener = null;
+  if (!from) return;
+  const target = from.element.isConnected ? from.element : document.querySelector<HTMLElement>(`[data-item="${CSS.escape(from.item)}"]`);
+  if (!target) return;
+  event.preventDefault();
+  target.focus({ preventScroll: true });
+}
+
 /** A button that opens an item's panel; looks like a link. */
 export function ItemLink({ kind, id, children, className }: { kind: ItemKind; id: string; children: React.ReactNode; className?: string }) {
   return (
     <button
       type="button"
+      data-item={`${kind}:${id}`}
       onClick={() => openItem(kind, id)}
       className={cn(
         "min-w-0 text-left underline decoration-border underline-offset-4 transition-colors hover:decoration-foreground focus-visible:outline-2 focus-visible:outline-ring",
@@ -101,6 +120,7 @@ export function DetailPanel() {
     <Sheet open={Boolean(current)} onOpenChange={(open) => !open && closeItem()}>
       <SheetContent
         side={wide ? "right" : "bottom"}
+        onCloseAutoFocus={returnFocus}
         className={cn("gap-0 overflow-y-auto", wide ? "w-full sm:max-w-xl" : "max-h-[85svh] rounded-t-2xl")}
       >
         <SheetHeader className="border-b pr-12">

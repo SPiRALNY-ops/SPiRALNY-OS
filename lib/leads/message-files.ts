@@ -74,3 +74,23 @@ export function downloadHeaders(filename: string, contentType: string, opts: { i
     "cache-control": "private, no-store",
   };
 }
+
+/**
+ * A file as the response, answering a byte range when one is asked for: Safari (iPhones too) plays a
+ * recording or voicemail only from a server that does, asking for the first bytes before the rest. One
+ * range at a time (a list of them gets the whole file, as the standard allows); one past the end is 416.
+ */
+export function fileResponse(request: Request, bytes: Uint8Array<ArrayBuffer>, headers: Record<string, string>): Response {
+  const size = bytes.byteLength;
+  const base = { ...headers, "accept-ranges": "bytes" };
+  const m = request.headers.get("range")?.trim().match(/^bytes=(\d*)-(\d*)$/);
+  if (!m || (!m[1] && !m[2])) return new Response(bytes, { headers: { ...base, "content-length": String(size) } });
+  // "bytes=-500" is the last 500 bytes; "bytes=100-" is from 100 to the end.
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  if (start >= size || start > end) return new Response(null, { status: 416, headers: { ...base, "content-range": `bytes */${size}` } });
+  return new Response(bytes.slice(start, end + 1), {
+    status: 206,
+    headers: { ...base, "content-range": `bytes ${start}-${end}/${size}`, "content-length": String(end - start + 1) },
+  });
+}

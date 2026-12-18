@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Plus, Zap } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { formatFull } from "@/lib/format";
 import type { TagChoice } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
 
@@ -56,7 +57,7 @@ export function TagPicker({
       <label htmlFor={id} className="text-xs font-semibold">
         {label}
       </label>
-      <Input id={id} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Type to find or make one" maxLength={60} className="h-9" />
+      <Input id={id} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Type to find or make one" maxLength={60} autoComplete="off" spellCheck={false} className="h-9" />
       <ul className="flex max-h-60 flex-col overflow-y-auto">
         {choices === null && <li className="px-2 py-1.5 text-sm text-muted-foreground">Loading the tags…</li>}
         {suggestions.map((s) => {
@@ -71,7 +72,7 @@ export function TagPicker({
               >
                 <span className="flex w-full items-center justify-between gap-2">
                   <span className="min-w-0 break-words">{s.name}</span>
-                  <span className="text-xs text-muted-foreground tabular">{s.people}</span>
+                  <span className="text-xs text-muted-foreground tabular">{formatFull(s.people)}</span>
                 </span>
                 {line && (
                   <span className={cn("flex items-start gap-1 text-xs", startsLive(s).length ? "font-semibold text-foreground" : "text-muted-foreground")}>

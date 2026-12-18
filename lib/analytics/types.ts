@@ -27,6 +27,8 @@ export type SourceStatus = {
   label: string;
   origin: Origin;
   lastSuccessAt: string | null; // ISO timestamp
+  /** Its last successful sync was more than STALE_DAYS ago: the banner says when it was last updated. */
+  stale: boolean;
   waitingFor: string; // what has to happen before this source is real
 };
 
@@ -40,6 +42,14 @@ export type Kpi = {
   previous: number | null;
   /** The first day the source has data, when that falls inside the period (the value only counts from then). */
   since?: string;
+  /**
+   * The last day the source has reported, when that falls before the period's end (Search Console runs
+   * 2–3 days late): the figure counts through it, and the period before is cut to the same days.
+   */
+  through?: string;
+  /** The source hasn't reported any day of the period yet (it last reported on `lastReported`): no figure, never a zero. */
+  noData?: boolean;
+  lastReported?: string;
   /** One value per bucket of the range (the tile's small trend line). null = no data recorded for that stretch yet. */
   trend: (number | null)[];
   origin: Origin;
@@ -114,6 +124,11 @@ export type AnalyticsView = {
     groups: GroupRow<SearchGroupKey>[];
     /** Deeper search numbers for the period; null until Search Console is connected. */
     deep: SearchDeep | null;
+    /** Search Console's last reported day, when it falls before the period's end; comparisons stop there too. */
+    through: string | null;
+    /** Search Console hasn't reported any day of the period yet (its last day is `lastReported`). */
+    none: boolean;
+    lastReported: string | null;
   }>;
   website: Section<{
     sessions: number;
@@ -131,7 +146,7 @@ export type AnalyticsView = {
     steps: EmailStepRow[];
   }>;
   coverage: Coverage;
-  /** Last day each source has data (Search Console runs 2–3 days behind). */
+  /** Last day each source has reported (Search Console runs 2–3 days behind; the others end at their last sync). */
   coverageEnd: Coverage;
 };
 

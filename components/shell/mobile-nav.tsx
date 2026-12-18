@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Image from "next/image";
 import { Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,8 @@ import { QuickFindButton } from "./quick-find";
 /** Phone menu: the same charcoal sidebar, sliding in from the left. */
 export function MobileNav({ footer, nav }: { footer: React.ReactNode; nav?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
+  // Find opens as the menu closes: the focus stays in Find, never handed back to "Open menu" behind it.
+  const toFind = useRef(false);
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
@@ -27,6 +29,10 @@ export function MobileNav({ footer, nav }: { footer: React.ReactNode; nav?: Reac
       <SheetContent
         side="left"
         className="flex w-[288px] flex-col gap-0 border-sidebar-border bg-sidebar p-0 text-sidebar-foreground [&>button]:top-3 [&>button]:right-3 [&>button]:inline-flex [&>button]:size-10 [&>button]:items-center [&>button]:justify-center [&>button]:rounded-full [&>button]:text-sidebar-muted [&>button>svg]:size-5"
+        onCloseAutoFocus={(e) => {
+          if (toFind.current) e.preventDefault();
+          toFind.current = false;
+        }}
       >
         <SheetHeader className="border-b border-sidebar-border px-5 py-5">
           <SheetTitle className="sr-only">Spiral OS menu</SheetTitle>
@@ -36,7 +42,13 @@ export function MobileNav({ footer, nav }: { footer: React.ReactNode; nav?: Reac
         {/* Following any link in the menu closes it. The nav takes the room left under Find (not the
             whole box), so Settings at its foot is never pushed below the scroll edge. */}
         <div className="flex flex-1 flex-col overflow-y-auto px-3 py-4 [&>nav]:h-auto [&>nav]:flex-1" onClickCapture={(e) => (e.target as Element).closest("a") && setOpen(false)}>
-          <div className="pb-3" onClickCapture={() => setOpen(false)}>
+          <div
+            className="pb-3"
+            onClickCapture={() => {
+              toFind.current = true;
+              setOpen(false);
+            }}
+          >
             <QuickFindButton />
           </div>
           {nav ?? <NavLinks />}

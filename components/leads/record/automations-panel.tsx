@@ -45,7 +45,7 @@ export function AutomationsPanel({ id, runs, earlier }: { id: string; runs: Run[
 function RunRow({ r, personId }: { r: Run; personId: string }) {
   return (
     <li className="flex items-start gap-3 rounded-xl border bg-card p-3 text-sm">
-      <Workflow aria-hidden className="mt-0.5 size-4 shrink-0 text-brand" />
+      <Workflow aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-baseline gap-x-2">
           <Link href={`/settings/automations/${r.key}`} className="font-semibold underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
@@ -64,7 +64,9 @@ function RunRow({ r, personId }: { r: Run; personId: string }) {
           {r.nextLabel ? `, ${r.nextLabel}` : ""}.
         </p>
         {r.goal?.met ? (
-          <p className="mt-1 text-xs text-muted-foreground">They have “{r.goal.tag}”: it ends within a minute, and nothing more goes out.</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {r.test ? `They have “${r.goal.tag}”, so this test is ending for them.` : `They have “${r.goal.tag}”, so this is ending for them: nothing more of it is sent.`}
+          </p>
         ) : (
           <Actions goal={r.goal ? <MarkGoal personId={personId} tag={r.goal.tag} automation={r.automation} test={r.test} /> : null}>
             <StopRun runId={r.id} label={`Stop ${r.automation} for this lead`} test={r.test} />

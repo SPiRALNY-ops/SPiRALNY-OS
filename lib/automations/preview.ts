@@ -43,8 +43,16 @@ export function parts(template: string, blanks: Blank[] = []): Part[] {
 // A character no one types, to carry a blank's place through the HTML layout.
 const MARK = "⁣";
 const DEAD_LINK = "https://blank.invalid/";
+const BLANK_STYLE = "border:1px dashed #666666;border-radius:4px;padding:0 4px;background:#f4f4f4;color:#252526;font-weight:bold";
+/** Where the postal address goes while Settings has none: a labelled blank, never a footer quietly without it. */
+const NO_ADDRESS = `${MARK}address${MARK}`;
+const NO_ADDRESS_WORDS = "Postal address: add it in Settings, Sending";
 
-/** The email as a lead gets it, blanks drawn as dashed boxes; a link to a blank goes nowhere here. */
+/**
+ * The email as a lead gets it, blanks drawn as dashed boxes; a link to a blank goes nowhere here. With no
+ * postal address in Settings yet, its place in the footer is a labelled blank too (a real email can't go
+ * without one: `postalAddressProblem`).
+ */
 export function emailPreviewHtml(body: string, blanks: Blank[], companyAddress: string): string {
   const names: string[] = [];
   const marked = body.replace(FIELD, (whole: string, raw: string, fallback: string | undefined, offset: number, all: string) => {
@@ -55,13 +63,12 @@ export function emailPreviewHtml(body: string, blanks: Blank[], companyAddress: 
   });
   const html = brandedEmailHtml({
     bodyHtml: bodyToHtml(marked),
-    footer: { unsubscribeUrl: "#", companyAddress },
+    footer: { unsubscribeUrl: "#", companyAddress: companyAddress.trim() ? companyAddress : NO_ADDRESS },
     logoUrl: "/brand/spiralny-logo@2x.png",
   });
   return html
-    .replace(new RegExp(`${MARK}(\\d+)${MARK}`, "g"), (_, n: string) =>
-      `<span style="border:1px dashed #666666;border-radius:4px;padding:0 4px;background:#f4f4f4;color:#252526;font-weight:bold">${escapeHtml(names[Number(n)] ?? "")}</span>`,
-    )
+    .replace(NO_ADDRESS, `<span style="${BLANK_STYLE}">${escapeHtml(NO_ADDRESS_WORDS)}</span>`)
+    .replace(new RegExp(`${MARK}(\\d+)${MARK}`, "g"), (_, n: string) => `<span style="${BLANK_STYLE}">${escapeHtml(names[Number(n)] ?? "")}</span>`)
     .replaceAll(new RegExp(`href="${DEAD_LINK.replace(/[.]/g, "\\.")}\\d+"`, "g"), 'href="#"');
 }
 

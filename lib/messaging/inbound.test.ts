@@ -440,6 +440,39 @@ describe("email read from info@", () => {
       expect(await messages()).toHaveLength(1);
     });
 
+    const mine = () => db.query<{ id: string; provider_id: string; is_auto_reply: boolean; read_at: unknown }>("select id, provider_id, is_auto_reply, read_at from spiral.messages where direction = 'in' order by created_at, id");
+
+    it("an email that reached info@ twice (to info@, and through support@) shows once, as their reply", async () => {
+      // The group's copy arrives first, with Google Groups' list headers; then the copy sent to info@.
+      const head = { From: "Jane Doe <jane@x.com>", To: "info@spiralny.com, support@spiralny.com", Subject: "Re: Your agreement", "Message-ID": "<signed@x.com>" };
+      box.deliver({ id: "c1", threadId: "ta", labels: ["INBOX", "UNREAD"], headers: { ...head, Precedence: "list", "List-Id": "<support.spiralny.com>" }, text: "Signed copy attached." });
+      box.deliver({ id: "c2", threadId: "ta", labels: ["INBOX", "UNREAD"], headers: head, text: "Signed copy attached." });
+      expect(await run()).toMatchObject({ stored: 1 });
+      expect(await mine()).toEqual([expect.objectContaining({ provider_id: "c1", is_auto_reply: false, read_at: null })]);
+      const received = () => db.query("select data->>'messageId' as id from spiral.automation_events where person_id = $1 and type = 'message.received'", [jane]);
+      expect(await received()).toHaveLength(1);
+    });
+
+    it("a copy first kept as automatic becomes their reply when the plain copy arrives, counted once", async () => {
+      const head = { From: "Jane Doe <jane@x.com>", To: "info@spiralny.com", Subject: "Re: Your agreement", "Message-ID": "<signed2@x.com>" };
+      // Someone else's list passed it on first (it looks automatic), then the copy to info@ itself.
+      box.deliver({ id: "l1", threadId: "tl", labels: ["INBOX"], headers: { ...head, Precedence: "list", "List-Id": "<agents.example.org>" }, text: "Signed." });
+      await run();
+      expect(await mine()).toEqual([expect.objectContaining({ provider_id: "l1", is_auto_reply: true })]);
+      const received = () => db.query("select data->>'messageId' as id from spiral.automation_events where person_id = $1 and type = 'message.received'", [jane]);
+      expect(await received()).toEqual([]);
+      box.deliver({ id: "l2", threadId: "tl", labels: ["INBOX", "UNREAD"], headers: head, text: "Signed." });
+      expect(await run()).toMatchObject({ stored: 0 });
+      const [m] = await mine();
+      expect(m).toMatchObject({ provider_id: "l1", is_auto_reply: false, read_at: null });
+      expect(await received()).toEqual([{ id: m.id }]);
+      // A third copy changes nothing more.
+      box.deliver({ id: "l3", threadId: "tl", labels: ["INBOX"], headers: head, text: "Signed." });
+      await run();
+      expect(await mine()).toHaveLength(1);
+      expect(await received()).toHaveLength(1);
+    });
+
     it("turns a bounce into an opt-out for the address Spiral OS emailed, and marks that email failed", async () => {
       const id = await queueMessage(db, {
         personId: jane,
@@ -546,5 +579,15 @@ describe("email read from info@", () => {
     expect(isAutoReply(h({ Subject: "Automatic reply: Joining" }))).toBe(true);
     expect(isAutoReply(h({ Subject: "Out of office until Monday" }))).toBe(true);
     expect(isAutoReply(h({ Subject: "Re: out of the office plans" }))).toBe(false);
+    // A lead's email passed on by one of Spiral NY's own groups (support@ to info@) is still them writing.
+    expect(isAutoReply(h({ Precedence: "list", "List-Id": "<support.spiralny.com>" }))).toBe(false);
+    expect(isAutoReply(h({ Precedence: "list", "List-Id": "Support <support.spiralny.com>" }))).toBe(false);
+    // Anyone else's list, a look-alike host, or a list with no name: automatic.
+    expect(isAutoReply(h({ Precedence: "list", "List-Id": "<news.vendor.com>" }))).toBe(true);
+    expect(isAutoReply(h({ Precedence: "list", "List-Id": "<support.spiralny.com.evil.example>" }))).toBe(true);
+    expect(isAutoReply(h({ Precedence: "list", "List-Id": "<notspiralny.com>" }))).toBe(true);
+    expect(isAutoReply(h({ Precedence: "list" }))).toBe(true);
+    // An out-of-office passed on by the group is still an out-of-office.
+    expect(isAutoReply(h({ Precedence: "list", "List-Id": "<support.spiralny.com>", "Auto-Submitted": "auto-replied" }))).toBe(true);
   });
 });

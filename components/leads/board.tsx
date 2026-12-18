@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner";
 import { moveStage } from "@/app/(os)/leads/actions";
 import { FilterChips } from "@/components/analytics/table-tools";
+import { formatFull } from "@/lib/format";
 import { hasFilters, leadsHref, PAGE_SIZE, type LeadsView } from "@/lib/leads/params";
 import { OPEN_STAGES, STAGES, stageLabel, type BoardData, type LeadCard, type Stage } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
@@ -97,10 +98,10 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
   const [board, addMove] = useOptimistic(data, applyMove);
   const [active, setActive] = useState<LeadCard | null>(null);
   const filtered = hasFilters(view.filters);
-  // On a phone, a search or a chip opens the first stage with someone in it (not an empty New).
-  const [phoneStage, setPhoneStage] = useState<Stage>(
-    view.filters.stage ?? (filtered ? (STAGES.find((s) => data.counts[s.key] > 0)?.key ?? "new") : "new"),
-  );
+  // On a phone, the stage chosen; under a search or a chip that found nobody there, the first stage it
+  // found someone in instead (typing a search moves to where the matches are, not an empty New).
+  const [picked, setPhoneStage] = useState<Stage>(view.filters.stage ?? "new");
+  const phoneStage = filtered && board.counts[picked] === 0 ? (STAGES.find((s) => board.counts[s.key] > 0)?.key ?? picked) : picked;
   const release = useRef<(() => void) | null>(null);
   // The keyboard: one Tab stop per stage (the card last focused there, else its first), arrows between.
   const [stops, setStops] = useState<Partial<Record<Stage, string>>>({});
@@ -182,6 +183,8 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
           onDragCancel={() => {
             release.current?.();
             setActive(null);
+            // Escape mid-drag, then let go over the same card: that click mustn't open the lead.
+            dragGuard.endedAt = Date.now();
           }}
           accessibility={{
             screenReaderInstructions: { draggable: "Use the Move to menu on each card to change its stage." },
@@ -238,7 +241,7 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
                         href={leadsHref(view, { view: "list", filters: { stage }, limit: 0 })}
                         className={cn(moreLink, board.counts[stage] <= board.cards[stage].length && "3xl:hidden")}
                       >
-                        Show all {board.counts[stage]}
+                        Show all {formatFull(board.counts[stage])}
                       </Link>
                     )}
                   </Column>
@@ -276,7 +279,7 @@ export function Board({ data, view }: { data: BoardData; view: LeadsView }) {
               </Link>
             ) : (
               <Link href={leadsHref(view, { view: "list", filters: { stage: phoneStage }, limit: 0 })} className={moreLink}>
-                Show all {board.counts[phoneStage]}
+                Show all {formatFull(board.counts[phoneStage])}
               </Link>
             ))}
         </section>
@@ -331,7 +334,7 @@ function Column({
       <h2 id={`col-${stage}`} className="flex items-start gap-2 px-3.5 pt-3 pb-2 text-sm leading-5 font-semibold">
         <span aria-hidden className="mt-[5px] size-2.5 shrink-0 rounded-full" style={mark} />
         <span className="min-w-0 break-words">{stageLabel(stage)}</span>
-        <span className="ml-auto text-muted-foreground tabular">{count}</span>
+        <span className="ml-auto text-muted-foreground tabular">{formatFull(count)}</span>
       </h2>
       <div
         className={cn(
@@ -401,7 +404,7 @@ function ElsewhereHint({ counts, onPick }: { counts: Record<Stage, number>; onPi
         <span key={s.key}>
           {i > 0 && ", "}
           <button type="button" onClick={() => onPick(s.key)} className="font-semibold text-foreground underline underline-offset-4">
-            {counts[s.key]} in {s.label}
+            {formatFull(counts[s.key])} in {s.label}
           </button>
         </span>
       ))}

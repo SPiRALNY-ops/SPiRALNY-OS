@@ -26,7 +26,7 @@ import { cn } from "@/lib/utils";
 import { TagInput, TriggerEditor } from "./conditions";
 import { isMeetingEvent } from "./config";
 import { FilesPanel, uploadFile, type Uploaded } from "./files";
-import { Flow, type Selection } from "./flow";
+import { checkLabel, Flow, type Selection } from "./flow";
 import { FolderPicker } from "./folder-picker";
 import { RunList, StepLog, type LabeledRun } from "./history";
 import type { RunTotals } from "@/lib/automations/run-filters";
@@ -338,6 +338,7 @@ export function AutomationWorkspace({
                 <StepPanel
                   key={step.id}
                   step={step}
+                  check={checkLabel(d.steps, step.id) ?? undefined}
                   problem={byStep.get(step.id)}
                   canUp={pos.index > 0}
                   canDown={pos.index < pos.length - 1}
@@ -545,10 +546,14 @@ function SettingsTab({
   const d = doc.definition;
   const setDef = (next: Definition) => setDoc((x) => ({ ...x, definition: next }));
   const exits = new Set(d.exits);
-  // The Settings pages' pattern: a surface per group (Panel), rows divided by hairlines.
+  // The Settings pages' pattern: a surface per group (Panel), rows divided by hairlines. From xl, About it and
+  // the files in the left column, the long start-and-stop panel in the right, so neither leaves a hole (at lg
+  // half the page is too narrow for a file's long name); narrower, one under another: about, what starts it,
+  // the files.
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-2">
+    <div className="grid items-start gap-6 xl:grid-cols-2">
       <h2 className="sr-only">Settings</h2>
+      <div className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-6">
       <SettingsPanel id="about" title="About it">
         <div className="flex flex-col gap-4 px-5 py-4">
           <div className="flex flex-col gap-1.5">
@@ -617,6 +622,8 @@ function SettingsTab({
           </div>
         )}
       </SettingsPanel>
+      <div className="order-last min-w-0 xl:order-none">{files}</div>
+      </div>
 
       <SettingsPanel id="start" title="What starts it, and what stops it">
         <div className="px-5 py-4">
@@ -624,7 +631,7 @@ function SettingsTab({
         </div>
         <div className="px-5 py-4">
           <label className="flex items-start gap-3 text-sm">
-            <input type="checkbox" checked={d.oncePerPerson} onChange={(e) => setDef({ ...d, oncePerPerson: e.target.checked })} className="mt-0.5 size-4 accent-[var(--primary)]" />
+            <input type="checkbox" checked={d.oncePerPerson} onChange={(e) => setDef({ ...d, oncePerPerson: e.target.checked })} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
             <span>
               <span className="font-semibold">Only once for each person, ever</span>
               <span className="block text-muted-foreground">For a welcome: it never starts again for someone it already ran for.</span>
@@ -639,7 +646,7 @@ function SettingsTab({
                 type="checkbox"
                 checked={exits.has(x)}
                 onChange={(e) => setDef({ ...d, exits: e.target.checked ? [...d.exits, x] : d.exits.filter((y) => y !== x) })}
-                className="size-4 accent-[var(--primary)]"
+                className="size-4 shrink-0 accent-[var(--primary)]"
               />
               {EXITS[x].charAt(0).toLowerCase() + EXITS[x].slice(1)}
             </label>
@@ -648,7 +655,6 @@ function SettingsTab({
         </fieldset>
         <GoalEditor definition={d} onChange={setDef} tags={tags} />
       </SettingsPanel>
-      {files}
     </div>
   );
 }

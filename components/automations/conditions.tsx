@@ -2,6 +2,7 @@
 
 import { Plus, X } from "lucide-react";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import { describeCondition } from "@/lib/automations/describe";
 import { MAX_ALSO, type Condition, type Definition, type EventType, type Start } from "@/lib/automations/definition";
 import { PLANS } from "@/lib/plans";
@@ -95,23 +96,18 @@ export function ConditionEditor({
   onChange,
   tags,
   empty,
+  wordsAbove = false,
 }: {
   idBase: string;
   value: Condition | undefined;
   onChange: (c: Condition | undefined) => void;
   tags: string[];
   empty: string;
+  /** The check's words are just above already (a check step's title): a check rows can't show doesn't say them twice. */
+  wordsAbove?: boolean;
 }) {
   const rules = toRules(value);
-  if (!rules)
-    return (
-      <div className="flex flex-col gap-2 rounded-xl border p-3 text-sm">
-        <p>{value ? `Only if ${describeCondition(value)}.` : empty}</p>
-        <button type="button" onClick={() => onChange(undefined)} className="self-start text-sm font-semibold underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">
-          Start this check over
-        </button>
-      </div>
-    );
+  if (!rules) return <InWords value={value} onClear={() => onChange(undefined)} empty={empty} wordsAbove={wordsAbove} />;
   const set = (next: Rules) => onChange(fromRules(next));
   const setRule = (i: number, patch: Partial<Rule>) => set({ ...rules, rules: rules.rules.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
   return (
@@ -128,9 +124,17 @@ export function ConditionEditor({
       {rules.rules.length === 0 && <p className="text-sm text-muted-foreground">{empty}</p>}
       <ul className="flex flex-col gap-2">
         {rules.rules.map((r, i) => (
-          <li key={i} className="flex flex-col gap-2 rounded-xl border bg-card p-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <select aria-label="Must or must not" value={r.not ? "not" : "yes"} onChange={(e) => setRule(i, { not: e.target.value === "not" })} className={select}>
+          <li key={i} className="@container flex flex-col gap-2 rounded-xl border bg-card p-2.5">
+            {/* "Must not / be a Spiral NY agent / ×" on one line where the longest check fits whole (24rem);
+                narrower (a phone, the step panel), the check takes a line of its own under "Must not", so it's
+                never cut to "be a S…". */}
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 @[24rem]:grid-cols-[auto_minmax(0,1fr)_auto]">
+              <select
+                aria-label="Must or must not"
+                value={r.not ? "not" : "yes"}
+                onChange={(e) => setRule(i, { not: e.target.value === "not" })}
+                className={cn(select, "col-start-1 row-start-1 justify-self-start")}
+              >
                 <option value="yes">Must</option>
                 <option value="not">Must not</option>
               </select>
@@ -138,7 +142,7 @@ export function ConditionEditor({
                 aria-label="The check"
                 value={r.kind}
                 onChange={(e) => setRule(i, { kind: e.target.value as Kind, tag: undefined, stages: undefined, plans: undefined })}
-                className={cn(select, "min-w-0 flex-1")}
+                className={cn(select, "col-span-2 col-start-1 row-start-2 w-full min-w-0 @[24rem]:col-span-1 @[24rem]:col-start-2 @[24rem]:row-start-1")}
               >
                 {KINDS.map((k) => (
                   <option key={k.kind} value={k.kind}>
@@ -150,7 +154,7 @@ export function ConditionEditor({
                 type="button"
                 aria-label="Remove this check"
                 onClick={() => set({ ...rules, rules: rules.rules.filter((_, j) => j !== i) })}
-                className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="col-start-2 row-start-1 inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring @[24rem]:col-start-3"
               >
                 <X aria-hidden className="size-4" />
               </button>
@@ -172,6 +176,52 @@ export function ConditionEditor({
         Add a check
       </button>
       {ruleProblems(rules).length > 0 && <p className="text-sm font-semibold text-bad">{ruleProblems(rules)[0]}</p>}
+    </div>
+  );
+}
+
+/**
+ * A check shaped in a way the rows can't show (Spiral OS's own, set up in code: "it started with the tag …
+ * or their plan is …"): the whole of it in words, and starting it over, which asks first.
+ */
+function InWords({ value, onClear, empty, wordsAbove }: { value: Condition | undefined; onClear: () => void; empty: string; wordsAbove: boolean }) {
+  const [asking, setAsking] = useState(false);
+  if (!value) return <p className="text-sm text-muted-foreground">{empty}</p>;
+  const words = describeCondition(value);
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border p-3 text-sm">
+      {!wordsAbove && <p className="font-semibold break-words">{`${words.charAt(0).toUpperCase()}${words.slice(1)}.`}</p>}
+      <p className={wordsAbove ? undefined : "text-muted-foreground"}>
+        This check came with Spiral OS, set up in its code in a way the rows here can&apos;t show{wordsAbove ? " (the words above are all of it)" : ""}, so it
+        can&apos;t be changed a piece at a time. To change it, start it over and build it again with “Add a check”.
+      </p>
+      {asking ? (
+        <div role="group" aria-label="Start this check over" className="flex flex-wrap items-center gap-2">
+          <span>Clear this check to build it again? Nothing changes for leads until it&apos;s published.</span>
+          <span className="flex gap-2">
+            <Button
+              size="sm"
+              onClick={() => {
+                setAsking(false);
+                onClear();
+              }}
+            >
+              Clear it
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setAsking(false)}>
+              Keep it
+            </Button>
+          </span>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setAsking(true)}
+          className="inline-flex min-h-6 items-center self-start text-sm font-semibold underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          Start this check over…
+        </button>
+      )}
     </div>
   );
 }
@@ -210,7 +260,7 @@ export function Checks({ label, options, value, onChange }: { label: string; opt
             type="checkbox"
             checked={value.includes(o.value)}
             onChange={(e) => onChange(e.target.checked ? [...value, o.value] : value.filter((v) => v !== o.value))}
-            className="size-4 accent-[var(--primary)]"
+            className="size-4 shrink-0 accent-[var(--primary)]"
           />
           {o.label}
         </label>
@@ -252,7 +302,7 @@ export function TagsInput({ id, value, onChange, tags, label }: { id: string; va
       )}
       <div className="flex gap-2">
         <label htmlFor={id} className="sr-only">
-          {value.length ? `Add another tag to ${label.toLowerCase()}` : label}
+          {value.length ? "Add another tag" : label}
         </label>
         <input
           id={id}

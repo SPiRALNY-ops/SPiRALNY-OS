@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ChartColumn, Table2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatFull } from "@/lib/format";
+import { RowFigure } from "./table-tools";
 
 /** Tooltip in the dataviz style: values lead, series names follow, keyed by a short line. */
 export function TooltipBox({
@@ -15,7 +16,7 @@ export function TooltipBox({
 }) {
   return (
     <div className="min-w-40 rounded-lg border bg-popover px-3 py-2 text-popover-foreground shadow-md">
-      <p className="mb-1.5 text-xs text-muted-foreground">{title}</p>
+      <p className={rows.length ? "mb-1.5 text-xs text-muted-foreground" : "text-xs text-muted-foreground"}>{title}</p>
       <ul className="space-y-1">
         {rows.map((r) => (
           <li key={r.label} className="flex items-center gap-2 text-sm">
@@ -112,5 +113,48 @@ export function ChartCard({
       <div className="min-w-0 flex-1">{view === "chart" ? chart : table}</div>
       {footer && <footer className="mt-3 text-xs text-muted-foreground">{footer}</footer>}
     </section>
+  );
+}
+
+/** One row of a chart's table, as a phone list shows it. */
+export type PhoneRow = {
+  key: string;
+  label: string;
+  /** The figure the list leads with, on the right ("84" + "clicks"). */
+  figure: string;
+  unit?: string;
+  /** The other figures, in one plain line under it: a sentence, or label-and-figure pairs. */
+  detail?: string;
+  parts?: { label: string; value: string }[];
+};
+
+/**
+ * Below `sm` a chart's table is a list (no table scrolls sideways on a phone): the period on the
+ * left, the main figure on the right, the other figures in one line under it. From `sm` the table
+ * itself shows (`hidden sm:block` on its wrapper).
+ */
+export function PhoneRows({ rows, label }: { rows: PhoneRow[]; label: string }) {
+  return (
+    <ul aria-label={label} className="divide-y sm:hidden">
+      {rows.map((r) => (
+        <li key={r.key} className="py-2.5 first:pt-0 last:pb-0">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="min-w-0 text-sm font-medium">{r.label}</p>
+            <RowFigure value={r.figure} unit={r.unit} />
+          </div>
+          {r.detail && <p className="mt-0.5 text-xs text-muted-foreground tabular">{r.detail}</p>}
+          {r.parts && (
+            <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs">
+              {r.parts.map((part, i) => (
+                <span key={part.label}>
+                  {i > 0 && <span className="sr-only">, </span>}
+                  <span className="text-muted-foreground">{part.label}</span> <span className="font-medium tabular">{part.value}</span>
+                </span>
+              ))}
+            </p>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }

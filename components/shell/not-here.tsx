@@ -6,11 +6,12 @@ const outline = "inline-flex min-h-9 items-center rounded-full border px-4 text-
 
 /**
  * "This page isn't here", in the shell's own look, with the way back to work. One card width for
- * every such page (a lead, an automation, a form, any address); each says what wasn't found.
+ * every such page (a lead, an automation, a form, any address); each says what wasn't found. Its title is
+ * the page's one h1 (these pages have no other heading).
  */
 export function NotHere({
   title = "This page isn't here",
-  body = "The address may be mistyped, or the page has moved. Leads, Analytics and Settings are in the menu.",
+  body = "The address may be mistyped, or the page has moved. Leads, Analytics, Onboarding and Settings are in the menu.",
   links = [
     { href: "/leads", label: "Go to Leads" },
     { href: "/analytics", label: "Go to Analytics" },
@@ -22,7 +23,7 @@ export function NotHere({
 }) {
   return (
     <div className="flex max-w-2xl flex-col items-start gap-3 rounded-2xl border bg-card p-6 sm:p-8">
-      <p className="text-lg font-bold">{title}</p>
+      <h1 className="text-lg font-bold">{title}</h1>
       <p className="max-w-prose text-sm text-muted-foreground">{body}</p>
       <div className="flex flex-wrap gap-2">
         {links.map((l, i) => (

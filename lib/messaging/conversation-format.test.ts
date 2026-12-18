@@ -1,6 +1,6 @@
 /** How the conversation reads: automated runs fold, calls are worded by how they went. */
 import { describe, expect, it } from "vitest";
-import { callLabel, callLength, groupAutomated } from "./conversation-format";
+import { callLabel, callLength, emailWords, groupAutomated } from "./conversation-format";
 import type { ConversationMessage } from "./view";
 
 const m = (id: string, automated: boolean): ConversationMessage => ({
@@ -62,5 +62,17 @@ describe("the conversation", () => {
     expect(call("out", "failed")).toBe("Call didn't go through");
     expect(call("in", "canceled")).toBe("Missed call (they hung up)");
     expect(call("out", null, 30)).toBe("Outgoing call, 30 s");
+  });
+});
+
+describe("an email's words", () => {
+  it("start each line at the margin, with at most one blank line between paragraphs", () => {
+    const fromHighLevel = "\n      Hi Jane,\n\n\n\n      👉 DISCOVER MORE\r\n\t📅 Looking forward to it  \n\u00a0\n\n\n      The SPiRALNY team\n   ";
+    expect(emailWords(fromHighLevel)).toBe("Hi Jane,\n\n👉 DISCOVER MORE\n📅 Looking forward to it\n\nThe SPiRALNY team");
+  });
+
+  it("leave plain words as they are", () => {
+    expect(emailWords("Yes, let's talk Thursday.\nThanks,\nJane")).toBe("Yes, let's talk Thursday.\nThanks,\nJane");
+    expect(emailWords("")).toBe("");
   });
 });

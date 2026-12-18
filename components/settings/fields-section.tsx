@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { EyeOff, Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { createLeadField, hideLeadField, showLeadField, updateLeadField } from "@/app/(os)/settings/actions";
@@ -21,7 +21,13 @@ export function FieldsSection({ fields, canEdit }: { fields: FieldDef[]; canEdit
   const active = fields.filter((f) => !f.archived);
   const hidden = fields.filter((f) => f.archived);
   const [adding, setAdding] = useState(false);
+  const newButton = useRef<HTMLButtonElement>(null);
   const { pending, run } = useLeadAction();
+  /** Added, Cancel or Escape: the focus goes back to "New field". */
+  const stopAdding = () => {
+    setAdding(false);
+    requestAnimationFrame(() => newButton.current?.focus());
+  };
   return (
     <Section
       id="fields"
@@ -30,14 +36,14 @@ export function FieldsSection({ fields, canEdit }: { fields: FieldDef[]; canEdit
       actions={
         canEdit &&
         !adding && (
-          <Button type="button" onClick={() => setAdding(true)}>
+          <Button ref={newButton} type="button" variant="outline" onClick={() => setAdding(true)}>
             <Plus aria-hidden />
             New field
           </Button>
         )
       }
     >
-      {canEdit && adding && <NewField onDone={() => setAdding(false)} />}
+      {canEdit && adding && <NewField onDone={stopAdding} />}
       {active.length === 0 ? (
         <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No extra fields yet.</p>
       ) : (
@@ -76,7 +82,18 @@ function FieldRow({ field, canEdit }: { field: FieldDef; canEdit: boolean }) {
   const [editing, setEditing] = useState(false);
   const [label, setLabel] = useState(field.label);
   const [choices, setChoices] = useState(toLines(field.options));
+  const editButton = useRef<HTMLButtonElement>(null);
   const { pending, run } = useLeadAction();
+  // Saved, Cancel or Escape: the focus goes back to the pencil that opened it.
+  const close = () => {
+    setEditing(false);
+    requestAnimationFrame(() => editButton.current?.focus());
+  };
+  const cancel = () => {
+    close();
+    setLabel(field.label);
+    setChoices(toLines(field.options));
+  };
   if (editing) {
     return (
       <li className="px-5 py-3">
@@ -84,7 +101,12 @@ function FieldRow({ field, canEdit }: { field: FieldDef; canEdit: boolean }) {
           className="flex flex-col gap-3"
           onSubmit={(e) => {
             e.preventDefault();
-            run(() => updateLeadField({ key: field.key, label, options: fromLines(choices) }), { onOk: () => setEditing(false) });
+            run(() => updateLeadField({ key: field.key, label, options: fromLines(choices) }), { onOk: close });
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || e.defaultPrevented) return;
+            e.preventDefault();
+            cancel();
           }}
         >
           <label className="flex flex-col gap-1.5">
@@ -102,7 +124,7 @@ function FieldRow({ field, canEdit }: { field: FieldDef; canEdit: boolean }) {
             <Button type="submit" size="sm" disabled={pending}>
               Save
             </Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => (setEditing(false), setLabel(field.label), setChoices(toLines(field.options)))}>
+            <Button type="button" size="sm" variant="ghost" onClick={cancel}>
               Cancel
             </Button>
           </div>
@@ -110,21 +132,25 @@ function FieldRow({ field, canEdit }: { field: FieldDef; canEdit: boolean }) {
       </li>
     );
   }
+  const about = `${kindLabel(field.kind)}${field.kind === "select" ? `: ${field.options.join(", ")}` : ""}${
+    field.used !== undefined ? `, ${field.used === 0 ? "no leads have it" : field.used === 1 ? "1 lead has it" : `${field.used.toLocaleString("en-US")} leads have it`}` : ""
+  }`;
+  const codeName = /\b(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{4}$/i.test(field.label.trim());
   return (
     <li className="group/row grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-0.5 px-5 py-2 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_auto]">
       <span className="min-w-0 truncate font-semibold" title={field.label}>
         {field.label}
       </span>
-      <span className="min-w-0 truncate text-[13px] text-muted-foreground max-md:col-start-1 max-md:row-start-2">
-        {kindLabel(field.kind)}
-        {field.kind === "select" ? `: ${field.options.join(", ")}` : ""}
-        {field.used !== undefined && `, ${field.used === 0 ? "no leads have it" : field.used === 1 ? "1 lead has it" : `${field.used.toLocaleString("en-US")} leads have it`}`}
-        {/* HighLevel's own code names ("Multi Line 5i5q"): worth a real name. */}
-        {/\b(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{4}$/i.test(field.label.trim()) && <span className="text-foreground">. Looks like HighLevel&apos;s code name: worth renaming</span>}
+      <span className="min-w-0 text-[13px] text-muted-foreground max-md:col-start-1 max-md:row-start-2">
+        <span className="block truncate" title={about}>
+          {about}
+        </span>
+        {/* HighLevel's own code names ("Multi Line 5i5q"): worth a real name. On a line of its own, so it's never cut. */}
+        {codeName && <span className="block text-foreground">HighLevel&apos;s code name? Worth renaming.</span>}
       </span>
       {canEdit && (
         <span className="flex items-center gap-1 text-muted-foreground max-md:col-start-2 max-md:row-span-2 max-md:row-start-1">
-          <Button type="button" size="icon-sm" variant="ghost" aria-label={`Edit ${field.label}`} onClick={() => setEditing(true)}>
+          <Button ref={editButton} type="button" size="icon-sm" variant="ghost" aria-label={`Edit ${field.label}`} onClick={() => setEditing(true)}>
             <Pencil aria-hidden />
           </Button>
           <Button
@@ -159,6 +185,11 @@ function NewField({ onDone }: { onDone: () => void }) {
             onDone();
           },
         });
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        e.preventDefault();
+        onDone();
       }}
       className="flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:p-5"
     >

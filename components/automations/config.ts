@@ -92,7 +92,8 @@ export const STEP_GROUPS: { label: string; steps: StepChoice[] }[] = [
   {
     label: "Wait",
     steps: [
-      { type: "wait", label: "Wait", hint: "Minutes, hours, days or until a time", Icon: Clock },
+      // Not "Wait" again under the group "Wait".
+      { type: "wait", label: "Wait a while", hint: "Minutes, hours, days or until a time", Icon: Clock },
       { type: "before_appointment", label: "Wait for the meeting", hint: "Before or after it", Icon: CalendarClock },
     ],
   },

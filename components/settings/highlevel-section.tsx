@@ -42,7 +42,7 @@ const LANDING_ORDER: Stage[] = ["signed", "getting_license", "thinking", "contac
 
 /**
  * Moving off HighLevel: check who would come across, bring them over with their history, then
- * keep up with changes until HighLevel is cancelled. Shows the run going on now (refreshing every
+ * keep up with changes until HighLevel is canceled. Shows the run going on now (refreshing every
  * few seconds), what the last preview found, and what the import brought.
  */
 export function HighLevelSection({ status, canEdit, labels }: { status: HighLevelStatus; canEdit: boolean; labels: { at: Record<string, string>; day: Record<string, string> } }) {
@@ -66,7 +66,7 @@ export function HighLevelSection({ status, canEdit, labels }: { status: HighLeve
       id="highlevel"
       title="Bringing leads over"
       intro={<>Spiral NY&apos;s leads and agents, copied out of HighLevel with their history. Nothing in HighLevel changes.{canEdit ? "" : " Only Marcel or OpsLabs can start it."}</>}
-      info="Spiral OS copies leads and agents out of HighLevel with their texts, emails, calls, notes, appointments and form answers, so HighLevel can be cancelled. It only ever reads."
+      info="Spiral OS copies leads and agents out of HighLevel with their texts, emails, calls, notes, appointments and form answers, so HighLevel can be canceled. It only ever reads."
     >
       {!status.configured ? (
         <Card>
@@ -410,7 +410,7 @@ function Imported({ status, run, canEdit, at, day }: { status: HighLevelStatus; 
             </div>
             <p className={hint}>
               Reading everything again (about 45 minutes) adds only what&apos;s missing and refreshes what changed; do it once more just before HighLevel is
-              cancelled. The archive is every HighLevel contact ({n(status.imported.archive)}) as a spreadsheet, with their tags, opt-outs and fields.
+              canceled. The archive is every HighLevel contact ({n(status.imported.archive)}) as a spreadsheet, with their tags, opt-outs and fields.
             </p>
           </div>
         )}
@@ -418,7 +418,7 @@ function Imported({ status, run, canEdit, at, day }: { status: HighLevelStatus; 
       <div className="flex min-w-0 flex-col gap-6">
         <Panel
           id="hl-keeping-up"
-          title="Keeping up until HighLevel is cancelled"
+          title="Keeping up until HighLevel is canceled"
           description={
             status.lastChanges
               ? `Checked every 10 minutes; last at ${at(status.lastChanges.finishedAt)}.`

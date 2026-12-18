@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronRight, Info, Plus } from "lucide-react";
@@ -155,6 +155,12 @@ export function AutomationsSection({
   folders: string[];
 }) {
   const [creating, setCreating] = useState(false);
+  const newButton = useRef<HTMLButtonElement>(null);
+  /** Cancel or Escape: the focus goes back to "New automation". */
+  const stopCreating = () => {
+    setCreating(false);
+    requestAnimationFrame(() => newButton.current?.focus());
+  };
   const groups = new Map<string, AutomationSummary[]>();
   for (const a of automations) {
     const f = a.folder ?? "Other";
@@ -169,7 +175,7 @@ export function AutomationsSection({
       info="Each starts Off. Test shows what it would send and sends nothing; On sends to real leads. Open one to change its steps in the builder; changes go live when Marcel or OpsLabs publishes them."
       actions={
         !creating && (
-          <Button onClick={() => setCreating(true)}>
+          <Button ref={newButton} variant="outline" onClick={() => setCreating(true)}>
             <Plus aria-hidden className="size-4" />
             New automation
           </Button>
@@ -187,7 +193,7 @@ export function AutomationsSection({
           </span>
         </p>
       )}
-      {creating && <NewAutomation folders={folders} onCancel={() => setCreating(false)} />}
+      {creating && <NewAutomation folders={folders} onCancel={stopCreating} />}
       {/* A panel per folder, a row per automation (the whole row opens it); from 2xl the folders flow
           into two columns, so each switch sits near its name. */}
       <div className="2xl:columns-2 2xl:gap-6 [&>*]:mb-6 [&>*]:break-inside-avoid">
@@ -208,7 +214,8 @@ export function AutomationsSection({
                     {/* Below lg the chevron sits beside the name (the row's last column is from lg). */}
                     <div className="flex min-w-0 items-center gap-2">
                     <div className="min-w-0 flex-1">
-                      <h4 className="truncate text-sm font-semibold">
+                      {/* The name wraps (never cut); what starts it is one line (two on a phone), its whole text on hover. */}
+                      <h4 className="text-sm font-semibold break-words">
                         <Link
                           href={`/settings/automations/${a.key}`}
                           className="after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
@@ -216,7 +223,7 @@ export function AutomationsSection({
                           {a.name}
                         </Link>
                       </h4>
-                      <p className="truncate text-[13px] text-muted-foreground" title={safeTrigger(a)}>
+                      <p className="text-[13px] text-muted-foreground max-sm:line-clamp-2 sm:truncate" title={safeTrigger(a)}>
                         {safeTrigger(a)}
                       </p>
                     </div>
@@ -278,6 +285,12 @@ function NewAutomation({ folders, onCancel }: { folders: string[]; onCancel: () 
         run(() => createAutomationAction({ name, folder: folder.trim() || null, event }), {
           onOk: (r) => router.push(`/settings/automations/${r.key}`),
         });
+      }}
+      onKeyDown={(e) => {
+        // Escape closes an open folder list first, then the form.
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        e.preventDefault();
+        onCancel();
       }}
       className="flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:p-5"
     >

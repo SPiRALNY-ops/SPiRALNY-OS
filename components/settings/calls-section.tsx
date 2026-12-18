@@ -4,6 +4,8 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { saveCalls } from "@/app/(os)/settings/actions";
 import { useLeadAction } from "@/components/leads/use-lead-action";
+import { InfoTip } from "@/components/analytics/info-tip";
+import { LeaveDialog, useUnsavedChanges } from "@/components/shell/unsaved-changes";
 import { CircleCheck, CircleDashed } from "lucide-react";
 import { selectClass } from "@/components/leads/add-lead-dialog";
 import { Textarea } from "@/components/ui/textarea";
@@ -35,9 +37,34 @@ export function CallsSection({
 }) {
   const [v, setV] = useState(calls);
   const { pending, run } = useLeadAction();
-  const dirty = JSON.stringify(v) !== JSON.stringify(calls);
+  const saved = JSON.stringify(calls);
+  const now = JSON.stringify(v);
+  // What was just saved counts as saved until the page's fresh settings arrive (so nothing asks in between).
+  const [justSaved, setJustSaved] = useState<{ value: string; over: string } | null>(null);
+  const dirty = now !== saved && !(justSaved?.value === now && justSaved.over === saved);
   const set = (patch: Partial<Calls>) => setV((x) => ({ ...x, ...patch }));
   const withCell = people.filter((p) => p.cell);
+  const undo = () => setV(calls);
+  // Once the page's fresh copy arrives after a save, the form takes it (the server may tidy what was typed: a
+  // number written out, spaces trimmed), so a tidied value never reads as a change.
+  const [seen, setSeen] = useState(saved);
+  if (seen !== saved) {
+    setSeen(saved);
+    if (justSaved?.value === now) {
+      undo();
+      setJustSaved(null);
+    }
+  }
+  // Leaving with changes not saved asks first (components/shell/unsaved-changes.tsx).
+  const { leaving, leaveNow, stay } = useUnsavedChanges(dirty);
+  const save = (then?: () => void) =>
+    run(() => saveCalls(v), {
+      onOk: () => {
+        setJustSaved({ value: now, over: saved });
+        toast.success("Saved");
+        then?.();
+      },
+    });
 
   return (
     <Section
@@ -46,10 +73,22 @@ export function CallsSection({
       intro="Who a call to Spiral NY's number rings, for how long, and what callers hear."
       info="Calls to Spiral NY's number ring the team's cells, and Call on a lead rings your cell first, then connects you from Spiral NY's number. Both sides are recorded and kept on the lead; a missed call leaves a voicemail and texts the team."
     >
+      <LeaveDialog
+        leaving={leaving}
+        busy={pending}
+        description="Your changes to Calls aren't saved. Save them to keep them, or leave them behind."
+        saveLabel="Save and leave"
+        onSaveAndLeave={(go) => save(() => leaveNow(go))}
+        onDiscardAndLeave={(go) => {
+          undo(); // nothing unsaved now, so nothing asks again
+          leaveNow(go);
+        }}
+        onStay={stay}
+      />
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          run(() => saveCalls(v), { onOk: () => toast.success("Saved") });
+          save();
         }}
         className="flex flex-col gap-6"
       >
@@ -62,8 +101,10 @@ export function CallsSection({
             <p className="text-sm text-muted-foreground">
               {status.ready ? (
                 <>
-                  Calls go through <strong className="font-semibold text-foreground">{status.number}</strong>. In Twilio, its “A call comes in” webhook is{" "}
-                  <code className="break-all text-foreground">{status.webhook}</code> (POST).
+                  Calls go through <strong className="font-semibold text-foreground">{status.number}</strong>.{" "}
+                  <InfoTip label="how it's connected">
+                    In Twilio, the number&apos;s “A call comes in” webhook is <code className="break-all">{status.webhook}</code> (POST).
+                  </InfoTip>
                 </>
               ) : (
                 "Not connected yet: calls need Spiral NY's Twilio account (a paid one: a trial can't forward or record calls) and its number. Until then, Call opens your phone's own app."
@@ -113,7 +154,7 @@ export function CallsSection({
             <Words id="voicemail" label="Voicemail greeting" value={v.voicemailGreeting} onChange={(t) => set({ voicemailGreeting: t })} max={400} />
           </Panel>
         </fieldset>
-        {canEdit && <SaveBar dirty={dirty} pending={pending} onUndo={() => setV(calls)} />}
+        {canEdit && <SaveBar dirty={dirty} pending={pending} onUndo={undo} />}
       </form>
       {hidden.length > 0 && <CallsWithoutALead calls={hidden} />}
     </Section>

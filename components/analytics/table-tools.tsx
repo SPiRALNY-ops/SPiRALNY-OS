@@ -106,8 +106,10 @@ export function SortHeader<K extends string>({
       type="button"
       onClick={() => onSort(column, numeric)}
       className={cn(
-        "-mx-1 inline-flex items-center gap-1 rounded px-1 py-0.5 whitespace-nowrap transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
-        align === "right" && "flex-row-reverse",
+        "inline-flex items-center gap-1 rounded py-0.5 whitespace-nowrap transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+        // Its text lines up with the column's; a right-aligned one never reaches past the cell's right edge
+        // (in the last column that made the table scroll sideways by 4px).
+        align === "right" ? "-ml-1 flex-row-reverse pl-1" : "-mx-1 px-1",
         active ? "text-foreground" : "text-muted-foreground",
       )}
     >
@@ -152,8 +154,8 @@ export function FilterChips<K extends string>({
             )}
           >
             {o.label}
-            {/* Unselected counts keep the label's full muted colour: any fade drops them under 4.5:1. */}
-            {o.count !== undefined && <span className={cn("ml-1.5 tabular", selected && "opacity-80")}>{o.count}</span>}
+            {/* Counts keep the label's own text colour (never faded: that drops them under 4.5:1); the selected one is lighter in weight. */}
+            {o.count !== undefined && <span className={cn("ml-1.5 tabular", selected && "font-normal")}>{o.count.toLocaleString("en-US")}</span>}
           </button>
         );
       })}

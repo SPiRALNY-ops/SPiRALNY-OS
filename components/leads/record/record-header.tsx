@@ -79,7 +79,7 @@ export function RecordHeader({
             {/* Someone known only by an email or a number: a person, not a stray letter. */}
             {card.name === "No name yet" || /[@\d(+]/.test(card.name) || initials(card.name) === "?" ? <UserRound className="size-4" /> : initials(card.name)}
           </span>
-          <h1 className="min-w-0 truncate text-lg leading-tight font-bold tracking-tight sm:text-xl" title={card.name}>
+          <h1 className="line-clamp-2 min-w-0 text-lg leading-tight font-bold tracking-tight break-words sm:text-xl" title={card.name}>
             {card.name}
           </h1>
         </div>

@@ -8,7 +8,7 @@ import type { Db } from "@/lib/db/types";
 import * as deep from "./deep";
 import * as d from "./details";
 import * as q from "./queries";
-import { resolveRange, sumIntoBuckets } from "./range";
+import { daysBetween, reportedWindow, resolveRange, sumIntoBuckets, todayIn } from "./range";
 import * as sample from "./sample";
 import { LEAD_SOURCES, type AnalyticsView, type Kpi, type Origin, type RangeKey, type SourceBucket, type SourceKey, type SourceStatus } from "./types";
 
@@ -20,6 +20,9 @@ const SOURCE_INFO: Record<SourceKey, { label: string; waitingFor: string }> = {
   gsc: { label: "Search Console", waitingFor: "access" },
   instantly: { label: "Instantly", waitingFor: "the API key" },
 };
+
+/** A source whose last successful sync is older than this many days is called out ("last updated Nov 28"). */
+export const STALE_DAYS = 2;
 
 /** What a connected source is waiting for when its last sync found nothing yet. */
 const FIRST_DATA: Record<SourceKey, string> = {
@@ -46,7 +49,7 @@ export async function buildAnalytics(
     q.lastSuccessfulSyncs(db),
     q.skippedSources(db),
     d.coverage(db, timezone),
-    d.coverageEnd(db),
+    d.coverageEnd(db, timezone),
   ]);
   const real = (s: SourceKey) => Boolean(synced[s]);
   const origin = (s: SourceKey): Origin => (real(s) ? "real" : "sample");
@@ -59,6 +62,7 @@ export async function buildAnalytics(
     waitingFor: !synced[key] && skipped.has(key) ? FIRST_DATA[key] : SOURCE_INFO[key].waitingFor,
     origin: origin(key),
     lastSuccessAt: synced[key] ?? null,
+    stale: Boolean(synced[key] && daysBetween(todayIn(timezone, new Date(synced[key]!)), today) > STALE_DAYS),
   }));
 
   const formsReal = real("forms");
@@ -69,6 +73,23 @@ export async function buildAnalytics(
   const instantlyReal = real("instantly");
   /** A comparison is only fair if the source has data for the whole period before. */
   const comparable = (key: keyof typeof coverage) => Boolean(coverage[key] && coverage[key]! <= previous.start);
+  // The days each source has reported, and the same days of the period before (like with like:
+  // Search Console runs 2–3 days late, and a source whose sync stopped ends at its last one).
+  const reported = (key: keyof typeof coverageEnd) => reportedWindow(range, coverageEnd[key]);
+  const leadsWindow = reported("leads");
+  const formsWindow = reported("forms");
+  const ga4Window = reported("ga4");
+  const gscWindow = reported("gsc");
+  const instantlyWindow = reported("instantly");
+  const windows = {
+    leads: leadsWindow,
+    signups: leadsWindow,
+    forms: formsWindow,
+    lead_sheet: reported("lead_sheet"),
+    ga4: ga4Window,
+    gsc: gscWindow,
+    instantly: instantlyWindow,
+  };
 
   const [
     leadBuckets,
@@ -98,19 +119,19 @@ export async function buildAnalytics(
     when(leadsReal, () => q.bySource(db, range, timezone, "leads")),
     when(leadsReal, () => q.bySource(db, range, timezone, "signups")),
     when(leadsReal, () => q.leadTotals(db, current, timezone)),
-    when(leadsReal, () => q.leadTotals(db, previous, timezone)),
+    when(leadsReal, () => q.leadTotals(db, leadsWindow.previous, timezone)),
     when(formsReal, () => q.formTotals(db, current, timezone)),
-    when(formsReal, () => q.formTotals(db, previous, timezone)),
+    when(formsReal, () => q.formTotals(db, formsWindow.previous, timezone)),
     when(formsReal, () => q.unfinishedDaily(db, current, timezone)),
-    when(ga4Real, () => Promise.all([q.ga4Visits(db, current), q.ga4Visits(db, previous), q.ga4VisitsDaily(db, current)])),
-    when(gscReal, () => Promise.all([q.gscClicks(db, current), q.gscClicks(db, previous)])),
+    when(ga4Real, () => Promise.all([q.ga4Visits(db, current), q.ga4Visits(db, ga4Window.previous), q.ga4VisitsDaily(db, current)])),
+    when(gscReal, () => Promise.all([q.gscClicks(db, current), q.gscClicks(db, gscWindow.previous)])),
     when(instantlyReal, () =>
-      Promise.all([q.instantlyReplies(db, current), q.instantlyReplies(db, previous), q.instantlyRepliesDaily(db, current)]),
+      Promise.all([q.instantlyReplies(db, current), q.instantlyReplies(db, instantlyWindow.previous), q.instantlyRepliesDaily(db, current)]),
     ),
     when(gscReal, () => q.searchDaily(db, current)),
     when(gscReal, () => q.searchQueryTotals(db, current)),
     when(gscReal, () => d.searchTotals(db, current)),
-    when(gscReal && comparable("gsc"), () => d.searchTotals(db, previous)),
+    when(gscReal && comparable("gsc") && !gscWindow.none, () => d.searchTotals(db, gscWindow.previous)),
     when(gscReal, () => q.pageRows(db, current, timezone, { withVisits: ga4Real, withForms: formsReal })),
     when(gscReal, () => d.pageGroups(db, current)),
     when(leadsReal, () => d.plans(db, current, timezone)),
@@ -118,7 +139,7 @@ export async function buildAnalytics(
     when(instantlyReal, () => d.coldFunnel(db, current)),
     when(instantlyReal, () => q.campaignRows(db, current, timezone, leadsReal)),
     when(instantlyReal, () => d.emailSteps(db, current)),
-    when(gscReal, () => deep.searchDeep(db, current, comparable("gsc") ? previous : null)),
+    when(gscReal, () => deep.searchDeep(db, current, comparable("gsc") && !gscWindow.none ? gscWindow.previous : null)),
     when(ga4Real, () => deep.websiteSources(db, current)),
   ]);
 
@@ -172,12 +193,18 @@ export async function buildAnalytics(
     }
     const coverageKey = meta.key === "signups" ? "signups" : isLeadCount ? "leads" : meta.source;
     const first = coverage[coverageKey];
+    const window = windows[coverageKey];
+    const last = coverageEnd[coverageKey];
     kpis.push({
       ...meta,
       value,
-      previous: comparable(coverageKey) ? before : null,
+      previous: comparable(coverageKey) && !window.none ? before : null,
       // A source that started recording inside the period only counts from that day: say so.
       ...(first && first > range.start ? { since: first } : {}),
+      // One that stops inside it (Search Console reports late) counts through its last day, and the
+      // period before was cut to the same days; one with nothing in the period shows no figure.
+      ...(window.through ? { through: window.through } : {}),
+      ...(window.none ? { noData: true, ...(last ? { lastReported: last } : {}) } : {}),
       trend: withGaps(trend, coverageKey),
       origin: "real",
     });
@@ -203,6 +230,9 @@ export async function buildAnalytics(
           previous: searchTotalsBefore,
           groups: d.searchGroups(queryTotals),
           deep: searchDeep,
+          through: gscWindow.through,
+          none: gscWindow.none,
+          lastReported: coverageEnd.gsc ?? null,
         }
       : {
           origin: "sample" as const,
@@ -211,6 +241,9 @@ export async function buildAnalytics(
           ...sample.sampleSearchTotals(range),
           groups: sample.sampleSearchGroups(range),
           deep: null,
+          through: null,
+          none: false,
+          lastReported: null,
         };
 
   const website = websiteData

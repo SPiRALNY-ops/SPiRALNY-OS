@@ -1,13 +1,13 @@
 import { getSession, canSee } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
-import { attachmentSource, downloadHeaders } from "@/lib/leads/message-files";
+import { attachmentSource, downloadHeaders, fileResponse } from "@/lib/leads/message-files";
 import { mailbox, twilioConfig } from "@/lib/messaging/server";
 import { storageFromEnv } from "@/lib/storage";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** One attachment, read from where it lives (Gmail for incoming email, Twilio for texted pictures, or Spiral OS's own copy). */
-export async function GET(_request: Request, ctx: RouteContext<"/api/leads/messages/[id]/attachments/[attachmentId]">) {
+export async function GET(request: Request, ctx: RouteContext<"/api/leads/messages/[id]/attachments/[attachmentId]">) {
   const session = await getSession();
   if (session.status !== "signed-in" || !canSee(session.user, "leads")) return Response.json({ error: "Sign in to see this." }, { status: 401 });
   const { id, attachmentId } = await ctx.params;
@@ -19,7 +19,7 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/leads/messa
     const box = mailbox();
     if (!box) return Response.json({ error: "Email isn't connected on this server." }, { status: 503 });
     const bytes = await box.attachment(source.gmailMessageId, source.attachmentId);
-    return new Response(new Uint8Array(bytes), { headers: downloadHeaders(source.filename, source.contentType) });
+    return fileResponse(request, new Uint8Array(bytes), downloadHeaders(source.filename, source.contentType));
   }
   if (source.kind === "twilio") {
     const c = twilioConfig();
@@ -34,5 +34,6 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/leads/messa
   const storage = storageFromEnv();
   const bytes = storage ? await storage.get(source.path) : null;
   if (!bytes) return Response.json({ error: storage ? "That file is missing." : "Stored files aren't readable on this server yet." }, { status: storage ? 404 : 501 });
-  return new Response(bytes, { headers: downloadHeaders(source.filename, source.contentType) });
+  // A recording or voicemail plays in Safari only when a byte range can be asked for.
+  return fileResponse(request, bytes, downloadHeaders(source.filename, source.contentType));
 }

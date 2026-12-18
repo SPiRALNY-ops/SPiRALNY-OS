@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
+import { shortDate } from "@/lib/analytics/range";
 import type { LongView, SearchDeep } from "@/lib/analytics/types";
 import { formatFull, formatPercent, formatPosition, pageLabel, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -34,7 +35,8 @@ export function Opportunities({ deep, periodLabel }: { deep: SearchDeep; periodL
           <>
             <ul className="mt-4 divide-y">
               {rows.map((r) => (
-                <li key={r.query} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-0.5 py-2.5 first:pt-0">
+                // Room between the search and its page link, so each is its own 24px tap target.
+                <li key={r.query} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1.5 py-2.5 first:pt-0">
                   <ItemLink kind="search" id={r.query} className="font-medium">
                     {r.query}
                   </ItemLink>
@@ -93,7 +95,7 @@ function PositionStrip({ deep }: { deep: SearchDeep }) {
 }
 
 /** Pages and searches whose clicks rose or fell most against the period before. */
-export function Movers({ deep, periodLabel }: { deep: SearchDeep; periodLabel: string }) {
+export function Movers({ deep, periodLabel, through }: { deep: SearchDeep; periodLabel: string; through?: string | null }) {
   const [kind, setKind] = useState<"pages" | "searches">("pages");
   if (!deep.movers) {
     return (
@@ -139,7 +141,11 @@ export function Movers({ deep, periodLabel }: { deep: SearchDeep; periodLabel: s
       <Section
         title="Rising and falling"
         sample={false}
-        description={`The biggest changes in Google clicks: the last ${periodLabel} against the ${periodLabel} before.`}
+        description={
+          through
+            ? `The biggest changes in Google clicks: the last ${periodLabel} through ${shortDate(through)} (Search Console reports a few days late) against the same days of the ${periodLabel} before.`
+            : `The biggest changes in Google clicks: the last ${periodLabel} against the ${periodLabel} before.`
+        }
         footer="Pages and searches with at least 3 clicks in one of the two periods. Tap one for its 16 months."
       >
         <FilterChips
@@ -190,7 +196,8 @@ export function CompetingPages({ deep, periodLabel }: { deep: SearchDeep; period
                     </ItemLink>
                     <span className="shrink-0 text-xs text-muted-foreground">shown {formatFull(r.impressions)} times</span>
                   </div>
-                  <ul className="mt-1 flex flex-col gap-0.5 text-xs text-muted-foreground">
+                  {/* Pages a tap apart: their links are a line of small text, so the gaps give each a 24px target. */}
+                  <ul className="mt-1.5 flex flex-col gap-2.5 text-xs text-muted-foreground">
                     {r.pages.map((p) => (
                       <li key={p.path}>
                         <ItemLink kind="page" id={p.path} className="text-foreground">

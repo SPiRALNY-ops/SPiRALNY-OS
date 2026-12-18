@@ -18,6 +18,21 @@ export function groupAutomated(list: ConversationMessage[]): ConversationMessage
   return out.flatMap((g) => (g[0].automated && g.length < FOLD_AT ? g.map((m) => [m]) : [g]));
 }
 
+/**
+ * An email's words as the conversation shows them. Words read out of an email's HTML (HighLevel's
+ * templates above all) keep the template's indentation, which `whitespace-pre-wrap` would draw as
+ * ragged steps: each line starts at the margin, and more than one blank line in a row becomes one.
+ */
+export function emailWords(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/^[ \t\u00a0]+|[ \t\u00a0]+$/g, ""))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 /** "2 min 5 s", "45 s". */
 export function callLength(seconds: number | null): string | null {
   if (seconds === null || seconds <= 0) return null;

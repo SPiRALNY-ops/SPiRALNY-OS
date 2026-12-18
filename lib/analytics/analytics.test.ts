@@ -3,7 +3,8 @@ import { openPglite } from "@/lib/db/drivers";
 import { runMigrations } from "@/lib/db/migrate";
 import type { Db } from "@/lib/db/types";
 import { buildAnalytics } from "./build";
-import { eachDay, resolveRange, todayIn } from "./range";
+import { findings } from "./insights";
+import { daysBetween, eachDay, reportedWindow, resolveRange, todayIn } from "./range";
 import { sampleBySource, sampleKpis } from "./sample";
 import { LEAD_SOURCES } from "./types";
 
@@ -27,6 +28,26 @@ describe("date ranges", () => {
     }
     expect(resolveRange("90d", TODAY).buckets.length).toBeLessThanOrEqual(14);
     expect(resolveRange("12m", TODAY).buckets.length).toBeLessThanOrEqual(13);
+  });
+
+  it("compare like with like when a source stops before the period ends", () => {
+    const r = resolveRange("7d", TODAY); // Nov 13 to Nov 19, against Nov 6 to Nov 12
+    // Search Console has reported through Nov 16: both windows stop three days short, on the same weekdays.
+    const w = reportedWindow(r, "2026-11-16");
+    expect(w).toEqual({
+      current: { start: "2026-11-13", end: "2026-11-16" },
+      previous: { start: "2026-11-06", end: "2026-11-09" },
+      through: "2026-11-16",
+      none: false,
+    });
+    expect(daysBetween(w.current.start, w.current.end)).toBe(daysBetween(w.previous.start, w.previous.end));
+    expect(new Date(w.current.end).getUTCDay()).toBe(new Date(w.previous.end).getUTCDay());
+    // Everything in: the whole period, nothing cut.
+    expect(reportedWindow(r, "2026-11-19")).toMatchObject({ current: { end: "2026-11-19" }, previous: { end: "2026-11-12" }, through: null, none: false });
+    expect(reportedWindow(r, "2026-11-20").through).toBeNull();
+    // Nothing reported inside the period yet, or ever: no figure at all.
+    expect(reportedWindow(r, "2026-11-12").none).toBe(true);
+    expect(reportedWindow(r, undefined).none).toBe(true);
   });
 
   it("uses New York's calendar date", () => {
@@ -143,3 +164,80 @@ describe("buildAnalytics", () => {
     expect(view.coldEmail.origin).toBe("sample");
   });
 });
+
+describe("late and stopped sources", () => {
+  let db: Db;
+  beforeEach(async () => {
+    db = await openPglite();
+    await runMigrations(db, { local: true });
+  });
+  afterEach(async () => db.close());
+
+  const noLong = { today: TODAY, search: null, leads: null, cold: null };
+  /** Search Console: the same 10 clicks every day from `from` through `to`. */
+  const flatSearch = (from: string, to: string) =>
+    db.exec(`
+      insert into spiral.sync_runs (source, status, finished_at) values ('gsc', 'success', now());
+      insert into spiral.gsc_daily_site (day, clicks, impressions, position)
+        select d::date, 10, 100, 5 from generate_series('${from}'::date, '${to}'::date, '1 day') d;`);
+
+  it("never reads Search Console's late days as a fall", async () => {
+    // Flat traffic, reported through Nov 16; the 7 days end Nov 19.
+    await flatSearch("2026-10-01", "2026-11-16");
+    const view = await buildAnalytics(db, "7d", TODAY, TZ);
+    const clicks = view.kpis.find((k) => k.key === "googleClicks")!;
+    // Four reported days against the same four days of the week before: no change, not -43%.
+    expect(clicks).toMatchObject({ value: 40, previous: 40, through: "2026-11-16" });
+    expect(clicks.noData).toBeUndefined();
+    expect(view.searches).toMatchObject({ through: "2026-11-16", none: false, lastReported: "2026-11-16" });
+    expect(view.searches.totals.clicks).toBe(40);
+    expect(view.searches.previous?.clicks).toBe(40);
+    expect(findings(view, noLong).map((f) => f.id)).not.toContain("search-clicks-change");
+    // The days not reported yet are gaps in the trend, never zeros.
+    expect(clicks.trend.slice(-3)).toEqual([null, null, null]);
+  });
+
+  it("still calls out a real fall, on the same days", async () => {
+    await flatSearch("2026-10-01", "2026-11-12");
+    await db.exec(`
+      insert into spiral.gsc_daily_site (day, clicks, impressions, position)
+        select d::date, 4, 100, 5 from generate_series('2026-11-13'::date, '2026-11-16'::date, '1 day') d;`);
+    const view = await buildAnalytics(db, "7d", TODAY, TZ);
+    expect(view.kpis.find((k) => k.key === "googleClicks")).toMatchObject({ value: 16, previous: 40 });
+    const fall = findings(view, noLong).find((f) => f.id === "search-clicks-change")!;
+    expect(fall.title).toBe("Google clicks fell 60%");
+    expect(fall.detail).toContain("through Nov 16");
+  });
+
+  it("shows no figure for a source with nothing in the period, not a zero", async () => {
+    await flatSearch("2026-10-01", "2026-11-10"); // last reported before the 7 days start (Nov 13)
+    const view = await buildAnalytics(db, "7d", TODAY, TZ);
+    const clicks = view.kpis.find((k) => k.key === "googleClicks")!;
+    expect(clicks).toMatchObject({ noData: true, lastReported: "2026-11-10", previous: null });
+    expect(clicks.trend.every((v) => v === null)).toBe(true);
+    expect(view.searches).toMatchObject({ none: true, previous: null, lastReported: "2026-11-10" });
+    expect(view.searches.daily).toEqual([]);
+  });
+
+  it("ends the lead trends at the last forms sync, and says which source is behind", async () => {
+    // The forms last synced on Nov 16 (New York): Nov 17 to 19 are unknown, not zero.
+    await db.exec(`
+      insert into spiral.sync_runs (source, status, finished_at) values
+        ('forms', 'success', '2026-11-16T15:00:00Z'), ('gsc', 'success', '2026-11-19T15:00:00Z');
+      insert into spiral.form_entries (gmail_message_id, entry_type, received_at, email) values
+        ('m1', 'abandoned', '2026-10-01T15:00:00Z', 'a@example.com'),
+        ('m2', 'abandoned', '2026-11-14T15:00:00Z', 'b@example.com');
+    `);
+    const view = await buildAnalytics(db, "7d", TODAY, TZ);
+    for (const key of ["leads", "unfinished"]) {
+      const kpi = view.kpis.find((k) => k.key === key)!;
+      expect(kpi.trend.slice(-3)).toEqual([null, null, null]);
+      expect(kpi.trend.slice(0, 4)).toEqual([0, 1, 0, 0]);
+      expect(kpi.through).toBe("2026-11-16");
+    }
+    // Three days without a sync is more than expected; one day isn't.
+    const status = Object.fromEntries(view.sources.map((s) => [s.key, s.stale]));
+    expect(status).toMatchObject({ forms: true, gsc: false, ga4: false });
+  });
+});
+

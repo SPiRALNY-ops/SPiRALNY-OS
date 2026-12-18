@@ -28,7 +28,7 @@ import { addTag } from "@/lib/leads/messaging";
 import { attachmentName, emailsWithFiles, fileKeyFor, fileProblems, isPdf, labelFromFilename, MAX_EMAIL_FILES_BYTES, MAX_FILE_BYTES, sizeWords } from "./attachments";
 import { publishDraft, saveDraft } from "./builder";
 import { buildHistory } from "@/lib/leads/history";
-import { attachedFiles, DefinitionSchema, goalWords, MAX_ALSO, replyAddressProblem, startsOf, type Definition, type Step } from "./definition";
+import { attachedFiles, DefinitionSchema, goalWords, MAX_ALSO, replyAddressProblem, startsOf, type Condition, type Definition, type Step } from "./definition";
 import { describeCondition, describeStep, describeTrigger } from "./describe";
 import { dryRun } from "./dry-run";
 import { checkDefinition, processEvents, runDue, setMode, syncLibrary, type EngineDeps } from "./engine";
@@ -743,6 +743,38 @@ describe("the agreement and W-9, end to end", () => {
     expect(starts.get("Successful Licensing Association").map((a) => a.key)).toEqual(["agent_documents", "licensing_association_welcome"]);
     expect(starts.get("spiralny agent").map((a) => a.key)).toEqual([]);
     expect(starts.get("100% benefits").map((a) => a.key)).toEqual(["benefits_100"]);
+  });
+
+  it("what started it picks the packet: a plan's own tag over an older plan on file, a sign-up by its plan", async () => {
+    await uploadAll();
+    await setMode(db, "agent_documents", "on", ME);
+    clock = new Date(Math.max(clock.getTime(), Date.now()));
+    const cases: [string, string | null, (id: string) => Promise<unknown>, string][] = [
+      ["Referral on file, tagged park license", "Referral", (id) => tag(id, "park license"), "first_park"],
+      ["Park on file, tagged referral agent", "Park Your License", (id) => tag(id, "referral agent"), "first_referral"],
+      ["100% on file, tagged referral agent", "100%", (id) => tag(id, "referral agent"), "first_referral"],
+      ["Park on file, tagged welcome new agent (the 90% and 100% plans)", "Park Your License", (id) => tag(id, "welcome new agent"), "first_ica"],
+      ["Referral on file, tagged welcome new agent no licence", "Referral", (id) => tag(id, "Welcome New Agent No License"), "first_ica"],
+      ["Park on file, licensing association: the plan on file", "Park Your License", (id) => tag(id, "successful licensing asociation"), "first_park"],
+      ["nothing on file, licensing association", null, (id) => tag(id, "successful licensing asociation"), "first_ica"],
+      ["100% on file, signs up for Referral: the sign-up's plan", "100%", (id) => signup(id, "Referral"), "first_referral"],
+    ];
+    const ids: string[] = [];
+    for (const [, plan, start] of cases) {
+      const id = await person(plan);
+      ids.push(id);
+      await start(id);
+    }
+    await tickAll();
+    advance(15);
+    await tickAll();
+    const got = await Promise.all(ids.map(async (id) => (await sent(id)).map((m) => m.step)));
+    expect(cases.map(([name], i) => `${name}: ${got[i].join(",")}`)).toEqual(cases.map(([name, , , want]) => `${name}: ${want}`));
+    // In words, as the builder shows the step.
+    const ifStep = (LIBRARY.find((s) => s.key === "agent_documents")!.definition as Definition).steps[1] as { when: Condition };
+    expect(describeCondition(ifStep.when)).toBe(
+      "it started with the tag “park license”, or both their plan is Park Your License and it didn't start with the tag “referral agent”, “welcome new agent” or “welcome new agent no licence”",
+    );
   });
 
   it("Test mode says which files it would send, and sends nothing", async () => {

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { hasFilters, leadsHref, PAGE_SIZE, type LeadsView } from "@/lib/leads/params";
+import { formatFull } from "@/lib/format";
 import { formatPhone } from "@/lib/leads/format";
 import { LIST_SORTS, PLAN_LABELS, sourceLabel, stageLabel, type LeadCard, type ListData, type Person } from "@/lib/leads/types";
 import { Assignee, LastMessageLine, NextTaskLine } from "./lead-card";
@@ -17,10 +18,21 @@ const contactOf = (card: LeadCard) => {
   return c && c !== card.name ? c : null;
 };
 
+/**
+ * The wide table's last column: when they came in, or the date the list is sorted by when that's
+ * another one (no column of its own shows it), so the order can be read.
+ */
+const DATE_COLUMN: Partial<Record<LeadsView["sort"], { title: string; value: (card: LeadCard) => string }>> = {
+  moved: { title: "In stage since", value: (card) => (card.stageKnown ? card.stageChangedLabel : "From HighLevel") },
+  contact: { title: "Last contact", value: (card) => card.lastContactedLabel ?? "Never" },
+};
+const CAME_IN = { title: "Came in", value: (card: LeadCard) => card.firstSeenLabel };
+
 /** The figure each sort is about, for the right side of a phone row. */
 function sortFigure(card: LeadCard, sort: LeadsView["sort"]): string {
   if (sort === "contact") return card.lastContactedLabel ? `Contacted ${card.lastContactedLabel}` : "Never contacted";
-  if (sort === "moved") return card.stageKnown ? `Moved ${card.stageChangedLabel}` : "From HighLevel";
+  // "In stage since": a lead that came in and never moved is in its first stage since it came in.
+  if (sort === "moved") return card.stageKnown ? `In stage since ${card.stageChangedLabel}` : "From HighLevel";
   if (sort === "name") return card.lastMessage?.when ?? card.firstSeenLabel;
   if (sort === "due") return card.nextTask?.dueOn ? card.nextTask.label : "No task due";
   return card.firstSeenLabel;
@@ -33,6 +45,7 @@ function sortFigure(card: LeadCard, sort: LeadsView["sort"]): string {
 export function LeadList({ data, view, stageCounts, team }: { data: ListData; view: LeadsView; stageCounts: Record<string, number>; team: Person[] }) {
   const shown = data.rows.length;
   const sortLabel = LIST_SORTS.find((s) => s.key === view.sort)!.label.toLowerCase();
+  const dates = DATE_COLUMN[view.sort] ?? CAME_IN;
   const has = {
     plan: data.rows.some((r) => r.plan),
     source: data.rows.some((r) => r.source !== "unknown"),
@@ -44,7 +57,7 @@ export function LeadList({ data, view, stageCounts, team }: { data: ListData; vi
     // While leads are chosen, room under the last row and "Show more", so the floating bar never covers them.
     <section aria-labelledby="list-title" className="flex flex-col gap-3 has-[[data-bulk-bar]]:pb-28 sm:has-[[data-bulk-bar]]:pb-20">
       <h2 id="list-title" className="sr-only">
-        {data.total === 0 ? "No leads match" : `${data.total} ${data.total === 1 ? "lead" : "leads"}`}
+        {data.total === 0 ? "No leads match" : `${formatFull(data.total)} ${data.total === 1 ? "lead" : "leads"}`}
         {view.filters.stage ? ` in ${stageLabel(view.filters.stage)}` : ""}, {sortLabel}
       </h2>
       <ListControls view={view} stageCounts={stageCounts} />
@@ -119,7 +132,9 @@ export function LeadList({ data, view, stageCounts, team }: { data: ListData; vi
                 {has.source && <th scope="col" className="hidden w-24 py-2.5 pr-3 font-medium 2xl:table-cell">Source</th>}
                 {has.state && <th scope="col" className="hidden w-14 py-2.5 pr-3 font-medium 2xl:table-cell">State</th>}
                 {has.task && <th scope="col" className="w-48 py-2.5 pr-3 font-medium whitespace-nowrap">Next task</th>}
-                <th scope="col" className={`w-28 py-2.5 font-medium ${has.assigned ? "pr-3" : "pr-4"}`}>Came in</th>
+                <th scope="col" className={`py-2.5 font-medium whitespace-nowrap ${dates === CAME_IN ? "w-28" : "w-32"} ${has.assigned ? "pr-3" : "pr-4"}`}>
+                  {dates.title}
+                </th>
                 {has.assigned && (
                   <th scope="col" className="w-14 py-2.5 pr-4 font-medium">
                     <span className="sr-only">Assigned to</span>
@@ -173,7 +188,7 @@ export function LeadList({ data, view, stageCounts, team }: { data: ListData; vi
                   {has.source && <td className="hidden truncate py-2.5 pr-3 2xl:table-cell">{card.source === "unknown" ? dash : sourceLabel(card.source)}</td>}
                   {has.state && <td className="hidden py-2.5 pr-3 2xl:table-cell">{card.state ?? dash}</td>}
                   {has.task && <td className="py-2.5 pr-3">{card.nextTask ? <NextTaskLine task={card.nextTask} /> : dash}</td>}
-                  <td className={`truncate py-2.5 text-muted-foreground ${has.assigned ? "pr-3" : "pr-4"}`}>{card.firstSeenLabel}</td>
+                  <td className={`truncate py-2.5 text-muted-foreground ${has.assigned ? "pr-3" : "pr-4"}`}>{dates.value(card)}</td>
                   {has.assigned && <td className="py-2.5 pr-4 text-right">{card.assigned ? <Assignee name={card.assigned.name} /> : null}</td>}
                 </tr>
               ))}
@@ -189,7 +204,7 @@ export function LeadList({ data, view, stageCounts, team }: { data: ListData; vi
           scroll={false}
           className="self-start rounded-full border bg-card px-3.5 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
-          Show {Math.min(data.total - shown, PAGE_SIZE)} more of {data.total}
+          Show {Math.min(data.total - shown, PAGE_SIZE)} more of {formatFull(data.total)}
         </Link>
       )}
     </section>

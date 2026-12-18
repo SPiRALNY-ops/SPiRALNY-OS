@@ -35,15 +35,30 @@ export async function coverage(db: Db, tz: string): Promise<Coverage> {
   return out;
 }
 
-/** The last day each source has data. */
-export async function coverageEnd(db: Db): Promise<Coverage> {
+/**
+ * The last day each source has reported. Search Console and Google Analytics: their newest day
+ * (the site has visits and impressions every day, and Search Console runs 2–3 days behind).
+ * Instantly, the forms and the lead sheet: the New York day of their last successful sync, since a
+ * day with no emails or no form entries is a real zero up to then, and unknown after it. Leads and
+ * sign-ups come from the forms and the sheet, so they end with whichever reported last (a sheet that
+ * stopped syncing doesn't blank out the forms; the sources banner says which one is behind).
+ */
+export async function coverageEnd(db: Db, tz: string): Promise<Coverage> {
+  const synced = (source: string) =>
+    `(select (max(finished_at) at time zone $1)::date::text from spiral.sync_runs where source = '${source}' and status = 'success')`;
   const [row] = await db.query<Record<string, string | null>>(
     `select (select max(day)::text from spiral.gsc_daily_site) as gsc,
             (select max(day)::text from spiral.ga4_daily_site) as ga4,
-            (select max(day)::text from spiral.instantly_campaign_daily) as instantly`,
+            ${synced("instantly")} as instantly,
+            ${synced("forms")} as forms,
+            ${synced("lead_sheet")} as lead_sheet`,
+    [tz],
   );
   const out: Coverage = {};
   for (const [k, v] of Object.entries(row ?? {})) if (v) out[k as keyof Coverage] = v;
+  const leadDays = [out.forms, out.lead_sheet].filter((d): d is string => Boolean(d)).sort();
+  const lastLead = leadDays.at(-1);
+  if (lastLead) out.leads = out.signups = lastLead;
   return out;
 }
 

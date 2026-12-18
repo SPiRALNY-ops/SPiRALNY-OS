@@ -203,6 +203,7 @@ export type OnboardingView = {
   steps: Steps;
   lastError: string | null;
   createdAt: string;
+  /** When it ended: set up (finished) or declined; null while it's still open. */
   finishedAt: string | null;
 };
 
@@ -237,7 +238,9 @@ export async function listOnboardings(db: Tx): Promise<OnboardingView[]> {
          order by coalesce(o.finished_at, o.declined_at, o.created_at) desc limit 10)
      )
      select id, person_id, first_name, last_name, form_name, accounts, personal_email, phone, bio, photo_file_id, google_email,
-            password_crypt is not null as has_password, status, steps, last_error, created_at, finished_at
+            password_crypt is not null as has_password, status, steps, last_error, created_at,
+            -- When it ended: set up, or declined (the time "Finished lately" is sorted by and shows).
+            coalesce(finished_at, declined_at) as finished_at
        from spiral.onboardings o
       where o.id in (select id from shown)
       order by case status when 'needs_attention' then 0 when 'waiting' then 1 when 'approved' then 2 when 'working' then 2 else 3 end,

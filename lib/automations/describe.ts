@@ -76,6 +76,9 @@ function minutesWords(m: number): string {
   return `${a} ${a === 1 ? "minute" : "minutes"}`;
 }
 
+/** A task's due day as the step panel's choices say it: "the same day", "the next day", "3 days later". */
+const dueWords = (days: number) => (days === 0 ? "the same day" : days === 1 ? "the next day" : `${days} days later`);
+
 const clock = (hhmm: string) => {
   const [h, m] = hhmm.split(":").map(Number);
   return `${h % 12 || 12}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`;
@@ -91,8 +94,14 @@ export function describeCondition(c: Condition): string {
   if ("hasLicense" in c) return "they have a license number";
   if ("contextIs" in c)
     return c.contextIs.key === "tag" ? `it started with the tag ${list([c.contextIs.equals].flat().map(quote))}` : `the ${c.contextIs.key} is ${list([c.contextIs.equals].flat())}`;
-  if ("all" in c) return list(c.all.map(describeCondition), "and");
-  if ("any" in c) return list(c.any.map(describeCondition));
+  // A group inside a group says where it starts and ends ("… or both A and B"), so "A or B and C" never
+  // reads two ways.
+  if ("all" in c) return list(c.all.map((p) => ("any" in p && p.any.length > 1 ? `either ${describeCondition(p)}` : describeCondition(p))), "and");
+  if ("any" in c) {
+    const parts = c.any.map((p) => ("all" in p && p.all.length > 1 ? `${p.all.length === 2 ? "both" : "all of"} ${describeCondition(p)}` : describeCondition(p)));
+    return parts.length > 1 && parts.some((t, i) => t !== describeCondition(c.any[i])) ? `${parts.slice(0, -1).join(", ")}, or ${parts.at(-1)}` : list(parts);
+  }
+  if ("contextIs" in c.not && c.not.contextIs.key === "tag") return `it didn't start with the tag ${list([c.not.contextIs.equals].flat().map(quote))}`;
   return `not (${describeCondition(c.not)})`;
 }
 
@@ -178,7 +187,8 @@ export function describeStep(s: Step): DescribedStep {
       return {
         id: s.id,
         kind: "wait",
-        text: s.minutes === 0 ? "Wait until the meeting starts" : `Wait until ${minutesWords(s.minutes)} ${s.minutes > 0 ? "before" : "after"} the meeting`,
+        // "after the meeting starts", as the panel says it: the minutes count from its start, never its end.
+        text: s.minutes === 0 ? "Wait until the meeting starts" : `Wait until ${minutesWords(s.minutes)} ${s.minutes > 0 ? "before the meeting" : "after the meeting starts"}`,
       };
     case "if":
       return { id: s.id, kind: "if", text: s.when ? `If ${describeCondition(s.when)}` : "If … (nothing to check yet)", then: (s.then ?? []).map(describeStep), else: s.else?.length ? s.else.map(describeStep) : undefined };
@@ -189,7 +199,7 @@ export function describeStep(s: Step): DescribedStep {
     case "stage":
       return { id: s.id, kind: "change", text: `Move them to ${STAGE_WORDS[s.to] ?? s.to}${s.onlyFrom ? ` (only from ${list(s.onlyFrom.map((x) => STAGE_WORDS[x] ?? x))})` : ""}` };
     case "task":
-      return { id: s.id, kind: "change", text: `Add the task ${quote(s.title)}${s.dueInDays !== undefined ? `, due in ${s.dueInDays} ${s.dueInDays === 1 ? "day" : "days"}` : ""}` };
+      return { id: s.id, kind: "change", text: `Add the task ${quote(s.title)}${s.dueInDays !== undefined ? `, due ${dueWords(s.dueInDays)}` : ""}` };
     case "end":
       return { id: s.id, kind: "end", text: "Stop here" };
   }

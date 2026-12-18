@@ -2,12 +2,12 @@
 
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
-import { CircleCheck, CircleDashed, CircleSlash, Clock, Loader2, OctagonAlert } from "lucide-react";
+import { ChevronDown, CircleCheck, CircleDashed, CircleSlash, CircleStop, Clock, Loader2, OctagonAlert } from "lucide-react";
 import { toast } from "sonner";
+import { stopAutomationRun } from "@/app/(os)/leads/automation-actions";
 import { automationRunsAction } from "@/app/(os)/settings/automation-actions";
 import { useEdgeFade } from "@/components/analytics/scroll-row";
-import { StopRun } from "@/components/leads/record/automations-panel";
-import { actionFailed } from "@/components/leads/use-lead-action";
+import { actionFailed, useLeadAction } from "@/components/leads/use-lead-action";
 import { Button } from "@/components/ui/button";
 import type { Goal } from "@/lib/automations/definition";
 import type { LabeledRun } from "@/lib/automations/queries";
@@ -27,7 +27,8 @@ const ICONS: Record<Exclude<RunFilter, "all">, { Icon: typeof Clock; tone: strin
 /**
  * Who has been through it, newest first, each with how it ended (in the automation's own words when it
  * has a goal: "Sent the documents back", "Nothing back after 10 days"), what it did last, and its steps.
- * The chips show one group at a time, counted over everyone; each group loads from the server.
+ * The chips show one group at a time, counted over everyone; each group loads from the server. Rows on
+ * one surface, like "Every step taken": two lines each, the steps (and Stop) behind the row's chevron.
  */
 export function RunList({ automationKey, initial, totals, goal }: { automationKey: string; initial: LabeledRun[]; totals: RunTotals; goal: Goal | null }) {
   const [filter, setFilter] = useState<RunFilter>("all");
@@ -97,7 +98,7 @@ export function RunList({ automationKey, initial, totals, goal }: { automationKe
       ) : !runs.length ? (
         <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">Nobody here now.</p>
       ) : (
-        <ul className="flex flex-col gap-2">
+        <ul data-runs className="flex flex-col divide-y rounded-2xl border bg-card">
           {runs.map((r) => (
             <RunRow key={r.id} r={r} goal={goal} />
           ))}
@@ -118,35 +119,95 @@ export function RunList({ automationKey, initial, totals, goal }: { automationKe
   );
 }
 
+/** "Tue, Dec 15, 4:39 PM" after a start on Tue, Dec 15 reads "4:39 PM": the day isn't said twice. */
+function sameDay(started: string, label: string): string {
+  const day = (l: string) => l.slice(0, l.lastIndexOf(", "));
+  return day(label) && day(label) === day(started) ? label.slice(label.lastIndexOf(", ") + 2) : label;
+}
+
 function RunRow({ r, goal }: { r: LabeledRun; goal: Goal | null }) {
+  const [open, setOpen] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const { pending, run } = useLeadAction();
   const group = runGroup(r);
   const { Icon, tone } = group === "finished" && goal ? { Icon: CircleDashed, tone: "" } : ICONS[group];
   // A run that reached the goal keeps the words it reached it with.
   const words = group === "reached" ? r.reason! : group === "stopped" ? "Stopped" : runGroupWords(group, goal);
+  const steps = `run-${r.id}-steps`;
   return (
-    <li className="rounded-xl border bg-card p-3 text-sm">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <Link href={`/leads/${r.personId}`} className="font-semibold underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-          {r.personName}
-        </Link>
-        <span className={cn("inline-flex items-center gap-1 text-xs font-semibold", tone)}>
-          <Icon aria-hidden className="size-3.5" />
-          {words}
-          {r.test && <span className="rounded-full border px-1.5 font-normal">Test</span>}
-        </span>
+    <li className="text-sm">
+      <div className="flex items-start gap-3 px-3 py-2.5">
+        {/* Line one: who, and how it went; line two: when, and what it did last. */}
+        <div className="min-w-0 flex-1">
+          <p className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <Link href={`/leads/${r.personId}`} className="min-w-0 font-semibold break-words underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+              {r.personName}
+            </Link>
+            <span className={cn("inline-flex items-center gap-1 text-xs font-semibold", tone)}>
+              <Icon aria-hidden className="size-3.5 shrink-0 self-center" />
+              {words}
+              {r.test && <span className="ml-0.5 rounded-full border px-1.5 font-normal">Test</span>}
+            </span>
+          </p>
+          {/* On a phone what it did last waits behind the chevron (it's the last of its steps), so the row stays short. */}
+          <p className="mt-0.5 text-xs break-words text-muted-foreground">
+            Started {r.startedLabel}
+            {r.nextLabel ? `; next step ${sameDay(r.startedLabel, r.nextLabel)}` : r.finishedLabel ? `; ended ${sameDay(r.startedLabel, r.finishedLabel)}` : ""}
+            {r.reason && (group === "stopped" || group === "failed") ? ` (${r.reason})` : ""}.
+            {r.last && <span className="hidden text-foreground sm:inline"> Last: {r.last}</span>}
+          </p>
+        </div>
+        {/* The row's own actions, quiet: stop a run still going (asks first), and its steps. */}
+        {r.status === "active" && (
+          <button
+            type="button"
+            aria-label={`Stop it for ${r.personName}`}
+            title="Stop it for this lead"
+            aria-expanded={stopping}
+            onClick={() => setStopping(true)}
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <CircleStop aria-hidden className="size-4" />
+          </button>
+        )}
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={open ? steps : undefined}
+          aria-label={`${open ? "Hide" : "Show"} each step for ${r.personName}`}
+          title={open ? "Hide the steps" : "Show each step"}
+          onClick={() => setOpen((v) => !v)}
+          className="-mr-1 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <ChevronDown aria-hidden className={cn("size-4 transition-transform", open && "rotate-180")} />
+        </button>
       </div>
-      <p className="mt-0.5 text-xs text-muted-foreground">
-        Started {r.startedLabel}
-        {r.nextLabel ? `; next step ${r.nextLabel}` : r.finishedLabel ? `; ended ${r.finishedLabel}` : ""}
-        {r.reason && (group === "stopped" || group === "failed") ? ` (${r.reason})` : ""}
-      </p>
-      {r.last && <p className="mt-0.5 text-xs break-words">Last: {r.last}</p>}
-      <details className="group mt-1.5">
-        <summary className="inline-flex min-h-6 cursor-pointer list-none items-center text-xs font-semibold text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-          <span className="group-open:hidden">Show each step</span>
-          <span className="hidden group-open:inline">Hide the steps</span>
-        </summary>
-        <ol className="mt-1.5 flex flex-col gap-1 border-l-2 pl-3">
+      {stopping && r.status === "active" && (
+        <div role="group" aria-label={`Stop it for ${r.personName}`} className="flex flex-wrap items-center gap-2 px-3 pb-3">
+          <span>{r.test ? "Stop this test for them?" : "Stop it for this lead? Nothing else of it will be sent to them."}</span>
+          <span className="flex gap-2">
+            <Button
+              size="sm"
+              disabled={pending}
+              onClick={() =>
+                run(() => stopAutomationRun({ runId: r.id }), {
+                  onOk: () => {
+                    setStopping(false);
+                    toast("Stopped for this lead");
+                  },
+                })
+              }
+            >
+              Stop it
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setStopping(false)}>
+              Keep it
+            </Button>
+          </span>
+        </div>
+      )}
+      {open && (
+        <ol id={steps} className="mx-3 mb-3 flex flex-col gap-1 border-l-2 pl-3">
           {r.log.map((l, i) => (
             <li key={i} className={cn("text-xs", l.kind === "failed" || l.kind === "missed" ? "text-bad" : undefined)}>
               <span className="text-muted-foreground">{l.label}: </span>
@@ -154,8 +215,7 @@ function RunRow({ r, goal }: { r: LabeledRun; goal: Goal | null }) {
             </li>
           ))}
         </ol>
-      </details>
-      {r.status === "active" && <StopRun runId={r.id} label={`Stop it for ${r.personName}`} test={r.test} />}
+      )}
     </li>
   );
 }

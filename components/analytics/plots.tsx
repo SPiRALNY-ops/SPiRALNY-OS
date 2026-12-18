@@ -6,17 +6,49 @@
  * Recharts draws only in the browser (it measures its width), so nothing is
  * lost from the server-rendered page. Loaded through ./lazy-plots.
  */
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis, type BarShapeProps } from "recharts";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis, type BarShapeProps, type XAxisTickContentProps } from "recharts";
 import { shortDate } from "@/lib/analytics/range";
 import type { DailySearchPoint, LeadSource, SourceBucket } from "@/lib/analytics/types";
 import { formatCount, formatFull, formatPercent } from "@/lib/format";
 import { TooltipBox } from "./chart-parts";
 import { SINGLE_SERIES_COLOR, SOURCE_SERIES } from "./series";
 
-export type SourceRow = SourceBucket & { __top: LeadSource | null; __total: number };
-export type TrendPoint = DailySearchPoint & { label: string; title: string };
+/** `tickNote`: a second line under the period's tick when the data doesn't cover all of it ("so far", "3 days"). */
+export type SourceRow = SourceBucket & { __top: LeadSource | null; __total: number; partial?: boolean; tickNote?: string; gap?: boolean };
+export type TrendPoint = DailySearchPoint & { label: string; title: string; tickNote?: string };
 type Row = SourceRow;
 type Point = TrendPoint;
+
+/** Axis text wears a text colour that passes 4.5:1 in both themes, never a series colour. */
+const AXIS_TEXT = "var(--muted-foreground)";
+const yTick = { fill: AXIS_TEXT, fontSize: 12 };
+/** Y-axis labels are measured (`width="auto"`), so "1,000" or "12.5%" is never cut. */
+const MARGIN = { top: 8, right: 8, bottom: 0, left: 0 };
+
+/**
+ * An x-axis tick: the period's label, and under it a short note when the period is only partly
+ * covered ("so far", "3 days", "from 27th"), so a short bar is never read as a fall.
+ */
+function periodTick(rows: { tickNote?: string }[], fontSize = 12) {
+  return function PeriodTick(props: XAxisTickContentProps) {
+    const { x, y, payload, textAnchor } = props;
+    const note = rows[payload.index]?.tickNote;
+    return (
+      <g transform={`translate(${x},${y})`}>
+        <text dy="0.71em" textAnchor={textAnchor} fill={AXIS_TEXT} fontSize={fontSize}>
+          {String(payload.value)}
+        </text>
+        {note && (
+          <text dy="0.71em" y={fontSize + 3} textAnchor={textAnchor} fill={AXIS_TEXT} fontSize={fontSize - 1}>
+            {note}
+          </text>
+        )}
+      </g>
+    );
+  };
+}
+/** Room for the note line under the ticks, only when a period carries one. */
+const xHeight = (rows: { tickNote?: string }[]) => (rows.some((r) => r.tickNote) ? 44 : 30);
 
 /** Stacked segment: 4px rounded top only on the highest visible segment, square at the baseline.
  *  The surface-coloured stroke gives the 2px gap between touching segments. */
@@ -25,12 +57,14 @@ function segmentShape(series: LeadSource) {
     const { x, y, width, height } = props;
     if (!height || height <= 0) return <g />;
     const color = SOURCE_SERIES.find((s) => s.key === series)!.color;
-    const top = (props.payload as Row | undefined)?.__top === series;
+    const row = props.payload as Row | undefined;
+    const top = row?.__top === series;
     const r = top ? Math.min(4, height, width / 2) : 0;
     const d = r
       ? `M${x},${y + height} L${x},${y + r} Q${x},${y} ${x + r},${y} L${x + width - r},${y} Q${x + width},${y} ${x + width},${y + r} L${x + width},${y + height} Z`
       : `M${x},${y + height} L${x},${y} L${x + width},${y} L${x + width},${y + height} Z`;
-    return <path d={d} style={{ fill: color, stroke: "var(--card)", strokeWidth: 2 }} />;
+    // A period the range covers only in part is drawn lighter (and its tick says so).
+    return <path d={d} style={{ fill: color, stroke: "var(--card)", strokeWidth: 2, opacity: row?.partial ? 0.55 : 1 }} />;
   };
 }
 
@@ -41,7 +75,7 @@ export function SourcePlot({ rows, noun }: { rows: SourceRow[]; noun: string }) 
       responsive
       data={rows}
       style={{ width: "100%", height: 240 }}
-      margin={{ top: 8, right: 4, bottom: 0, left: -12 }}
+      margin={MARGIN}
       accessibilityLayer
     >
       <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
@@ -49,7 +83,8 @@ export function SourcePlot({ rows, noun }: { rows: SourceRow[]; noun: string }) 
         dataKey="label"
         tickLine={false}
         axisLine={{ stroke: "var(--chart-axis)" }}
-        tick={{ fill: "var(--chart-muted)", fontSize: 12 }}
+        tick={periodTick(rows)}
+        height={xHeight(rows)}
         interval="preserveStartEnd"
         minTickGap={16}
       />
@@ -57,16 +92,18 @@ export function SourcePlot({ rows, noun }: { rows: SourceRow[]; noun: string }) 
         allowDecimals={false}
         tickLine={false}
         axisLine={false}
-        tick={{ fill: "var(--chart-muted)", fontSize: 12 }}
+        tick={yTick}
         tickFormatter={(v: number) => formatCount(v)}
-        width={44}
+        width="auto"
       />
       <Tooltip
         cursor={{ fill: "var(--muted)", opacity: 0.6 }}
         content={({ active, payload }) => {
           const row = payload?.[0]?.payload as Row | undefined;
           if (!active || !row) return null;
-          const range = row.start === row.end ? row.label : `${shortDate(row.start)} – ${shortDate(row.end)}`;
+          const range = row.start === row.end ? row.label : `${shortDate(row.start)} – ${shortDate(row.end)}${row.tickNote === "so far" ? " (so far)" : ""}`;
+          // A period after the last sync has nothing on record: never "0 leads".
+          if (row.gap) return <TooltipBox title={`${range}: not on record yet`} rows={[]} />;
           return (
             <TooltipBox
               title={`${range}: ${formatFull(row.__total)} ${noun}`}
@@ -89,7 +126,7 @@ export function TrendPlot({ data, field, label }: { data: TrendPoint[]; field: "
       responsive
       data={data}
       style={{ width: "100%", height: 180 }}
-      margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
+      margin={MARGIN}
       accessibilityLayer
     >
       <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
@@ -97,7 +134,8 @@ export function TrendPlot({ data, field, label }: { data: TrendPoint[]; field: "
         dataKey="label"
         tickLine={false}
         axisLine={{ stroke: "var(--chart-axis)" }}
-        tick={{ fill: "var(--chart-muted)", fontSize: 11 }}
+        tick={periodTick(data, 11)}
+        height={xHeight(data)}
         interval="preserveStartEnd"
         minTickGap={24}
       />
@@ -105,9 +143,9 @@ export function TrendPlot({ data, field, label }: { data: TrendPoint[]; field: "
         allowDecimals={false}
         tickLine={false}
         axisLine={false}
-        tick={{ fill: "var(--chart-muted)", fontSize: 11 }}
+        tick={{ ...yTick, fontSize: 11 }}
         tickFormatter={(v: number) => formatCount(v)}
-        width={48}
+        width="auto"
       />
       <Tooltip
         cursor={{ stroke: "var(--chart-axis)", strokeWidth: 1 }}
@@ -132,9 +170,12 @@ export function TrendPlot({ data, field, label }: { data: TrendPoint[]; field: "
   );
 }
 
-/** A month (or week) row for the plots below; `partial` = not over yet, drawn lighter and said so. */
+/** A month (or week) row for the plots below; `partial` = not over yet (or starts partway), drawn lighter and said so under its tick. */
 export type StackSeries = { key: string; label: string; color: string };
-export type StackRow = { key: string; label: string; title: string; partial: boolean; __top: string | null; __total: number } & Record<string, number | string | boolean | null>;
+export type StackRow = { key: string; label: string; title: string; partial: boolean; tickNote?: string; __top: string | null; __total: number } & Record<
+  string,
+  number | string | boolean | null | undefined
+>;
 
 function roundedTop(x: number, y: number, width: number, height: number, round: boolean) {
   const r = round ? Math.min(4, height, width / 2) : 0;
@@ -158,10 +199,10 @@ export function StackPlot({ rows, series, noun, height = 240 }: { rows: StackRow
       );
     };
   return (
-    <BarChart responsive data={rows} style={{ width: "100%", height }} margin={{ top: 8, right: 4, bottom: 0, left: -12 }} accessibilityLayer>
+    <BarChart responsive data={rows} style={{ width: "100%", height }} margin={MARGIN} accessibilityLayer>
       <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
-      <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: "var(--chart-axis)" }} tick={{ fill: "var(--chart-muted)", fontSize: 12 }} interval="preserveStartEnd" minTickGap={12} />
-      <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fill: "var(--chart-muted)", fontSize: 12 }} tickFormatter={(v: number) => formatCount(v)} width={44} />
+      <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: "var(--chart-axis)" }} tick={periodTick(rows)} height={xHeight(rows)} interval="preserveStartEnd" minTickGap={12} />
+      <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={yTick} tickFormatter={(v: number) => formatCount(v)} width="auto" />
       <Tooltip
         cursor={{ fill: "var(--muted)", opacity: 0.6 }}
         content={({ active, payload }) => {
@@ -182,7 +223,7 @@ export function StackPlot({ rows, series, noun, height = 240 }: { rows: StackRow
   );
 }
 
-export type BarRow = { key: string; label: string; title: string; value: number; partial: boolean };
+export type BarRow = { key: string; label: string; title: string; value: number; partial: boolean; tickNote?: string };
 
 /** One measure by month or week (one series, one axis). */
 export function BarsPlot({ rows, label, height = 200 }: { rows: BarRow[]; label: string; height?: number }) {
@@ -193,10 +234,10 @@ export function BarsPlot({ rows, label, height = 200 }: { rows: BarRow[]; label:
     return <path d={roundedTop(x, y, width, h, true)} style={{ fill: SINGLE_SERIES_COLOR, opacity: row?.partial ? 0.55 : 1 }} />;
   }
   return (
-    <BarChart responsive data={rows} style={{ width: "100%", height }} margin={{ top: 8, right: 4, bottom: 0, left: -12 }} accessibilityLayer>
+    <BarChart responsive data={rows} style={{ width: "100%", height }} margin={MARGIN} accessibilityLayer>
       <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
-      <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: "var(--chart-axis)" }} tick={{ fill: "var(--chart-muted)", fontSize: 12 }} interval="preserveStartEnd" minTickGap={12} />
-      <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fill: "var(--chart-muted)", fontSize: 12 }} tickFormatter={(v: number) => formatCount(v)} width={44} />
+      <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: "var(--chart-axis)" }} tick={periodTick(rows)} height={xHeight(rows)} interval="preserveStartEnd" minTickGap={12} />
+      <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={yTick} tickFormatter={(v: number) => formatCount(v)} width="auto" />
       <Tooltip
         cursor={{ fill: "var(--muted)", opacity: 0.6 }}
         content={({ active, payload }) => {
@@ -210,15 +251,15 @@ export function BarsPlot({ rows, label, height = 200 }: { rows: BarRow[]; label:
   );
 }
 
-export type RateRow = { key: string; label: string; title: string; rate: number | null; partial: boolean; note: string };
+export type RateRow = { key: string; label: string; title: string; rate: number | null; partial: boolean; note: string; tickNote?: string };
 
 /** A rate over time (one series, one axis, in percent). Gaps where there's nothing to divide by. */
 export function RatePlot({ rows, label, height = 200 }: { rows: RateRow[]; label: string; height?: number }) {
   return (
-    <LineChart responsive data={rows} style={{ width: "100%", height }} margin={{ top: 8, right: 8, bottom: 0, left: -4 }} accessibilityLayer>
+    <LineChart responsive data={rows} style={{ width: "100%", height }} margin={MARGIN} accessibilityLayer>
       <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
-      <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: "var(--chart-axis)" }} tick={{ fill: "var(--chart-muted)", fontSize: 12 }} interval="preserveStartEnd" minTickGap={12} />
-      <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--chart-muted)", fontSize: 12 }} tickFormatter={(v: number) => formatPercent(v, 1)} width={52} />
+      <XAxis dataKey="label" tickLine={false} axisLine={{ stroke: "var(--chart-axis)" }} tick={periodTick(rows)} height={xHeight(rows)} interval="preserveStartEnd" minTickGap={12} />
+      <YAxis tickLine={false} axisLine={false} tick={yTick} tickFormatter={(v: number) => formatPercent(v, 1)} width="auto" />
       <Tooltip
         cursor={{ stroke: "var(--chart-axis)", strokeWidth: 1 }}
         content={({ active, payload }) => {

@@ -28,7 +28,7 @@ const OLD_CHAPTERS: Record<string, string> = {
 
 /**
  * Every Analytics page's one control row, kept in view while scrolling: the pages on the left and
- * the period on the right (a native picker on phones). The period carries over between pages.
+ * the period on the right (a native picker wherever the pills wouldn't fit beside every page's tab). The period carries over between pages.
  * Changing it keeps the current numbers on screen, dimmed, until the new ones are ready.
  */
 export function RangeFrame({ current, children }: { current: RangeKey; children: React.ReactNode }) {
@@ -66,7 +66,9 @@ export function RangeFrame({ current, children }: { current: RangeKey; children:
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="sticky top-14 z-20 -mx-4 border-b bg-background px-4 py-2.5 sm:-mx-6 sm:px-6 lg:top-0 lg:-mx-10 lg:px-10">
+      {/* A container: the period shows as pills only when the pages and the pills fit side by side (58rem),
+          else as a picker, so no page's tab is ever hidden behind the period (1024 wide, a tablet). */}
+      <div className="@container sticky top-14 z-20 -mx-4 border-b bg-background px-4 py-2.5 sm:-mx-6 sm:px-6 lg:top-0 lg:-mx-10 lg:px-10">
         <div className="flex items-center gap-3">
           <nav ref={navRef} aria-label="Analytics pages" className={cn("no-scrollbar -my-1 min-w-0 flex-1 overflow-x-auto py-1", fadeClass)}>
             <ul className="flex gap-1">
@@ -93,7 +95,7 @@ export function RangeFrame({ current, children }: { current: RangeKey; children:
           {pending && <LoaderCircle aria-label="Updating" className="size-4 shrink-0 animate-spin text-muted-foreground" />}
 
           {/* Pill-shaped, like the buttons on spiralny.com. */}
-          <div role="radiogroup" aria-label="Date range" className="hidden shrink-0 rounded-full border bg-card p-1 shadow-xs md:inline-flex">
+          <div role="radiogroup" aria-label="Date range" className="hidden shrink-0 rounded-full border bg-card p-1 shadow-xs @min-[58rem]:inline-flex">
             {RANGE_KEYS.map((key) => {
               const selected = key === current;
               return (
@@ -114,7 +116,7 @@ export function RangeFrame({ current, children }: { current: RangeKey; children:
               );
             })}
           </div>
-          <label className="relative shrink-0 md:hidden">
+          <label className="relative shrink-0 @min-[58rem]:hidden">
             <span className="sr-only">Date range</span>
             <select
               value={current}

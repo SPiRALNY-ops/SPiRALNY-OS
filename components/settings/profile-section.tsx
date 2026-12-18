@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { saveMyProfile } from "@/app/(os)/settings/actions";
 import { useLeadAction } from "@/components/leads/use-lead-action";
+import { LeaveDialog, useUnsavedChanges } from "@/components/shell/unsaved-changes";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { MyProfile } from "@/lib/messaging/admin";
@@ -12,18 +13,59 @@ import { Panel, PANELS, SaveBar, Section, SettingRow } from "./section";
 
 /** Each person's own: the cell that gets a text when a lead texts or calls, and their email signature. */
 export function ProfileSection({ profile, email }: { profile: MyProfile; email: string }) {
-  const [cell, setCell] = useState(profile.cellPhone ? formatE164(profile.cellPhone) : "");
+  const savedCell = profile.cellPhone ? formatE164(profile.cellPhone) : "";
+  const [cell, setCell] = useState(savedCell);
   const [alerts, setAlerts] = useState(profile.textAlerts);
   const [signature, setSignature] = useState(profile.emailSignature ?? "");
   const { pending, run } = useLeadAction();
-  const dirty =
-    cell !== (profile.cellPhone ? formatE164(profile.cellPhone) : "") || alerts !== profile.textAlerts || signature !== (profile.emailSignature ?? "");
+  const saved = JSON.stringify([savedCell, profile.textAlerts, profile.emailSignature ?? ""]);
+  const now = JSON.stringify([cell, alerts, signature]);
+  // What was just saved counts as saved until the page's fresh copy arrives (so nothing asks in between).
+  const [justSaved, setJustSaved] = useState<{ value: string; over: string } | null>(null);
+  const dirty = now !== saved && !(justSaved?.value === now && justSaved.over === saved);
+  const undo = () => {
+    setCell(savedCell);
+    setAlerts(profile.textAlerts);
+    setSignature(profile.emailSignature ?? "");
+  };
+  // Once the page's fresh copy arrives after a save, the form takes it (the server may tidy what was typed: a
+  // number written out, spaces trimmed), so a tidied value never reads as a change.
+  const [seen, setSeen] = useState(saved);
+  if (seen !== saved) {
+    setSeen(saved);
+    if (justSaved?.value === now) {
+      undo();
+      setJustSaved(null);
+    }
+  }
+  // Leaving with changes not saved asks first (components/shell/unsaved-changes.tsx).
+  const { leaving, leaveNow, stay } = useUnsavedChanges(dirty);
+  const save = (then?: () => void) =>
+    run(() => saveMyProfile({ cellPhone: cell, textAlerts: alerts, emailSignature: signature }), {
+      onOk: () => {
+        setJustSaved({ value: now, over: saved });
+        toast.success("Saved");
+        then?.();
+      },
+    });
   return (
     <Section id="me" title="Alerts and signature" intro={<>Just for you ({email}). The rest of the team set their own.</>}>
+      <LeaveDialog
+        leaving={leaving}
+        busy={pending}
+        description="Your changes to your alerts and signature aren't saved. Save them to keep them, or leave them behind."
+        saveLabel="Save and leave"
+        onSaveAndLeave={(go) => save(() => leaveNow(go))}
+        onDiscardAndLeave={(go) => {
+          undo(); // nothing unsaved now, so nothing asks again
+          leaveNow(go);
+        }}
+        onStay={stay}
+      />
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          run(() => saveMyProfile({ cellPhone: cell, textAlerts: alerts, emailSignature: signature }), { onOk: () => toast.success("Saved") });
+          save();
         }}
         className="flex flex-col gap-4"
       >
@@ -61,7 +103,7 @@ export function ProfileSection({ profile, email }: { profile: MyProfile; email: 
             </div>
           </Panel>
         </div>
-        <SaveBar dirty={dirty} pending={pending} />
+        <SaveBar dirty={dirty} pending={pending} onUndo={undo} />
       </form>
     </Section>
   );

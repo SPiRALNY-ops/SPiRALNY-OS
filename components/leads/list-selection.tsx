@@ -10,6 +10,7 @@ import { quoted, startsLive, TagPicker } from "./tag-picker";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { formatFull } from "@/lib/format";
 import { STAGES, type ListSort, type Person, type Stage } from "@/lib/leads/types";
 import { cn } from "@/lib/utils";
 import { STAGE_MARKS } from "./stage-series";
@@ -122,7 +123,7 @@ async function inParts<T>(items: T[], call: (part: T[]) => Promise<Part>): Promi
       r = { ok: false, error: "The connection dropped." };
     }
     if (!r) return r; // a redirect (signed out): the router is on its way
-    if (!r.ok) return i ? { ok: true, done, skipped, changed, stopped: `${r.error} The other ${items.length - i} weren't changed.` } : r;
+    if (!r.ok) return i ? { ok: true, done, skipped, changed, stopped: `${r.error} The other ${formatFull(items.length - i)} weren't changed.` } : r;
     done += r.done;
     skipped += r.skipped;
     changed.push(...r.changed);
@@ -137,13 +138,16 @@ const useSelection = () => useContext(Selection)!;
 
 const box = "size-4 cursor-pointer rounded accent-[var(--primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
-/** A row's box (above the row's link, so ticking it never opens the lead). */
+/**
+ * A row's box (above the row's link, so ticking it never opens the lead). The whole 24px square around
+ * it is the target: a label, so a tap beside the 16px box ticks it too (the name stays the box's own).
+ */
 export function RowCheck({ id, name, className }: { id: string; name: string; className?: string }) {
   const { chosen, toggle } = useSelection();
   return (
-    <span className={cn("relative z-10 inline-flex size-6 shrink-0 items-center justify-center", className)}>
+    <label className={cn("relative z-10 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center", className)}>
       <input type="checkbox" checked={chosen.has(id)} onChange={(e) => toggle(id, e.target.checked)} aria-label={`Choose ${name}`} className={box} />
-    </span>
+    </label>
   );
 }
 
@@ -156,9 +160,9 @@ export function PageCheck({ className }: { className?: string }) {
     if (ref.current) ref.current.indeterminate = chosen.size > 0 && !all;
   }, [chosen.size, all]);
   return (
-    <span className={cn("inline-flex size-6 items-center justify-center", className)}>
+    <label className={cn("inline-flex size-6 cursor-pointer items-center justify-center", className)}>
       <input ref={ref} type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} aria-label={all ? "Choose none" : "Choose all on this page"} className={box} />
-    </span>
+    </label>
   );
 }
 
@@ -195,11 +199,11 @@ function BulkBar({
   const [asking, setAsking] = useState<{ name: string; starts: string[] } | null>(null);
   const exportForm = useRef<HTMLFormElement>(null);
   const n = rows.length;
-  const leads = (k: number) => (k === 1 ? "1 lead" : `${k} leads`);
+  const leads = (k: number) => (k === 1 ? "1 lead" : `${formatFull(k)} leads`);
   const ids = rows.map((r) => r.id);
 
   const said = (r: { done: number; skipped: number; stopped: string | null }, words: string, skippedAs = "changed by someone else first, left as they are") =>
-    `${words.replace("{n}", leads(r.done))}${r.skipped ? ` (${r.skipped} ${skippedAs})` : ""}${r.stopped ? `. Then it stopped: ${r.stopped}` : ""}`;
+    `${words.replace("{n}", leads(r.done))}${r.skipped ? ` (${formatFull(r.skipped)} ${skippedAs})` : ""}${r.stopped ? `. Then it stopped: ${r.stopped}` : ""}`;
   /** A success, or a warning when a part failed after others went through. */
   const tell = (r: { stopped: string | null }, words: string, undo?: () => void) =>
     (r.stopped ? toast.warning : toast.success)(words, { action: undo ? { label: "Undo", onClick: undo } : undefined, duration: r.stopped ? 12_000 : undefined });
@@ -316,17 +320,17 @@ function BulkBar({
       ) : (
         <>
           <span className="px-1 font-semibold tabular" aria-live="polite">
-            {everyone ? (everyone.capped ? `The first ${n} that match` : `All ${n} that match`) : `${n} chosen`}
+            {everyone ? (everyone.capped ? `The first ${formatFull(n)} that match` : `All ${formatFull(n)} that match`) : `${formatFull(n)} chosen`}
           </span>
           {/* Below 1280 the list has no header box: the page (then all that match) is chosen from here. */}
           {!everyone && chosen.size < pageRows.length && (
             <Button type="button" size="sm" variant="ghost" onClick={() => setAll(true)} className="underline underline-offset-4 xl:hidden">
-              Choose all {pageRows.length} on this page
+              Choose all {formatFull(pageRows.length)} on this page
             </Button>
           )}
           {offerAll && (
             <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={chooseAll} className="underline underline-offset-4">
-              Choose all {offerAll.total.toLocaleString("en-US")} that match
+              Choose all {formatFull(offerAll.total)} that match
             </Button>
           )}
           <DropdownMenu>

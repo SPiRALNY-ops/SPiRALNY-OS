@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { saveFormAction } from "@/app/(os)/settings/form-actions";
 import { PublicForm } from "@/components/forms/public-form";
 import { useLeadAction } from "@/components/leads/use-lead-action";
+import { LeaveDialog, useUnsavedChanges } from "@/components/shell/unsaved-changes";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -54,7 +55,11 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
   const [tab, setTab] = useState<"edit" | "embed" | "sent">("edit");
   const base = `form-${form.slug}`;
   const { pending, run } = useLeadAction();
-  const dirty = name !== form.name || status !== form.status || JSON.stringify(def) !== JSON.stringify(form.definition);
+  const saved = JSON.stringify([form.name, form.status, form.definition]);
+  const now = JSON.stringify([name, status, def]);
+  // What was just saved counts as saved until the page's fresh copy arrives (so nothing asks in between).
+  const [justSaved, setJustSaved] = useState<{ value: string; over: string } | null>(null);
+  const dirty = now !== saved && !(justSaved?.value === now && justSaved.over === saved);
   const problems = useMemo(() => {
     const parsed = FormDefinitionSchema.safeParse(def);
     if (!parsed.success) return [parsed.error.issues[0]?.message ?? "Something in the form isn't right."];
@@ -77,10 +82,35 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
     setDef((d) => ({ ...d, fields: [...d.fields, { key, type, label: NEW_LABEL[type], required: false, ...(type === "select" ? { options: ["First choice", "Second choice"] } : {}) }] }));
     setOpen(key);
   };
-  const save = () =>
+  const save = (then?: () => void) =>
     run(() => saveFormAction({ slug: form.slug, name, status, definition: def }), {
-      onOk: () => toast.success("Form saved", { description: status === "active" ? "The changes are live." : "It's paused: nobody can send it." }),
+      onOk: () => {
+        setJustSaved({ value: now, over: saved });
+        toast.success("Form saved", { description: status === "active" ? "The changes are live." : "It's paused: nobody can send it." });
+        then?.();
+      },
     });
+  const takeSaved = () => {
+    setName(form.name);
+    setStatus(form.status);
+    setDef(form.definition);
+  };
+  const undo = () => {
+    takeSaved();
+    setOpen(null);
+  };
+  // Once the page's fresh copy arrives after a save, the form takes it (the server may tidy what was typed: a
+  // number written out, spaces trimmed), so a tidied value never reads as a change.
+  const [seen, setSeen] = useState(saved);
+  if (seen !== saved) {
+    setSeen(saved);
+    if (justSaved?.value === now) {
+      takeSaved();
+      setJustSaved(null);
+    }
+  }
+  // Leaving with changes not saved asks first (components/shell/unsaved-changes.tsx).
+  const { leaving, leaveNow, stay } = useUnsavedChanges(canEdit && dirty);
 
   const hasConsent = def.fields.some((f) => f.type === "sms_consent");
   const embedId = `spiral-form-${form.slug}`;
@@ -89,6 +119,21 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
 
   return (
     <div className="flex flex-col gap-6">
+      <LeaveDialog
+        leaving={leaving}
+        busy={pending}
+        description="Your changes to this form aren't saved. Save them to keep them, or leave them behind."
+        saveLabel="Save and leave"
+        onSaveAndLeave={(go) => {
+          if (problems.length) return void toast.error(problems[0]);
+          save(() => leaveNow(go));
+        }}
+        onDiscardAndLeave={(go) => {
+          undo(); // nothing unsaved now, so nothing asks again
+          leaveNow(go);
+        }}
+        onStay={stay}
+      />
       <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="flex min-w-0 flex-col items-start gap-3">
         <h1 className="brand-underline text-2xl leading-tight font-bold tracking-tight">{form.name}</h1>
@@ -286,20 +331,10 @@ export function FormEditor({ form, origin, canEdit, entries }: { form: FormRow; 
             {problems.length ? <span className="font-semibold text-bad">{problems[0]}</span> : "You have changes that aren't saved yet."}
           </p>
           <div className="flex gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!dirty || pending}
-              onClick={() => {
-                setName(form.name);
-                setStatus(form.status);
-                setDef(form.definition);
-                setOpen(null);
-              }}
-            >
+            <Button variant="outline" size="sm" disabled={!dirty || pending} onClick={undo}>
               Undo changes
             </Button>
-            <Button size="sm" disabled={!dirty || problems.length > 0 || pending} onClick={save}>
+            <Button size="sm" disabled={!dirty || problems.length > 0 || pending} onClick={() => save()}>
               {pending ? "Saving…" : "Save changes"}
             </Button>
           </div>

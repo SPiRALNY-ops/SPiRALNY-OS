@@ -12,6 +12,13 @@ const optionalString = z
   .transform((v) => (v === "" ? undefined : v))
   .optional();
 
+/** A channel's ceiling: outbox, allowlist or live, or Settings' words for them (off, test, on); anything else is outbox. */
+const SEND_WORDS: Record<string, string> = { off: "outbox", test: "allowlist", on: "live" };
+const sendMode = z.preprocess(
+  (v) => (typeof v === "string" ? (SEND_WORDS[v.trim().toLowerCase()] ?? v.trim().toLowerCase()) : v),
+  z.enum(["outbox", "allowlist", "live"]).catch("outbox"),
+);
+
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_URL: optionalString,
@@ -51,8 +58,10 @@ const schema = z.object({
   // Sending (Leads). The most each channel may do here; Settings can only lower it, and anything
   // but production is held to "allowlist" at most. outbox = nothing leaves Spiral OS; allowlist =
   // only to SENDING_ALLOWLIST, the team's own addresses and Settings' test list; live = anyone.
-  SENDING_MODE_EMAIL: z.enum(["outbox", "allowlist", "live"]).default("outbox"),
-  SENDING_MODE_SMS: z.enum(["outbox", "allowlist", "live"]).default("outbox"),
+  // Settings' own words work too (off, test, on); a value it can't read is "outbox", so a typo on the
+  // host holds messages (and Settings says sending isn't allowed) instead of stopping the whole app.
+  SENDING_MODE_EMAIL: sendMode,
+  SENDING_MODE_SMS: sendMode,
   SENDING_ALLOWLIST: optionalString,
 
   // Email goes out through Spiral NY's Google Workspace as this mailbox (domain-wide delegation
@@ -108,15 +117,18 @@ export type Env = z.infer<typeof schema>;
 
 let cached: Env | undefined;
 
-export function env(): Env {
-  if (!cached) {
-    const parsed = schema.safeParse(process.env);
-    if (!parsed.success) {
-      const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
-      throw new Error(`Invalid environment: ${issues}`);
-    }
-    cached = parsed.data;
+/** Reads a set of variables as the server would (exported for tests). */
+export function parseEnv(source: Record<string, string | undefined>): Env {
+  const parsed = schema.safeParse(source);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+    throw new Error(`Invalid environment: ${issues}`);
   }
+  return parsed.data;
+}
+
+export function env(): Env {
+  cached ??= parseEnv(process.env);
   return cached;
 }
 

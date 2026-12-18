@@ -15,7 +15,7 @@ import { STAGES } from "@/lib/leads/types";
 import { MERGE_FIELDS } from "@/lib/messaging/render";
 import { smsSegments } from "@/lib/messaging/sms";
 import { cn } from "@/lib/utils";
-import { Checks, ConditionEditor, TagInput } from "./conditions";
+import { Checks, ConditionEditor, TagInput, toRules } from "./conditions";
 import { LATE_CHOICES, STEP_ICON } from "./config";
 import { AttachedFiles } from "./attached-files";
 import { EmailPreview } from "./email-preview";
@@ -47,6 +47,7 @@ const WORDY_TITLE = { email: "Send an email", text: "Send a text", alert: "Text 
  */
 export function StepPanel({
   step: s,
+  check,
   onChange,
   onMove,
   onRemove,
@@ -56,6 +57,8 @@ export function StepPanel({
   ctx,
 }: {
   step: Step;
+  /** A check in a row of checks: the name its card wears ("Check 2"), so the panel calls it the same. */
+  check?: string;
   onChange: (next: Step) => void;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
@@ -78,7 +81,7 @@ export function StepPanel({
             edited just below (an email, a text, a team alert) isn't titled with them twice: its title is its kind. */}
         <div className="min-w-0">
           <p id="panel-kind" className={cn("text-xs font-semibold text-muted-foreground", wordy && "sr-only")}>
-            {stepTypeWords(s.type)}
+            {check ?? stepTypeWords(s.type)}
           </p>
           <h2 id="panel-title" className="text-base leading-snug font-bold break-words">
             {wordy ? WORDY_TITLE[s.type as keyof typeof WORDY_TITLE] : <StepWords text={describeStep(s).text} />}
@@ -99,9 +102,14 @@ export function StepPanel({
       {s.type === "before_appointment" && <MeetingWait s={s} set={set} />}
       {s.type === "if" && (
         <div className="flex flex-col gap-2">
-          <p className={label}>Takes the “Yes” path if the lead…</p>
-          <ConditionEditor idBase={s.id} value={s.when} onChange={(when) => set({ when })} tags={ctx.tags} empty="Add a check: until there is one, it can’t be published." />
-          <p className={hint}>Checked when it gets here, with the lead as they are then. Both paths carry on with the steps after this one.</p>
+          {/* A check the rows can't show is the title's words already: no "if the lead…" before a box without them. */}
+          {(!s.when || toRules(s.when)) && <p className={label}>{check ? "Takes its “If it fits” path if the lead…" : "Takes the “Yes” path if the lead…"}</p>}
+          <ConditionEditor idBase={s.id} value={s.when} onChange={(when) => set({ when })} tags={ctx.tags} empty="Add a check: until there is one, it can’t be published." wordsAbove />
+          <p className={hint}>
+            {check
+              ? "Checked when it gets here, with the lead as they are then. If it doesn’t fit, the next check is tried, and after the last, “Otherwise”. Every path carries on with the steps after the checks."
+              : "Checked when it gets here, with the lead as they are then. Both paths carry on with the steps after this one."}
+          </p>
         </div>
       )}
       {(s.type === "add_tag" || s.type === "remove_tag") && (
@@ -291,7 +299,7 @@ function EmailFields({ s, set, ctx }: { s: Extract<Step, { type: "email" }>; set
           ] as const
         ).map(([v, l]) => (
           <label key={v} className="inline-flex min-h-6 items-center gap-2 text-sm">
-            <input type="radio" name={`purpose-${s.id}`} checked={(s.purpose ?? "automated") === v} onChange={() => set({ purpose: v === "automated" ? undefined : v })} className="size-4 accent-[var(--primary)]" />
+            <input type="radio" name={`purpose-${s.id}`} checked={(s.purpose ?? "automated") === v} onChange={() => set({ purpose: v === "automated" ? undefined : v })} className="size-4 shrink-0 accent-[var(--primary)]" />
             {l}
           </label>
         ))}
@@ -383,7 +391,7 @@ function TextFields({ s, set, ctx }: { s: Extract<Step, { type: "text" }>; set: 
           ] as const
         ).map(([v, l]) => (
           <label key={v} className="inline-flex min-h-6 items-center gap-2 text-sm">
-            <input type="radio" name={`quiet-${s.id}`} checked={s.quietHours === v} onChange={() => set({ quietHours: v })} className="size-4 accent-[var(--primary)]" />
+            <input type="radio" name={`quiet-${s.id}`} checked={s.quietHours === v} onChange={() => set({ quietHours: v })} className="size-4 shrink-0 accent-[var(--primary)]" />
             {l}
           </label>
         ))}
@@ -451,7 +459,7 @@ function WaitFields({ s, onChange }: { s: Extract<Step, { type: "wait" }>; onCha
           ] as const
         ).map(([v, l]) => (
           <label key={v} className="inline-flex min-h-6 items-center gap-2 text-sm">
-            <input type="radio" name={`wait-${s.id}`} checked={mode === v} onChange={() => put(v, v === "days_then" ? Math.max(1, s.days ?? 1) : amount, unit, s.at)} className="size-4 accent-[var(--primary)]" />
+            <input type="radio" name={`wait-${s.id}`} checked={mode === v} onChange={() => put(v, v === "days_then" ? Math.max(1, s.days ?? 1) : amount, unit, s.at)} className="size-4 shrink-0 accent-[var(--primary)]" />
             {l}
           </label>
         ))}

@@ -133,9 +133,10 @@ describe("links, the time trap and the rate limit", () => {
     expect(checkStamp("", KEY, now)).toBe("bad");
   });
 
-  it("the sender's address is the right-most one the edge added", () => {
+  it("the sender's address is Railway's X-Real-IP, else the right-most one a proxy added", () => {
+    expect(clientAddress(new Headers({ "x-real-ip": "198.51.100.7", "x-forwarded-for": "1.2.3.4, 10.0.0.1" }))).toBe("198.51.100.7");
     expect(clientAddress(new Headers({ "x-forwarded-for": "1.2.3.4, 10.0.0.1, 203.0.113.9" }))).toBe("203.0.113.9");
-    expect(clientAddress(new Headers({ "x-real-ip": "198.51.100.7" }))).toBe("198.51.100.7");
+    expect(clientAddress(new Headers({ "x-real-ip": " ", "x-forwarded-for": "203.0.113.9" }))).toBe("203.0.113.9");
     expect(clientAddress(new Headers())).toBe("unknown");
   });
 

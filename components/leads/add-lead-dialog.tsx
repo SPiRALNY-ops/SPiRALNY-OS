@@ -182,8 +182,10 @@ export function AddLeadDialog({ team, viewerId, children }: { team: Person[]; vi
             </div>
           )}
 
-          {/* Stays in view at the bottom while the fields scroll (a phone shows only part of the form). */}
-          <DialogFooter className="sticky bottom-0 z-10 bg-popover">
+          {/* Stays in view at the bottom while the fields scroll (a phone shows only part of the form).
+              Stuck at the dialog's own edge (-1rem: past its padding, where the footer's -mb-4 puts it at
+              rest), so it neither floats above the edge nor climbs onto the Note field. */}
+          <DialogFooter className="sticky -bottom-4 z-10 bg-popover">
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>

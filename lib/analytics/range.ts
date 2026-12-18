@@ -96,6 +96,72 @@ export function resolveRange(key: RangeKey, today: string): DateRange {
   return { key, label, start, end, previousStart, previousEnd, bucketSize, buckets: makeBuckets(start, end, bucketSize) };
 }
 
+type Period = { start: string; end: string };
+
+/** The days of a period a source has reported, and the same days of the period before. */
+export type ReportedWindow = {
+  current: Period;
+  previous: Period;
+  /** The last day counted, when the source stops before the period's end (null when the whole period is in). */
+  through: string | null;
+  /** The source hasn't reported a single day of the period yet: show no figure, never a zero. */
+  none: boolean;
+};
+
+/**
+ * Compares like with like. Search Console reports 2–3 days late, and any source stops at its last
+ * sync, so the period's last days can be missing. When the source's last day falls inside the
+ * period, the current window stops there and the period before stops the same number of days short
+ * (the same days of the week, the same length), so a late report never reads as a fall.
+ */
+export function reportedWindow(range: Pick<DateRange, "start" | "end" | "previousStart" | "previousEnd">, last: string | null | undefined): ReportedWindow {
+  const whole: ReportedWindow = {
+    current: { start: range.start, end: range.end },
+    previous: { start: range.previousStart, end: range.previousEnd },
+    through: null,
+    none: false,
+  };
+  if (!last) return { ...whole, none: true };
+  if (last >= range.end) return whole;
+  if (last < range.start) return { ...whole, none: true };
+  const missing = daysBetween(last, range.end);
+  return {
+    current: { start: range.start, end: last },
+    previous: { start: range.previousStart, end: addDays(range.previousEnd, -missing) },
+    through: last,
+    none: false,
+  };
+}
+
+/** 1st, 2nd, 3rd, 27th. */
+export function ordinal(n: number): string {
+  const tens = n % 100;
+  return `${n}${tens >= 11 && tens <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
+}
+
+/** The note under a month's tick: "so far" (not over yet), "from 27th" (the records start partway through it). */
+export function monthNote(m: { partial: boolean; starts?: string }): string | undefined {
+  if (m.starts) return `from ${ordinal(Number(m.starts.slice(8)))}`;
+  return m.partial ? "so far" : undefined;
+}
+
+/**
+ * The note under a bucket of the period picker's range when the range covers it only in part: the
+ * first week or month starts wherever the period does ("3 days", "from 19th"), and the last one
+ * isn't over ("so far"). Days are always whole. Without it a short first bar reads as a ramp.
+ */
+export function bucketNote(b: Pick<Bucket, "start" | "end">, size: BucketSize): string | undefined {
+  if (size === "day") return undefined;
+  const days = daysBetween(b.start, b.end) + 1;
+  if (size === "week") {
+    if (days >= 7) return undefined;
+    return weekStart(b.start) === b.start ? "so far" : `${days} ${days === 1 ? "day" : "days"}`;
+  }
+  if (b.start.slice(8) !== "01") return `from ${ordinal(Number(b.start.slice(8)))}`;
+  const monthEnd = addDays(monthStart(addDays(`${b.start.slice(0, 7)}-28`, 7)), -1);
+  return b.end < monthEnd ? "so far" : undefined;
+}
+
 /** A period the data doesn't fully cover: it starts partway ("from Nov 20") or isn't over ("so far"). */
 export const soFar = (m: { partial: boolean; starts?: string }) => (m.starts ? ` (from ${shortDate(m.starts)})` : m.partial ? " (so far)" : "");
 

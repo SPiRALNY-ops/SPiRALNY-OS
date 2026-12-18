@@ -104,7 +104,9 @@ export function MessageItem({ m }: { m: ConversationMessage }) {
       )}
 
       {m.attachments.length > 0 && (
-        <ul className={cn("flex max-w-[92%] flex-wrap gap-1.5", mine && "justify-end")}>
+        // Full width (up to the bubble's): in a column that shrinks to its content, a recording's player
+        // (a 100% wide item) would otherwise measure nothing and never show.
+        <ul className={cn("flex w-full max-w-[92%] flex-wrap gap-1.5", mine && "justify-end")}>
           {m.attachments.map((a) =>
             a.contentType.startsWith("audio/") ? (
               <li key={a.id} className="w-full max-w-sm">

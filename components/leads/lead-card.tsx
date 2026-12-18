@@ -173,7 +173,10 @@ export function LeadCardView({
             <span className="sr-only">{card.unread === 1 ? "an unread reply" : `${card.unread} unread replies`}</span>
           </span>
         )}
-        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+        {/* With a mouse, the days and initials step aside while "Move to…" shows (hover, focus, or its
+            menu open), so it sits in the corner without covering them; at rest they line up with the
+            date under them. */}
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 [@media(hover:hover)]:transition-[margin] [@media(hover:hover)]:group-focus-within:mr-7 [@media(hover:hover)]:group-hover:mr-7 [@media(hover:hover)]:group-has-[[aria-expanded=true]]:mr-7">
           {/* How long in this stage (when that's known: not from HighLevel's import alone); left out
               on a narrow card, where the name needs the room. */}
           {card.stageKnown && (
@@ -183,13 +186,14 @@ export function LeadCardView({
             </span>
           )}
           {card.assigned && <Assignee name={card.assigned.name} />}
-          {/* Above the link's full-card tap area. With a mouse it appears over the corner on hover or
-              focus (taking no room otherwise); on a touch screen it's always there. */}
+          {/* Above the link's full-card tap area. With a mouse it appears in the corner on hover or focus
+              (taking no room otherwise: the days and initials step aside for it); on a touch screen it's
+              always there, after them. */}
           <MoveMenu
             card={card}
             onMove={onMove}
             tabIndex={tabStop ? undefined : -1}
-            className="relative z-10 -my-1 -mr-1.5 [@media(hover:hover)]:absolute [@media(hover:hover)]:top-2 [@media(hover:hover)]:right-2 [@media(hover:hover)]:my-0 [@media(hover:hover)]:mr-0 [@media(hover:hover)]:bg-card [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100 aria-expanded:opacity-100"
+            className="relative z-10 -my-1 -mr-1.5 [@media(hover:hover)]:absolute [@media(hover:hover)]:top-2 [@media(hover:hover)]:right-2 [@media(hover:hover)]:my-0 [@media(hover:hover)]:mr-0 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100 aria-expanded:opacity-100"
           />
         </span>
       </div>

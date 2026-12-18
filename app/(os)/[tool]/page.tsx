@@ -11,7 +11,9 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: PageProps<"/[tool]">): Promise<Metadata> {
   const { tool } = await params;
-  return { title: findTool(tool)?.name ?? "Spiral OS" };
+  // An unknown address shows the not-found page: its title says so (the layout adds "· Spiral OS").
+  const found = findTool(tool);
+  return { title: found && !found.live ? found.name : "Not found" };
 }
 
 export default function ComingSoonPage({ params }: PageProps<"/[tool]">) {

@@ -26,19 +26,24 @@ export function CutoverChecklist({ stages, sideBySide: sbs, canTick, lastMarketi
         <p className="mt-1 text-5xl font-bold tracking-tight">
           {done} <span className="text-2xl font-semibold">of {all.length} steps done</span>
         </p>
-        {/* One equal segment per step, the done ones filled from the left. */}
+        {/* One equal segment per step, the done ones filled from the left in light ink (orange is never a
+            fill): about 9:1 against the empty ones on the band, in both themes. */}
         <div className="mt-5 flex h-4 w-full gap-0.5 overflow-hidden rounded-md" aria-hidden>
           {all.map((i, n) => (
-            <span key={i.id} className={cn("h-full flex-1", n < done ? "bg-brand" : "bg-white/10")} />
+            <span key={i.id} className={cn("h-full flex-1", n < done ? "bg-white/90" : "bg-white/10")} />
           ))}
         </div>
-        <ul className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-          {stages.map((s) => (
+        {/* The stages in order: down the first column, then the second (one row on a wide screen). */}
+        <ol className="mt-3 grid gap-x-8 gap-y-1 text-sm sm:grid-flow-col sm:grid-rows-2 2xl:grid-rows-1">
+          {stages.map((s, si) => (
             <li key={s.title}>
-              <span className="font-semibold">{s.title}</span>: {s.items.filter((i) => i.done).length} of {s.items.length}
+              <span className="font-semibold">
+                {si + 1}. {s.title}
+              </span>
+              : {s.items.filter((i) => i.done).length} of {s.items.length}
             </li>
           ))}
-        </ul>
+        </ol>
       </section>
 
       {/* Ordered stages: on a wide screen two side by side, read across (1 2, then 3 4), each pair's top aligned. */}

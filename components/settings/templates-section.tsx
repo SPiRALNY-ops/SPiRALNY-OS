@@ -29,6 +29,17 @@ const blank = (channel: Channel): Draft => ({ id: null, name: "", channel, subje
 /** Shared emails and texts the team picks in the composer (and automations will use). */
 export function TemplatesSection({ templates }: { templates: TemplateRow[] }) {
   const [editing, setEditing] = useState<Draft | null>(null);
+  // The button that opened the editor ("New email", "New text" or a template's row) gets the focus back when it closes.
+  const opener = useRef<string | null>(null);
+  const open = (draft: Draft, from: string) => {
+    opener.current = from;
+    setEditing(draft);
+  };
+  const close = () => {
+    setEditing(null);
+    const from = opener.current;
+    if (from) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-opens="${from}"]`)?.focus());
+  };
   const email = templates.filter((t) => t.channel === "email");
   const sms = templates.filter((t) => t.channel === "sms");
   return (
@@ -39,11 +50,11 @@ export function TemplatesSection({ templates }: { templates: TemplateRow[] }) {
       actions={
         !editing && (
           <>
-            <Button type="button" variant="outline" onClick={() => setEditing(blank("email"))}>
+            <Button type="button" variant="outline" data-opens="new-email" onClick={() => open(blank("email"), "new-email")}>
               <Plus aria-hidden />
               New email
             </Button>
-            <Button type="button" variant="outline" onClick={() => setEditing(blank("sms"))}>
+            <Button type="button" variant="outline" data-opens="new-sms" onClick={() => open(blank("sms"), "new-sms")}>
               <Plus aria-hidden />
               New text
             </Button>
@@ -52,7 +63,7 @@ export function TemplatesSection({ templates }: { templates: TemplateRow[] }) {
       }
     >
       {/* Keyed: choosing another template while one is open shows that one's words, not the first's. */}
-      {editing && <Editor key={editing.id ?? `new-${editing.channel}`} draft={editing} onDone={() => setEditing(null)} />}
+      {editing && <Editor key={editing.id ?? `new-${editing.channel}`} draft={editing} onDone={close} />}
       {templates.length === 0 && !editing ? (
         <p className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No templates yet. Make one for a text or email the team sends often; it shows up under Templates when writing to a lead.</p>
       ) : (
@@ -77,7 +88,8 @@ export function TemplatesSection({ templates }: { templates: TemplateRow[] }) {
                     <li key={t.id}>
                       <button
                         type="button"
-                        onClick={() => setEditing({ id: t.id, name: t.name, channel: t.channel, subject: t.subject ?? "", body: t.body, format: t.format })}
+                        data-opens={t.id}
+                        onClick={() => open({ id: t.id, name: t.name, channel: t.channel, subject: t.subject ?? "", body: t.body, format: t.format }, t.id)}
                         className="flex w-full flex-col items-start gap-0.5 px-5 py-3 text-left hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                       >
                         <span className="text-sm font-semibold">{t.name}</span>
@@ -125,6 +137,12 @@ function Editor({ draft, onDone }: { draft: Draft; onDone: () => void }) {
             onDone();
           },
         });
+      }}
+      onKeyDown={(e) => {
+        // Escape closes what's open inside first (a menu, a field's or a link's box), then the editor, unsaved.
+        if (e.key !== "Escape" || e.defaultPrevented || e.currentTarget.querySelector('[role="group"]')) return;
+        e.preventDefault();
+        onDone();
       }}
       className="flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:p-5"
       aria-label={d.id ? `Edit ${draft.name}` : "New template"}

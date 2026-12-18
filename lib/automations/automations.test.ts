@@ -167,6 +167,11 @@ describe("what a lead receives", () => {
     expect(html).toMatch(/border:1px dashed #666666[^>]*>first name<\/span>/);
     expect(html).not.toMatch(/\{\{|\u2063|blank\.invalid/);
     expect(html).toContain("575 Fifth Ave");
+    expect(html).not.toContain("Postal address");
+    // No postal address in Settings yet: its place in the footer is a labelled blank, never quietly left out.
+    const bare = emailPreviewHtml("Hi", [], " ");
+    expect(bare).toMatch(/border:1px dashed #666666[^>]*>Postal address: add it in Settings, Sending<\/span><br>You're getting this/);
+    expect(bare).not.toMatch(/\u2063/);
     expect(describeBlanks(blanks)).toBe(
       "first name (“there” if it isn't known), their Welcome form link (not sent without it), meeting day (not sent without it) and last name (left out if it isn't known)",
     );

@@ -157,7 +157,7 @@ const KIND_DOT: Record<HistoryItem["kind"], string> = {
   note: "bg-muted-foreground",
   task: "bg-muted-foreground",
   edit: "bg-muted-foreground",
-  form: "bg-brand",
+  form: "bg-foreground",
   email: "bg-muted-foreground",
   other: "bg-muted-foreground",
 };

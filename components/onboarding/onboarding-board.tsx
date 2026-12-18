@@ -18,6 +18,9 @@ type Item = OnboardingView & { sentLabel: string; finishedLabel: string | null }
 
 const phone = (p: string | null) => (p ? p.replace(/^(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3") : null);
 
+/** A moment inside a sentence: "today, 4:39 PM" and "yesterday, …" lower-case; weekdays and months keep their capital. */
+const inSentence = (label: string) => label.replace(/^(Today|Yesterday|Tomorrow)\b/, (w) => w.toLowerCase());
+
 /**
  * Onboarding: what needs a person first (stuck set-ups, then Welcome forms waiting for a yes), then
  * what's being set up, then what finished lately. Every card says exactly what Spiral OS will make.
@@ -153,7 +156,7 @@ function Card({ o, connections }: { o: Item; connections: Connections }) {
               </Link>
             </h3>
             <span className="text-xs text-muted-foreground">
-              Sent the {o.formName}, {o.sentLabel.charAt(0).toLowerCase() + o.sentLabel.slice(1)}
+              Sent the {o.formName}, {inSentence(o.sentLabel)}
             </span>
           </div>
           <p className="mt-0.5 text-sm break-words text-muted-foreground">{[o.personalEmail, phone(o.phone)].filter(Boolean).join(", ")}</p>
@@ -262,7 +265,7 @@ function Card({ o, connections }: { o: Item; connections: Connections }) {
           )}
         </div>
       )}
-      {done && o.finishedLabel && <p className="mt-3 text-xs text-muted-foreground">Finished {o.finishedLabel.charAt(0).toLowerCase() + o.finishedLabel.slice(1)}.</p>}
+      {done && o.finishedLabel && <p className="mt-3 text-xs text-muted-foreground">Finished {inSentence(o.finishedLabel)}.</p>}
     </li>
   );
 }
@@ -271,7 +274,8 @@ function Card({ o, connections }: { o: Item; connections: Connections }) {
 function FinishedRow({ o }: { o: Item }) {
   const done = o.status === "done";
   const Icon = done ? CircleCheck : MinusCircle;
-  const when = (o.finishedLabel ?? o.sentLabel).replace(/^./, (c) => c.toLowerCase());
+  // When it ended (set up, or declined), the same time the list is sorted by.
+  const when = inSentence(o.finishedLabel ?? o.sentLabel);
   // Declined part-way: what was already made stays (declining deletes nothing), so it says so.
   const made = [o.steps.google?.state === "done" && "their Google account", o.steps.wordpress?.state === "done" && "their Cloud login"].filter(Boolean);
   const outcome = done ? "Set up" : made.length ? `Declined: ${made.join(" and ")} stay${made.length === 1 ? "s" : ""}` : "Declined: nothing was set up";

@@ -34,7 +34,9 @@ don't build it until asked (user's call, 2026-12-03).
 - Big numbers use proportional figures; `.tabular` only for aligned columns.
 - Phones are first-class: no table ever scrolls sideways on a phone. Below `sm` every table is a list (name and
   note left, the figure the list is sorted by on the right, the other figures in one plain line under it, a
-  `SortSelect` instead of column headers); Pages and Campaigns stay lists until `xl`, where all columns fit.
+  `SortSelect` instead of column headers; a chart's table view too, `PhoneRows`); Pages and Campaigns stay lists until `xl`, where all columns fit.
+  Partial weeks and months say so under their tick ("so far", "from 19th", `bucketNote`/`monthNote`); axis text is
+  `--muted-foreground` (`--chart-muted` is 3.6:1 on white), y-axes `width="auto"`.
   KPI and `Stat` figures become rows on phones (`STAT_GRID`); four/five columns only from `xl`. The "?" is a
   popover (`InfoTip`: tap on phones, hover with a mouse; its `label` is the bare name, it adds "About" itself);
   `TipLabel` keeps it on the label's last line.
@@ -50,7 +52,10 @@ don't build it until asked (user's call, 2026-12-03).
   days a source hasn't reported or recorded are gaps, never zeros; partial first/last months are labelled;
   rates use a denominator that means what it says (Instantly's "contacted" is a daily sum, so rates use
   emails sent; "new people emailed" is the unique count). Columns with no data yet are hidden, with a note.
-  A source that starts recording inside the period says "Counted since <day>" (`Kpi.since`). Finding
+  A source that starts recording inside the period says "Counted since <day>" (`Kpi.since`); one that stops before the
+  period's end (Search Console reports 2–3 days late; any source at its last sync, `coverageEnd`) is compared over the
+  same days, the period before cut by as many (`reportedWindow`), and says "Through <day>"; nothing reported in the
+  period is "—", never 0; the banner says when sources were last updated once they're over 2 days old (`STALE_DAYS`). Finding
   sentences name ties as shown (0.5% and 0.5% are a tie), and a "best rate" needs ≥100 emails sent behind it.
 - Attribution: "lead_sheet" and "unknown" are both "not known yet"; Instantly re-labels either as cold email
   when the person was in a campaign and emailed before they first appeared. Campaign columns count only
@@ -88,7 +93,7 @@ don't build it until asked (user's call, 2026-12-03).
   only when folded). Phones: the same in a sheet, Find first. Unknown addresses: `app/not-found.tsx` and
   `app/(os)/not-found.tsx`; Leads (and a lead's page, with "Back to Leads"), Analytics, Settings and Onboarding have an `error.tsx`, and `app/(os)/error.tsx`,
   `app/error.tsx` and `app/global-error.tsx` catch the rest (`components/shell/went-wrong.tsx`). A page with unsaved
-  work (the builder, a newsletter) uses `useUnsavedChanges(dirty)` + `LeaveDialog` (`components/shell/unsaved-changes.tsx`:
+  work (the builder, a newsletter, the form editor, Settings' You, Sending and Calls) uses `useUnsavedChanges(dirty)` + `LeaveDialog` (`components/shell/unsaved-changes.tsx`:
   Back, links, reload and `setLeaveGuard` from `components/shell/leave-guard.ts`); what navigates in code (Find, Sign out)
   goes through `leave()`, so it asks too. A sticky change bar carries `data-change-bar`, which lifts toasts above it.
 - Lists are rows on one surface, two lines tall at most; a row's own actions show quietly (muted icons), a chevron when
@@ -165,7 +170,12 @@ With Cache Components: anything that reads cookies, search params or the databas
   picked with `TagPicker` (`components/leads/tag-picker.tsx`, on a lead and in bulk): each tag shows its count and the
   automations it starts (`TagChoice.starts`, from `automationsByTag`, any-tag automations and other ways in too); tagging many with one
   that starts an automation that's On asks first, and the server asks too (`bulkTag` refuses without `sure`, naming
-  them in `starts`). Search matches a whole number typed any way (`searchDigits`: "+1 (917) 555-0123").
+  them in `starts`). Search matches a whole number typed any way (`searchDigits`: "+1 (917) 555-0123"; only when the whole search is a
+  number, at least 3 digits, so an email's digits never match phones). Sorts: "Recently moved" puts moves the team made
+  first (`STAGE_KNOWN`), HighLevel's import dates after; "Longest since contact" puts Signed and Not interested after the
+  open stages; "Name, A to Z" puts named leads first, then email-only, then number-only; from `xl` the last column shows
+  the figure sorted by. Empty chips and stages say what's empty ("No tasks are due"), never "no one matches these
+  filters". Find gives the focus back to what opened it (from the phone menu: the page).
   A lead's page (`components/leads/record/`, `loading.tsx` shows `RecordSkeleton` at once): `RecordLayout` = exactly
   the window's height (the page never scrolls, each column does), header (a back icon, then row 1: name; stage and
   assignee as menus (dots, initials, "Assign to me"), Call, Text, Email (icons only on phones), ⋯ (log a contact made
@@ -215,13 +225,16 @@ With Cache Components: anything that reads cookies, search params or the databas
   `lib/messaging/phone-zones.ts`, data built by `scripts/phone-zones.mjs`; an area code that spans two zones waits for
   both, an unknown number uses Spiral NY's; the reply box and Try it say the same; defer/skip/ignore), daily email cap, and last
   the channel's mode (outbox/allowlist/live: `SENDING_MODE_*` env is the ceiling, Settings can only lower it,
-  never "live" outside production). Only a person's own conversation message sets first contact / moves New →
+  never "live" outside production; `lib/env.ts` also takes off/test/on in any case, and a value it can't read is
+  outbox, never a crash; `/api/health` reads the env, so a bad setting fails the deploy's health check). Only a person's own conversation message sets first contact / moves New →
   Contacted. Email = Gmail API as `MAIL_SENDER` (info@) through a service account with domain-wide delegation
   (`lib/sources/google-service-account.ts`, `gmail-workspace.ts`, `mime.ts`; scopes gmail.send + gmail.readonly
   only); `inbound.ts importMail` reads info@'s history every minute (past 20 pages it carries on from the last record
   read, never the newest; a message Gmail no longer has is skipped, one that keeps failing is skipped after 3 runs;
   our own sent copy settles its outbox row by Message-ID instead of showing twice, and a lead's email Gmail kept twice
-  (sent to info@ and to an address that passes it on to info@, like support@) shows once; keeps only leads' mail and
+  (sent to info@ and to an address that passes it on to info@, like support@) shows once (by Message-ID; a copy kept as
+  automatic, from a list, becomes their reply when a plain copy arrives: unread, one `message.received`); a group of
+  Spiral NY's own (`List-Id` on `OWN_DOMAINS`) never makes a lead's email automatic; keeps only leads' mail and
   Spiral OS threads;
   bounces → opt-out only when they name one of our messages (thread or Message-ID); out-of-office kept but never a
   reply; Gmail-sent mail kept as "from Gmail" (`sent_outside`, `0029_sent_outside.sql`; with auto-sent, list or
@@ -249,7 +262,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   mail import. `/api/dev/messages` simulates an incoming text/email locally (404 outside `next dev`).
   Data: `0011_messaging.sql` (tags, person_tags, custom_fields + people.fields, suppressions, messages,
   message_attachments, conversation_state, message_templates, settings; profiles.cell_phone/text_alerts/
-  email_signature). Leads side: `lib/leads/messaging.ts` (conversation, composer rules, send/resend/cancel,
+  email_signature). Leads side: `lib/leads/messaging.ts` (conversation, composer rules, send/resend/cancel
+  (Send again keeps the email's Reply-To and its stored files),
   read, tags, opt-outs), `attention.ts` (last message, unread, chips), `custom-fields.ts` (value set by hand →
   `edited_fields` "fields.<key>"). Team alerts link to `/leads/<id>`.
   UI: `components/leads/conversation/` (panel, bubbles, composer with templates, merge fields, schedule, quiet-
@@ -264,8 +278,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   never touches the switches, so a page opened before someone paused can't un-pause). Every automated email carries the
   postal address (CAN-SPAM): email On, and an automation that emails going On, need it (`postalAddressProblem`,
   `postalAddressNeeded`), it can't be emptied while either is On, and the switch-over checklist shows it. Tags: one row each
-  with its leads (a link to `/leads?tag=`) and the automations it starts (`automationsByTag`); rename and delete (one open at a time; Escape keeps the tag) say
-  first that a renamed tag no longer starts them. Lead fields: each says how many leads have it, and HighLevel's code names ("Multi Line 5i5q") ask to be renamed.
+  with its leads (a link to `/leads?tag=`) and the automations it starts and ends (its goal; `automationsByTag`, `.ends`); rename and delete (one open at a time; Escape keeps the tag) say
+  first that a renamed tag no longer starts or ends them. Lead fields: each says how many leads have it, and HighLevel's code names ("Multi Line 5i5q") ask to be renamed.
   Automations: a panel per folder, two columns from 2xl. Opt-outs: one row per person (`listOptOuts` groups by lead, else
   by address; searches name, email and phone; pages of `OPT_OUTS_PAGE` = 25), channel chips that Marcel/OpsLabs can
   lift (never a STOP); calls have opt-outs too ("do not call", from HighLevel or by hand), and `mayCall` refuses
@@ -310,7 +324,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   call_result, imported_at; lead_events `imported`). UI: Settings → "Bringing leads over" (`/settings/highlevel`; preview → "Bring them
   over" → keeping up; Stop, Carry on, "Read everything again" = a full import that adds only what's missing and
   refreshes texts/statuses; totals counted from the records, files from the queue), board filter `?from=highlevel`,
-  record Appointments and Files panels, calls (recordings play in place) and folded automated runs (3+ in a row, in the
+  record Appointments and Files panels, calls (recordings play in place; a message's files answer Range requests, `fileResponse`, which Safari needs to play audio) and folded automated runs (3+ in a row, in the
   conversation and the history; long automated emails clamp to 4 lines), form answers under history lines, empty
   custom fields behind "Show N empty fields". Files are queued for every message that carries them, new or copied
   before; a failed copy waits (10 minutes, then an hour; `retry_at`, `0022_retries.sql`) and gives up after 3, and
@@ -351,8 +365,8 @@ With Cache Components: anything that reads cookies, search params or the databas
   "done" with the goal's words as `exit_reason`, one that went through every step is "done" with none. "Who's been
   through it" sorts runs into groups (`run-filters.ts`, the same rule in SQL in `queries.ts`: everyone, in progress,
   reached, every step without it, stopped early, failed), counted over everyone (`runTotals`), one group at a time
-  from the server (`automationRunsAction`, 50 a page, `0032_run_lists.sql`), each row with what it did last
-  (`lastAction`; a task's log names whose it is); the page's header line uses the goal's words too (`runCounts`).
+  from the server (`automationRunsAction`, 50 a page, `0032_run_lists.sql`), each a row on one surface, two lines tall
+  (who and how it ended; when, and what it did last, `lastAction`; a task's log names whose it is; the steps behind a chevron); the page's header line uses the goal's words too (`runCounts`).
   Emails and texts go through the outbox (`queueMessage`) as Spiral NY from info@, branded, with the address and an
   unsubscribe link. Modes: Off, Test (logs "Would email …", changes nothing, sends nothing), On; switching ends runs
   of the other kind. `/api/cron/automations` every 30 s from the scheduler; `/api/dev/automations` (dev only) runs a
@@ -391,7 +405,7 @@ With Cache Components: anything that reads cookies, search params or the databas
   page time: < 3 s = too quick, unreadable = out of date, > 24 h = stale, each answered with "send it again" (never a
   silent thanks: autofill can be quick); honeypot `website` (labelled so no autofill fills it; only it thanks a
   bot silently); rate limit 5/10 min and 30/day per keyed hash of the
-  right-most X-Forwarded-For, written first and counted after, so tries at the same moment can't all pass; `overLimit`
+  client address (Railway's documented X-Real-IP, else the right-most X-Forwarded-For), written first and counted after, so tries at the same moment can't all pass; `overLimit`
   and the try itself are both before the body is read, so a bad stamp or a honeypot counts too; the body cap is 2 MB plus
   each photo field's limit; skipped under `next dev`), `photo.ts` (type from the bytes; only what draws the picture is kept, an allowlist of JPEG
   segments, PNG chunks and WebP chunks, so EXIF, XMP, C2PA, comments and thumbnails go; a JPEG keeps only its
@@ -425,7 +439,9 @@ With Cache Components: anything that reads cookies, search params or the databas
   15 minutes after a completed sign-up or a welcome tag (`WELCOME_TAGS`: the five HighLevel's welcome workflow starts on,
   not "spiralny agent"; Spiral NY: "agents who got tagged with the Welcome email"), once per person, their plan's PDF from
   info@ (Park Your License, Referral, else the Independent Contractor Agreement, W-9 and onboarding form for 100%/90% and
-  unknown plans; with no plan on file, the tag that started it, "park license" or "referral agent", never an old tag), reminders with it again at 3 and 7 days
+  unknown plans; a run started by a plan's own welcome tag ("park license", "referral agent", "welcome new agent", "… no
+  licence") sends that tag's packet whatever plan is on file; any other start goes by the plan on file; never an old
+  tag), reminders with it again at 3 and 7 days
   (10 AM), then a task for the lead's assignee at 10 days; its goal is the tag "Documents received" (one click on the
   lead's page, the run's "Mark “Documents received”"; adding it ends
   the run at once: "Sent the documents back"; ten days without it: "Nothing back after 10 days"; a reply doesn't stop
@@ -495,9 +511,10 @@ With Cache Components: anything that reads cookies, search params or the databas
   once published), a sticky change bar (not saved / draft saved; the first problem in words links to its step; Save
   draft, Publish (owner/OpsLabs; anyone on the team drafts), Undo, Discard; leaving unsaved asks: a reload or closed tab through the browser, a link inside Spiral OS, Back,
   Find and Sign out with "Leave without saving?" (Save draft and leave, Leave without saving, Stay)), and tabs: Builder
-  (`flow.tsx`: the start card, step cards, a "+" between steps shown on hover or focus (always on touch) with the step
-  menu from `config.ts`, if/otherwise as two paths side by side, each as tall as its own steps, one selection style,
-  problems on their card; a step in words (`describeStep` keeps fields as {{…}}) is drawn by `StepWords`
+  (`flow.tsx`: the start card, step cards, a "+" between steps (a quiet muted icon at rest, ink on hover or focus) with the step
+  menu from `config.ts`, if/otherwise as two paths side by side from a 36rem flow (a row of checks only from 56rem, three or
+  more always stacked; `@container/flow`), each as tall as its own steps, one selection style, problems on their card; a
+  check that can't be shown as rows (the library's any/all/not) is shown in words and "Start this check over" asks first; a step in words (`describeStep` keeps fields as {{…}}) is drawn by `StepWords`
   (`step-words.tsx`) with its fields as chips, on the cards, the panel, the outline, Try it and a lead's Automations
   panel; `step-panel.tsx` beside: each step's fields in plain words, the words in
   `components/ui/token-editor.tsx` (fields and links as chips: "First name or “there”", a link alone on its line as a
@@ -516,7 +533,7 @@ With Cache Components: anything that reads cookies, search params or the databas
 - The cutover (Leads v2 R7): `/settings/cutover` ("Switching over" in the Settings list; `lib/cutover/status.ts`,
   `components/settings/cutover-checklist.tsx`): the charcoal band (steps done, one equal segment per step filled from
   the left), then four stages in order (panels, two columns from `2xl`)
-  (everything connected, side by side, switching over, before cancelling). Spiral OS ticks what it can see (each
+  (everything connected, side by side, turning Spiral OS on, before canceling; modes in words as Off / Test / On). Spiral OS ticks what it can see (each
   connection, the sending modes, automations in Test/On, the contact form used, HighLevel's change check: the last
   finished `changes` run, the same one "Bringing leads over" shows, and not done once it's over 30 minutes old); the outside
   steps (HighLevel's email workflows paused, Zaps repointed, numbers moved, toll-free and A2P, final import, archive, old

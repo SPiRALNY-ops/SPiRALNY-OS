@@ -30,7 +30,7 @@ export function AppointmentsPanel({ id, appointments }: { id: string; appointmen
         <ul className="flex flex-col gap-2">
           {upcoming.map((a) => (
             <li key={a.id} className="flex items-start gap-3 rounded-xl border bg-card p-3">
-              <CalendarClock aria-hidden className="mt-0.5 size-4 shrink-0 text-brand" />
+              <CalendarClock aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <Appointment a={a} />
             </li>
           ))}
@@ -55,7 +55,9 @@ export function AppointmentsPanel({ id, appointments }: { id: string; appointmen
           </ul>
         </details>
       )}
-      {sources.length > 0 && <p className="text-xs text-muted-foreground">From {sources.join(" and ")}&apos;s calendar.</p>}
+      {sources.length > 0 && (
+        <p className="text-xs text-muted-foreground">From {sources.map((s) => (s === "HighLevel" ? "HighLevel's calendar" : s)).join(" and ")}.</p>
+      )}
     </section>
   );
 }

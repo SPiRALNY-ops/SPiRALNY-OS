@@ -77,13 +77,16 @@ export function checkStamp(stamp: string, key: Buffer, now = new Date()): "ok" |
 }
 
 /**
- * The sender's address. Railway's edge appends the address it saw to X-Forwarded-For, so the
- * right-most entry is the one a sender can't make up (anything to its left came from them).
+ * The sender's address. Railway documents X-Real-IP as "for identifying client's remote IP" (its
+ * Specs & Limits page, Request Headers), so that comes first. Without it, the right-most entry of
+ * X-Forwarded-For: the one the nearest proxy added (anything to its left came from the sender).
  */
 export function clientAddress(headers: Headers): string {
+  const real = headers.get("x-real-ip")?.trim();
+  if (real) return real;
   const xff = headers.get("x-forwarded-for");
   const last = xff?.split(",").map((s) => s.trim()).filter(Boolean).at(-1);
-  return last || headers.get("x-real-ip") || "unknown";
+  return last || "unknown";
 }
 
 export const LIMITS = [

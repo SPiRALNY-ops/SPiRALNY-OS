@@ -4,7 +4,6 @@ import { useCallback, useMemo, useState } from "react";
 import { SEARCH_GROUPS, type SearchGroupKey } from "@/lib/analytics/groups";
 import type { CampaignRow, SearchRow } from "@/lib/analytics/types";
 import { formatFull, formatPercent, formatPosition, plural } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { InfoTip } from "./info-tip";
 import { NotYet } from "./section";
 import { FilterChips, RowFigure, ShowMore, SortHeader, SortSelect, ariaSort, useSort, type SortState } from "./table-tools";
@@ -144,6 +143,32 @@ export function SearchesTable({ rows }: { rows: SearchRow[] }) {
 
 type CampaignCol = "name" | "sent" | "replies" | "rate" | "interested" | "bounce" | "leads" | "signups";
 
+type CampaignNum = Exclude<CampaignCol, "name">;
+
+const replyRate = (r: CampaignRow) => (r.sent ? r.replies / r.sent : null);
+const bounceRate = (r: CampaignRow) => (r.sent ? r.bounced / r.sent : null);
+
+/** The figure a phone row leads with, by what the list is sorted by: [figure, unit]. */
+const CAMPAIGN_FIGURE: Record<CampaignNum, (r: CampaignRow) => [string, string]> = {
+  sent: (r) => [formatFull(r.sent), "sent"],
+  replies: (r) => [formatFull(r.replies), "replied"],
+  rate: (r) => [replyRate(r) === null ? "—" : formatPercent(replyRate(r)!), "reply rate"],
+  interested: (r) => [formatFull(r.interested), "interested"],
+  bounce: (r) => [bounceRate(r) === null ? "—" : formatPercent(bounceRate(r)!), "bounced"],
+  leads: (r) => [r.leads === null ? "—" : formatFull(r.leads), r.leads === 1 ? "lead" : "leads"],
+  signups: (r) => [r.signups === null ? "—" : formatFull(r.signups), "signed up"],
+};
+/** The other figures, in words, for the line under a phone row ("" = not known yet, left out). */
+const CAMPAIGN_WORDS: Record<CampaignNum, (r: CampaignRow) => string> = {
+  sent: (r) => `${formatFull(r.sent)} sent`,
+  replies: (r) => `${formatFull(r.replies)} replied`,
+  rate: (r) => (replyRate(r) === null ? "" : `${formatPercent(replyRate(r)!)} reply rate`),
+  interested: (r) => `${formatFull(r.interested)} interested`,
+  bounce: (r) => (r.sent ? `${formatFull(r.bounced)} bounced (${formatPercent(bounceRate(r)!)})` : ""),
+  leads: (r) => (r.leads === null ? "" : `${plural(r.leads, "became a lead", "became leads")}`),
+  signups: (r) => (r.signups === null ? "" : `${formatFull(r.signups)} signed up`),
+};
+
 const RATE_INFO = "People who replied, per email the campaign sent in this period.";
 const BOUNCE_INFO = "Emails that couldn't be delivered, out of the emails sent. A high share hurts how often emails land in inboxes.";
 
@@ -174,7 +199,8 @@ export function CampaignsTable({ rows }: { rows: CampaignRow[] }) {
       </span>
     </th>
   );
-  const pct = (n: number | null) => (n === null ? null : formatPercent(n));
+  // Phones and tablets: the figure the list is sorted by on the right, the others in a line under it.
+  const primary: CampaignNum = sort.key === "name" ? "sent" : sort.key;
   return (
     <>
       <div className="xl:hidden">
@@ -197,28 +223,19 @@ export function CampaignsTable({ rows }: { rows: CampaignRow[] }) {
         </div>
         <ul className="divide-y">
           {sorted.map((r) => {
-            const rate = pct(value(r, "rate") as number | null);
-            const bounce = pct(value(r, "bounce") as number | null);
-            const cell = (label: string, main: React.ReactNode, sub?: string | null, strong = false) => (
-              <div className="min-w-0">
-                <dt className="truncate text-muted-foreground">{label}</dt>
-                <dd className={cn("tabular", strong && "font-semibold")}>
-                  {main}
-                  {sub && <span className="text-muted-foreground"> ({sub})</span>}
-                </dd>
-              </div>
-            );
+            const [figure, unit] = CAMPAIGN_FIGURE[primary](r);
+            const rest = (Object.keys(CAMPAIGN_WORDS) as CampaignNum[])
+              .filter((k) => k !== primary)
+              .map((k) => CAMPAIGN_WORDS[k](r))
+              .filter(Boolean)
+              .join(", ");
             return (
               <li key={r.id} className="py-3">
-                <p className="truncate text-sm font-semibold">{r.name}</p>
-                <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-2 text-xs md:grid-cols-6 md:text-sm">
-                  {cell("Emails sent", formatFull(r.sent))}
-                  {cell("Replied", formatFull(r.replies), rate)}
-                  {cell("Interested", formatFull(r.interested))}
-                  {cell("Bounced", r.sent ? formatFull(r.bounced) : "—", r.sent ? bounce : null)}
-                  {cell("Became leads", r.leads === null ? "—" : formatFull(r.leads))}
-                  {cell("Signed up", r.signups === null ? "—" : formatFull(r.signups), null, true)}
-                </dl>
+                <div className="flex items-baseline justify-between gap-3">
+                  <p className="min-w-0 truncate text-sm font-semibold">{r.name}</p>
+                  <RowFigure value={figure} unit={unit} />
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground tabular">{rest.charAt(0).toUpperCase() + rest.slice(1)}</p>
               </li>
             );
           })}

@@ -39,13 +39,20 @@ export function toStoredPhone(e164: string): string {
   return e164.startsWith("+1") && e164.length === 12 ? e164.slice(2) : e164.replace(/^\+/, "");
 }
 
+/** A search typed as a phone number: digits, with spaces, dashes, dots, parentheses or a leading + (no letters, no @). */
+const TYPED_AS_NUMBER = /^\+?[\d\s().-]+$/;
+
 /**
  * The digits of a number typed into a search, as people.phone holds them: a US number keeps its 10
  * digits (`toStoredPhone`), so "+1 (917) 555-0123" and "1-917-555-0123" lose the country code.
- * Fewer than 3 digits: "" (no phone search).
+ * Only for a search that is a number written any way: an email or a name with digits in it
+ * ("jonah888@gmail.com") is "" (no phone search), so its digits never match someone's phone.
+ * Fewer than 3 digits: "" too.
  */
 export function searchDigits(q: string): string {
-  const digits = q.replace(/\D/g, "");
+  const typed = q.trim();
+  if (!TYPED_AS_NUMBER.test(typed)) return "";
+  const digits = typed.replace(/\D/g, "");
   if (digits.length < 3) return "";
   return digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
 }

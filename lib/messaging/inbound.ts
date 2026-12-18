@@ -14,6 +14,7 @@
  */
 import { emit } from "@/lib/automations/events";
 import type { Db } from "@/lib/db/types";
+import { OWN_DOMAINS } from "@/lib/highlevel/rules";
 import { isAutomatedSender, toE164, toStoredPhone } from "@/lib/phone";
 import { HistoryExpired, type GmailFullMessage, type Mailbox } from "@/lib/sources/gmail-workspace";
 import { verifiedSender } from "@/lib/sources/mail-auth";
@@ -213,8 +214,19 @@ export function isAutoReply(h: Map<string, string>): boolean {
   if (auto && auto !== "no") return true;
   if (h.has("x-autoreply") || h.has("x-autorespond")) return true;
   const precedence = h.get("precedence")?.trim().toLowerCase();
+  // "list" from one of Spiral NY's own groups (support@ passing a lead's email on to info@) is still
+  // the lead writing, not a machine.
+  if (precedence === "list" && ownList(h.get("list-id"))) return false;
   if (precedence && ["bulk", "junk", "auto_reply", "list"].includes(precedence)) return true;
   return /^(automatic reply|auto(matic)?[- ]?reply|out of (the )?office|autoreply)\b/i.test(h.get("subject")?.trim() ?? "");
+}
+
+/** A List-Id naming a group on one of Spiral NY's own domains ("<support.spiralny.com>", as Google Groups writes it). */
+function ownList(listId: string | undefined): boolean {
+  const id = listId?.match(/<([^<>\s]+)>/)?.[1] ?? listId?.trim();
+  if (!id) return false;
+  const host = id.toLowerCase();
+  return OWN_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
 }
 
 export type ImportResult = { status: "ok" | "busy" | "started"; checked: number; stored: number; bounced: number };
@@ -452,11 +464,23 @@ async function importOne(deps: { db: Db; mailbox: Mailbox; mailAddress: string }
   // (support@, when it's a group info@ is in, for the signed documents), Gmail can keep both
   // copies. The conversation shows it once, and it counts as one reply.
   if (!outgoing && messageId) {
-    const [seen] = await db.query(
-      "select 1 from spiral.messages where person_id = $1 and channel = 'email' and direction = 'in' and rfc_message_id = $2 limit 1",
+    const [seen] = await db.query<{ id: string; is_auto_reply: boolean; created_at: Date | string }>(
+      `select id, is_auto_reply, created_at from spiral.messages
+        where person_id = $1 and channel = 'email' and direction = 'in' and rfc_message_id = $2
+        order by is_auto_reply, created_at limit 1`,
       [person.id, messageId],
     );
-    if (seen) return "skipped";
+    if (seen) {
+      // The copy kept first looked automatic (a list's headers) but this one is them writing: it's
+      // their reply after all, so it's unread and stops what stops on a reply.
+      if (seen.is_auto_reply && !isAutoReply(h)) {
+        await db.transaction(async (tx) => {
+          const [made] = await tx.query("update spiral.messages set is_auto_reply = false, read_at = null where id = $1 and is_auto_reply returning id", [seen.id]);
+          if (made) await emit(tx, { type: "message.received", personId: person!.id, data: { channel: "email", messageId: seen.id }, at: new Date(seen.created_at) });
+        });
+      }
+      return "skipped";
+    }
   }
 
   const full: GmailFullMessage = await mailbox.full(id);

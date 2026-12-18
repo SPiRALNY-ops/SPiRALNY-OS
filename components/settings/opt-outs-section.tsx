@@ -24,6 +24,12 @@ const CHANNEL: Record<OptChannel, { label: string; what: string }> = {
   call: { label: "Calls", what: "calls" },
 };
 const ORDER: OptChannel[] = ["email", "sms", "call"];
+/** Why someone was stopped, as a sentence (the ones Marcel and OpsLabs can lift without asking them first). */
+const WHY: Partial<Record<OptOut["reason"], string>> = {
+  bounced: "An email to them bounced.",
+  by_hand: "Someone on the team stopped them.",
+  imported: "They opted out in HighLevel.",
+};
 
 const shown = (o: Pick<OptOut, "channel" | "address">) => (o.channel === "email" ? o.address : formatE164(o.address));
 /** On New York's calendar, the same on the server and in any browser. */
@@ -95,7 +101,9 @@ export function OptOutsSection({ data, q, page, canRemove }: { data: { groups: O
 
       <Panel
         id="opt-outs-list"
-        title={q ? `${people(data.total)} matching “${q}”` : `${people(data.total)} on the list`}
+        title={
+          data.total === 0 ? (q ? `Nobody matches “${q}”` : "Nobody on the list yet") : q ? `${people(data.total)} matching “${q}”` : `${people(data.total)} on the list`
+        }
         description={data.total > OPT_OUTS_PAGE ? `${from + 1}–${Math.min(from + OPT_OUTS_PAGE, data.total)}, newest first.` : undefined}
         actions={
           <form action="/settings/opt-outs" className="relative w-72 max-w-full" role="search">
@@ -114,6 +122,15 @@ export function OptOutsSection({ data, q, page, canRemove }: { data: { groups: O
           </form>
         }
       >
+        {q && data.total === 0 && (
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-4 text-sm text-muted-foreground">
+            No name, email or number on the list matches it.
+            <Link href="/settings/opt-outs" className={pager}>
+              <X aria-hidden className="size-4" />
+              Clear the search
+            </Link>
+          </p>
+        )}
         {data.groups.length > 0 && (
           <ul className="divide-y">
             {data.groups.map((g) => (
@@ -159,8 +176,11 @@ function PersonRow({ group: g, canRemove }: { group: OptOutGroup; canRemove: boo
   // Said on their own here, so in sentence case ("Replied STOP, unsubscribed"); the labels are mid-sentence words elsewhere.
   const reasons = [...new Set(g.optOuts.map((o) => o.label))].map((r, i) => (i === 0 ? r.charAt(0).toUpperCase() + r.slice(1) : r));
   const opts = [...g.optOuts].sort((a, b) => ORDER.indexOf(a.channel) - ORDER.indexOf(b.channel));
+  const second = contact || (g.person ? "" : "Not a lead in Spiral OS");
   return (
-    <li className="group/row grid items-center gap-x-6 gap-y-1.5 px-5 py-2.5 text-sm sm:grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1.2fr)_minmax(0,14rem)_minmax(0,1fr)_7.5rem]">
+    // Columns from 1280 (below, the name column would be squeezed beside the sidebar and Settings' list). Each column
+    // stops growing at a readable width, so on an ultrawide the reason and date stay near the name.
+    <li className="group/row grid items-center gap-x-6 gap-y-1.5 px-5 py-2.5 text-sm sm:grid-cols-[minmax(0,1fr)_auto] xl:min-h-14 xl:grid-cols-[minmax(0,26rem)_minmax(0,15rem)_minmax(0,28rem)_7.5rem]">
       <div className="min-w-0">
         {g.person ? (
           <Link href={`/leads/${g.person.id}`} className="block truncate font-semibold underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
@@ -169,12 +189,13 @@ function PersonRow({ group: g, canRemove }: { group: OptOutGroup; canRemove: boo
         ) : (
           <span className="block truncate font-semibold">{name}</span>
         )}
-        <span className="block h-4 truncate text-xs leading-4 text-muted-foreground">
-          {/* Phones and laptops: the reason and date go here; from 1024 they have columns. */}
-          <span className="lg:hidden">
+        {/* Below 1280 the reason and date go here; from 1280 they have columns, and this line is their email or phone
+            (none: the name sits in the middle of the row, beside the chips). */}
+        <span className={cn("block h-4 truncate text-xs leading-4 text-muted-foreground", !second && "xl:hidden")}>
+          <span className="xl:hidden">
             {reasons.join(", ")}, {when(g.at)}
           </span>
-          <span className="max-lg:hidden">{contact || (g.person ? "" : "Not a lead in Spiral OS")}</span>
+          <span className="max-xl:hidden">{second}</span>
         </span>
       </div>
       <ul aria-label="Stopped" className="flex flex-wrap gap-1.5">
@@ -182,8 +203,10 @@ function PersonRow({ group: g, canRemove }: { group: OptOutGroup; canRemove: boo
           <ChannelChip key={o.channel + o.address} optOut={o} who={name} canRemove={canRemove} />
         ))}
       </ul>
-      <span className="hidden truncate text-muted-foreground lg:block">{reasons.join(", ")}</span>
-      <span className="hidden text-muted-foreground tabular lg:block">{when(g.at)}</span>
+      <span className="hidden truncate text-muted-foreground xl:block" title={reasons.join(", ")}>
+        {reasons.join(", ")}
+      </span>
+      <span className="hidden text-muted-foreground tabular xl:block">{when(g.at)}</span>
     </li>
   );
 }
@@ -226,7 +249,7 @@ function ChannelChip({ optOut: o, who, canRemove }: { optOut: OptOut; who: strin
           <p>
             {theirChoice
               ? `They ${o.label} themselves. Let ${who} get ${what} again only if they've asked to hear from Spiral NY.`
-              : `Let ${who} get ${what} again? They were stopped because ${o.label === "set by the team" ? "the team set it" : o.label}.`}
+              : `Let ${who} get ${what} again? ${WHY[o.reason] ?? `They were stopped: ${o.label}.`}`}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button

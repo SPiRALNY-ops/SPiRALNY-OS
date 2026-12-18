@@ -118,11 +118,15 @@ export function SettingRow({
   );
 }
 
-/** Under a Settings form: "Save changes" (it follows the page down while something isn't saved). */
+/**
+ * Under a Settings form, a direct child of the form (so it can follow the page down while something
+ * isn't saved): "Save changes", "Undo changes", and a line saying so. While it floats it lifts toasts
+ * above it (`data-change-bar`).
+ */
 export function SaveBar({ dirty, pending, onUndo }: { dirty: boolean; pending: boolean; onUndo?: () => void }) {
   // Under the content's left edge (where the panels start), whether one panel or two side by side.
   return (
-    <div className={cn("z-10 flex flex-wrap items-center gap-3", dirty && "sticky bottom-4")}>
+    <div data-change-bar={dirty ? "" : undefined} className={cn("z-10 flex flex-wrap items-center gap-3", dirty && "sticky bottom-4")}>
       <Button type="submit" disabled={pending || !dirty} className={cn(dirty && "shadow-md")}>
         {dirty ? "Save changes" : "Saved"}
       </Button>

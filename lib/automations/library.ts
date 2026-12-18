@@ -101,7 +101,7 @@ const NOT_INTERESTED = [
 
 /**
  * Each plan's documents: one PDF each, as Spiral NY sent them (uploaded in the automation's Details, Files).
- * `tag` is the welcome tag that means that plan, for someone tagged with no plan on file.
+ * `tag` is the welcome tag that means that plan (PLAN_TAGS below).
  */
 const AGENT_DOCUMENTS = [
   { id: "park", plan: "Park Your License", tag: "park license", file: "SPiRALNY Park Your License agreement and W-9", docs: ["Your Park Your License agreement", "Form W-9"] },
@@ -158,9 +158,18 @@ const DOCUMENT_EMAILS = {
 };
 
 /**
- * One round of the documents email, its words and files chosen by plan (Park Your License, Referral, else
- * the agreement for 100% and 90%), or by the welcome tag that started it ("park license", "referral agent"),
- * since someone tagged by hand may have no plan on file. Only the tag that started it counts, never an old one.
+ * The welcome tags that say which documents themselves, as HighLevel's welcome email follows the tag: "park
+ * license" and "referral agent" that plan's, "welcome new agent" (and "… no licence", the 90% and 100% plans
+ * HighLevel's Stripe Zap tags) the Independent Contractor Agreement. When one of them started it, the tag
+ * decides, whatever plan is on file (an old sign-up's plan may be out of date).
+ */
+const PLAN_TAGS = ["park license", "referral agent", "welcome new agent", "welcome new agent no licence"];
+
+/**
+ * One round of the documents email, its words and files chosen by what started it: a sign-up by its plan
+ * (Park Your License, Referral, else the agreement for 100% and 90%); a tag in PLAN_TAGS by that tag; any
+ * other way in ("successful licensing asociation") by the plan on file, else the agreement. Only the tag
+ * that started it counts, never an old one.
  */
 function documentsByPlan(round: keyof typeof DOCUMENT_EMAILS, maxLateMinutes: number) {
   const [park, referral, ica] = AGENT_DOCUMENTS;
@@ -172,7 +181,12 @@ function documentsByPlan(round: keyof typeof DOCUMENT_EMAILS, maxLateMinutes: nu
     attachments: [d.id],
     replyTo: DOCUMENTS_BACK_TO,
   });
-  const isPlan = (d: typeof park | typeof referral) => ({ any: [{ planIs: [d.plan] }, { contextIs: { key: "tag", equals: d.tag } }] });
+  const isPlan = (d: typeof park | typeof referral) => ({
+    any: [
+      { contextIs: { key: "tag", equals: d.tag } },
+      { all: [{ planIs: [d.plan] }, { not: { contextIs: { key: "tag", equals: PLAN_TAGS.filter((t) => t !== d.tag) } } }] },
+    ],
+  });
   return {
     id: `${round}_by_plan`,
     type: "if" as const,

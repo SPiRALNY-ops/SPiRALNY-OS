@@ -90,6 +90,8 @@ const CHECK_STALE_MS = 30 * 60_000;
 const moment = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
+/** A sending mode in the words Settings → Sending uses: Off, Test mode, On. */
+const modeWords = (mode: string) => (mode === "live" ? "On" : mode === "allowlist" ? "in Test mode" : "Off");
 
 export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Promise<Stage[]> {
   const [facts] = await db.query<{
@@ -175,7 +177,7 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
           "Automations in Test for about a week",
           "Compare below what HighLevel sent with what Spiral OS would have.",
           facts.testing + facts.live > 0 && (testingDays >= 7 || facts.live > 0),
-          facts.testing ? `${facts.testing} in Test since ${day(new Date(facts.testing_since!).toISOString())} (${testingDays} ${testingDays === 1 ? "day" : "days"}).` : facts.live ? `${facts.live} on.` : "None in Test yet.",
+          facts.testing ? `${facts.testing} in Test since ${day(new Date(facts.testing_since!).toISOString())} (${testingDays} ${testingDays === 1 ? "day" : "days"}).` : facts.live ? `${facts.live === 1 ? "1 automation" : `${facts.live} automations`} On.` : "None in Test yet.",
         ),
         auto(
           "changes",
@@ -193,11 +195,17 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
       ],
     },
     {
-      title: "Switching over",
-      intro: "In this order. Email goes live the moment HighLevel's email workflows are paused, so nobody gets two of anything.",
+      title: "Turning Spiral OS on",
+      intro: "In this order. Email is switched On the moment HighLevel's email workflows are paused, so nobody gets two of anything.",
       items: [
         tick("hl_email_paused", "HighLevel's email workflows paused", "In HighLevel, by whoever runs it (OpsLabs only reads HighLevel)."),
-        auto("email_live", "Spiral OS email switched to live", "Settings, Sending; then the automations that were in Test switched On.", s.modes.email === "live" && facts.live > 0, `Email is ${s.modes.email}; ${facts.live} ${facts.live === 1 ? "automation" : "automations"} on.`),
+        auto(
+          "email_live",
+          "Spiral OS email switched On",
+          "Settings, Sending; then the automations that were in Test switched On.",
+          s.modes.email === "live" && facts.live > 0,
+          `Email is ${modeWords(s.modes.email)}, and ${facts.live === 0 ? "no automations are" : facts.live === 1 ? "1 automation is" : `${facts.live} automations are`} On.`,
+        ),
         auto("contact_form", "The website's contact form is Spiral OS's", "The embed code from Settings, Forms, on spiralny.com/contact/.", facts.contact_entries > 0, `${facts.contact_entries} sent through Spiral OS in the last 30 days.`),
         auto("welcome_links", "Welcome links come from Spiral OS", "With the welcome email automation On, each agent gets their own single-use link.", facts.welcome_on, null),
         tick(
@@ -214,15 +222,15 @@ export async function cutoverStages(db: Tx, s: Signals, state: CutoverState): Pr
           "The texts and calls webhooks are set on each number before it's ported.",
         ),
         tick("tollfree_filed", "Toll-free verification filed for the 855 and 888 numbers", "Once they're in Twilio."),
-        tick("a2p_approved", "Texting registration (A2P) approved", "Then Settings, Sending: texts to live."),
-        auto("sms_live", "Spiral OS texts switched to live", "Only after the registration is approved.", s.modes.sms === "live", `Texts are ${s.modes.sms}.`),
+        tick("a2p_approved", "Texting registration (A2P) approved", "Then Settings, Sending: texts switched On."),
+        auto("sms_live", "Spiral OS texts switched On", "Only after the registration is approved.", s.modes.sms === "live", `Texts are ${modeWords(s.modes.sms)}.`),
       ],
     },
     {
-      title: "Before cancelling HighLevel",
-      intro: "HighLevel deletes its numbers 14 days after it's cancelled, so they must have moved first.",
+      title: "Before canceling HighLevel",
+      intro: "HighLevel deletes its numbers 14 days after it's canceled, so they must have moved first.",
       items: [
-        tick("final_import", "A last “Read everything again” from HighLevel", "Settings, Moving off HighLevel: brings across anything still missing."),
+        tick("final_import", "A last “Read everything again” from HighLevel", "Settings, Bringing leads over: brings across anything still missing."),
         tick("archive_saved", "The archive of every HighLevel contact saved", "The CSV download in Settings, kept by Spiral NY."),
         tick(
           "mail_domains",

@@ -37,7 +37,7 @@ export function SignupsByMonth({ leads }: { leads: Leads }) {
           ? `About ${formatFull(Math.round(avg))} agents a month over the ${plural(full.length, "complete month", "complete months")} on record.`
           : "Agents who joined each month, by the plan they chose."
       }
-      footer={`From the SIGNED! tab (it starts ${first ? first.label : "recently"}) and completed sign-up forms, each agent once. Months marked "so far" aren't over.`}
+      footer={`From the SIGNED! tab and completed sign-up forms (the first on record is in ${first ? first.label : "a recent month"}), each agent once.`}
       months={leads.signupMonths}
       series={series}
       noun="agents"

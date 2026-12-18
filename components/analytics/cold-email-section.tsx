@@ -196,7 +196,15 @@ export function EmailSteps({ cold }: { cold: Cold }) {
       footer="Reply rate here is replies per email sent at that step. Where a campaign tests versions of an email (A/B), they are counted together."
     >
       {steps.length === 0 ? (
-        <p className="py-4 text-sm text-muted-foreground">No emails sent in this period.</p>
+        // Instantly's per-email totals are stored per period at each sync; until the next one (or after a
+        // failed one) there are none for this period, which isn't the same as no emails (see Campaigns).
+        <p className="py-4 text-sm text-muted-foreground">
+          {cold.funnel.length === 0
+            ? "Instantly's totals for each email in this period arrive with the next sync."
+            : (cold.funnel.find((f) => f.key === "sent")?.value ?? 0) === 0
+              ? "No emails sent in this period."
+              : "Instantly didn't report each email separately for this period."}
+        </p>
       ) : (
         <>
         <ul aria-label="Replies for each email" className="divide-y sm:hidden">

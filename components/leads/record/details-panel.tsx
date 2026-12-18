@@ -178,12 +178,15 @@ export function Row({ label, children, action, edit }: { label: string; children
 }
 
 /**
- * A long address (or a name that is one) breaks before the "@" or after a dot, dash or underscore
- * rather than mid-word; only a part longer than the whole line is cut where it must be.
+ * A long address (or a name that is one) breaks before the "@", or after a dot, dash or underscore
+ * before it, rather than mid-word; the domain stays whole ("@gmail.com", never "@gmail." / "com").
+ * Only a part longer than the whole line is cut where it must be.
  */
 function atBreak(v: string): React.ReactNode {
   if (!/[@._-]/.test(v)) return v;
-  const parts = v.split(/(?=@)|(?<=[._-])/);
+  const at = v.indexOf("@");
+  const local = at < 0 ? v : v.slice(0, at);
+  const parts = [...local.split(/(?<=[._-])/), ...(at < 0 ? [] : [v.slice(at)])].filter(Boolean);
   return (
     <span className="[overflow-wrap:anywhere]">
       {parts.map((p, i) => (

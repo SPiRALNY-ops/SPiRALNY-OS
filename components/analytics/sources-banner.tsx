@@ -1,15 +1,40 @@
 import { CircleCheck, Clock } from "lucide-react";
+import { shortDate, todayIn } from "@/lib/analytics/range";
 import type { SourceStatus } from "@/lib/analytics/types";
-import { relativeTime } from "@/lib/format";
+import { listOf } from "@/lib/format";
+import { clockLabel } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { SampleBadge } from "./chart-parts";
 import { InfoTip } from "./info-tip";
 
 /**
- * Says plainly which numbers are real and which are samples. With everything
- * waiting it explains at length; once sources are live it shrinks to one line.
+ * When a sync finished, in words that stay true for the whole day the page is cached for (the
+ * render is keyed by New York's day): "today at 6:04 AM", "yesterday at 6:04 AM", else "Nov 28".
  */
-export function SourcesBanner({ sources }: { sources: SourceStatus[] }) {
+function when(iso: string, today: string, timeZone: string): string {
+  const at = new Date(iso);
+  const day = todayIn(timeZone, at);
+  if (day === today) return `today at ${clockLabel(at, timeZone)}`;
+  const yesterday = new Date(`${today}T12:00:00Z`);
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  if (day === yesterday.toISOString().slice(0, 10)) return `yesterday at ${clockLabel(at, timeZone)}`;
+  return shortDate(day);
+}
+
+/** "Search Console last updated Nov 25", or "Search Console Nov 25, Instantly Nov 26" when the days differ. */
+function behindLine(stale: SourceStatus[], timeZone: string): string {
+  const day = (s: SourceStatus) => shortDate(todayIn(timeZone, new Date(s.lastSuccessAt!)));
+  const days = new Set(stale.map(day));
+  if (days.size === 1) return `${listOf(stale.map((s) => s.label))} last updated ${day(stale[0])}.`;
+  return `Last updated: ${stale.map((s) => `${s.label} ${day(s)}`).join(", ")}.`;
+}
+
+/**
+ * Says plainly which numbers are real and which are samples. With everything
+ * waiting it explains at length; once sources are live it shrinks to one line,
+ * and says when the data was last updated if a source hasn't synced for a while.
+ */
+export function SourcesBanner({ sources, today, timeZone }: { sources: SourceStatus[]; today: string; timeZone: string }) {
   const live = sources.filter((s) => s.origin === "real");
   const latest = live.map((s) => s.lastSuccessAt).filter((d): d is string => Boolean(d)).sort().at(-1);
 
@@ -38,15 +63,30 @@ export function SourcesBanner({ sources }: { sources: SourceStatus[] }) {
   }
 
   const allLive = live.length === sources.length;
+  const stale = live.filter((s) => s.stale);
+  const allStale = stale.length === live.length;
+  const syncDays = [...new Set(live.map((s) => todayIn(timeZone, new Date(s.lastSuccessAt!))))].sort();
+  const count = allLive ? `all ${sources.length} sources` : `${live.length} of ${sources.length} sources`;
   return (
     <section aria-label="Data sources" className="flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-xl border bg-card px-4 py-3 shadow-xs">
       <p className="flex items-start gap-2 text-sm">
-        {allLive && <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-good md:hidden" />}
+        {allLive && !stale.length && <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-good md:hidden" />}
         <span>
-          <span className="font-semibold">
-            {allLive ? `Live data from all ${sources.length} sources` : `Live data from ${live.length} of ${sources.length} sources`}
-          </span>
-          {latest && <span className="text-muted-foreground">, updated {relativeTime(latest)}</span>}
+          {allStale ? (
+            // Every source is behind: say when the numbers are from, not that they're live.
+            <>
+              <span className="font-semibold">Data from {count}</span>
+              <span className="text-muted-foreground">
+                , last updated {syncDays.length > 1 ? `between ${shortDate(syncDays[0])} and ${shortDate(syncDays.at(-1)!)}` : latest && when(latest, today, timeZone)}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="font-semibold">Live data from {count}</span>
+              {latest && <span className="text-muted-foreground">, updated {when(latest, today, timeZone)}</span>}
+              {stale.length > 0 && <span className="text-muted-foreground">. {behindLine(stale, timeZone)}</span>}
+            </>
+          )}
         </span>
       </p>
       {/* With everything live the chips only repeat the sentence, so phones skip them. */}
@@ -61,14 +101,17 @@ export function SourcesBanner({ sources }: { sources: SourceStatus[] }) {
                 real ? "bg-card" : "border-dashed border-brand/60 bg-brand-soft",
               )}
             >
-              {real ? (
+              {real && !s.stale ? (
                 <CircleCheck aria-hidden className="size-3.5 text-good" />
               ) : (
                 <Clock aria-hidden className="size-3.5 text-muted-foreground" />
               )}
               <span className="font-medium">{s.label}</span>
-              {real ? (
-                <span className="sr-only">: live</span>
+              {/* A behind source says when it last synced, unless the sentence already gave the one day for all. */}
+              {real && s.stale && s.lastSuccessAt && !(allStale && syncDays.length === 1) ? (
+                <span className="text-muted-foreground">{shortDate(todayIn(timeZone, new Date(s.lastSuccessAt)))}</span>
+              ) : real ? (
+                <span className="sr-only">{s.stale ? ": behind" : ": live"}</span>
               ) : (
                 <>
                   <span className="text-muted-foreground">sample</span>

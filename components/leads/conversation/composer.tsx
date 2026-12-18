@@ -229,7 +229,7 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
         e.preventDefault();
         trySend();
       }}
-      className="flex flex-col gap-2"
+      className="@container flex flex-col gap-2"
     >
       {blocked ? (
         <p role="status" className="rounded-lg bg-muted px-3 py-2 text-sm">
@@ -372,7 +372,9 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
         </div>
       ) : (
         // One row: how it goes and to whom on the left; the tools and Send on the right. "To …" gives
-        // way first (it takes no room when the row decides where to wrap), so the row stays one.
+        // way first (it takes no room when the row decides where to wrap, and goes when the box is too
+        // narrow to show more than a letter or two of it), then Text/Email keep only their icons, so the
+        // row stays one beside a wide sidebar at 1024–1279.
         <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1.5", !inUse && !blocked && "max-sm:hidden")}>
           <Segmented
             label="Send as"
@@ -386,14 +388,14 @@ export function Composer({ info, defaultChannel }: { info: ComposerInfo; default
                 label: (
                   <>
                     <Icon aria-hidden className="size-3.5" />
-                    {NOUN[c].label}
+                    <span className="sm:@max-[22rem]:sr-only">{NOUN[c].label}</span>
                   </>
                 ),
               };
             })}
           />
           {/* On a phone the address is in About: Text/Email, the tools and Send keep one row. */}
-          {ch.address && !blocked && <p className="max-w-60 min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground max-sm:hidden">To {ch.address}</p>}
+          {ch.address && !blocked && <p className="max-w-60 min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground max-sm:hidden @max-[28rem]:hidden">To {ch.address}</p>}
           {!blocked && (
             <div className="ml-auto flex items-center gap-1 max-sm:gap-0.5">
               <Popover>

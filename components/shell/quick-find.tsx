@@ -49,18 +49,29 @@ export function QuickFind() {
   const [searching, startSearch] = useTransition();
   const asked = useRef("");
   const listId = useId();
+  // What had the focus when Find opened (it has no trigger of its own to hand the focus back to).
+  const opener = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    const show = () => setOpen(true);
+    const remember = () => {
+      const now = document.activeElement;
+      if (now instanceof HTMLElement && !now.closest("[data-quick-find]")) opener.current = now;
+    };
+    const show = () => {
+      remember();
+      setOpen(true);
+    };
     const key = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       const typing = !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        remember();
         setOpen((v) => !v);
       } else if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey && !document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) {
         // Not over an open dialog or menu: "/" there belongs to it (or to nothing).
         e.preventDefault();
+        remember();
         setOpen(true);
       }
     };
@@ -132,7 +143,19 @@ export function QuickFind() {
         }
       }}
     >
-      <DialogContent showCloseButton={false} className="top-[15vh] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl">
+      <DialogContent
+        showCloseButton={false}
+        className="top-[15vh] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl"
+        data-quick-find
+        // The focus goes back where it was; when that's gone (Find opened from the phone menu, which
+        // closed as Find opened), to the page rather than to nothing.
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          const back = opener.current?.isConnected ? opener.current : document.getElementById("page");
+          opener.current = null;
+          back?.focus();
+        }}
+      >
         <DialogTitle className="sr-only">Find a lead or a page</DialogTitle>
         <DialogDescription className="sr-only">Type a name, email or phone, or a page. Arrow keys choose, Enter opens.</DialogDescription>
         <div className="flex items-center gap-2 border-b px-3">
@@ -166,6 +189,8 @@ export function QuickFind() {
             aria-autocomplete="list"
             aria-label="Find a lead or a page"
             placeholder="Name, email, phone or a page…"
+            autoComplete="off"
+            spellCheck={false}
             className="h-12 min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted-foreground"
           />
           {searching && <span className="text-xs text-muted-foreground">Looking…</span>}

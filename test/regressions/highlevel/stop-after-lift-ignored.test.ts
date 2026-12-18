@@ -32,12 +32,14 @@ it("a STOP texted to HighLevel after Marcel lifted the imported opt-out stops te
   expect(await setOptOut(db, OWNER, { id, channel: "sms", optedOut: false, theyAsked: true })).toEqual({ ok: true });
 
   // A few days later she texts STOP to HighLevel's number (it hasn't moved to Twilio yet). HighLevel's
-  // DND for SMS stays "active", as it always was there.
-  const later = new Date(NOW.getTime() + 60_000).toISOString();
+  // DND for SMS stays "active", as it always was there. The lift is stamped by the database's own
+  // clock, so the STOP is a minute after the real time, not after NOW (on a slow run that minute
+  // could already be over, and the STOP would rightly count as older than the lift).
+  const later = new Date(Math.max(NOW.getTime(), Date.now()) + 60_000).toISOString();
   w.messages.push(msg("m-amy-stop", "amy", { direction: "inbound", body: "STOP", dateAdded: later }));
   w.contacts[0].dateUpdated = later;
   w.contacts[0].dndSettings = { SMS: { status: "active", message: "Updated by 'STOP' keyword", code: "stop" } };
-  s.deps.now = () => new Date(NOW.getTime() + 20 * 60_000);
+  s.deps.now = () => new Date(Date.parse(later) + 19 * 60_000);
   await startRun(db, "changes", null);
   await s.runToEnd();
 

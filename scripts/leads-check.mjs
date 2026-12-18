@@ -572,7 +572,7 @@ try {
     check("its rules say who comes across and that passwords are never copied", rules.includes("Who comes across") && rules.includes("passwords, which are never copied") && !/password:/i.test(rules));
     const running = /Step \d+ of \d+|Paused/.test(section);
     if (!running && /brought over on/.test(section)) {
-      check("it says when people were brought over, and that it keeps checking", section.includes("Keeping up until HighLevel is cancelled"));
+      check("it says when people were brought over, and that it keeps checking", section.includes("Keeping up until HighLevel is canceled"));
       check("the archive download is there", await p.eval(`!!document.querySelector('a[href="/api/leads/highlevel-archive"]')`));
     }
     await open("/leads?view=list&from=highlevel");
@@ -673,14 +673,14 @@ try {
     await click("[role=tab]", "Who's been through it");
     const item = find("li", autoName);
     check("the automation's page lists the test lead, in progress", await p.waitFor(`(${item})?.innerText.includes("In progress") && (${item})?.innerText.includes("Test")`, 5000));
-    await p.eval(`(${item})?.querySelector("summary")?.click()`);
+    await p.eval(`(${item})?.querySelector('button[aria-label^="Show each step"]')?.click()`);
     check("its steps say what it would have sent", await p.eval(`(${item})?.innerText.includes("Would email “Keep More of What You Earn")`));
     check("and the row says what it did last", await p.eval(`(${item})?.innerText.includes("Last: Would email “Keep More of What You Earn")`));
     // The groups, counted over everyone: one loads from the server when it's chosen.
     const chip = `[role="group"][aria-label="Show who"] button`;
     if (await p.eval(`document.querySelectorAll('${chip}').length`)) {
       await click(chip, "In progress");
-      const rows = `[...document.querySelectorAll('[role="tabpanel"] ul > li.rounded-xl')]`;
+      const rows = `[...document.querySelectorAll('[role="tabpanel"] ul[data-runs] > li')]`;
       check(
         "choosing “In progress” shows only those in it now, the test lead among them",
         await p.waitFor(`${rows}.length > 0 && ${rows}.every((li) => li.innerText.includes("In progress")) && ${rows}.some((li) => li.innerText.includes(${JSON.stringify(autoName)}))`, 10000),
@@ -924,7 +924,7 @@ try {
     await click("button", "Remove this way it starts");
     check("and removed", await p.waitFor(`!document.querySelector("#also-0-event") && ![...document.querySelectorAll("main button[aria-pressed]")].some((b) => b.innerText.includes("or when"))`, 5000));
     await click("button", "Add a step at the end of this path");
-    await click('[role="menuitem"]', "Wait");
+    await click('[role="menuitem"]', "Wait a while");
     check("+ adds a step there and opens it", await p.waitFor(`document.querySelector("#panel-kind")?.innerText === "Wait"`, 5000));
     await type('input[id^="amount-wait"]', "2");
     await click("main ol > li:last-child button", "Add a step at the end of this path");
@@ -1047,7 +1047,7 @@ try {
     await click('[role="group"] button', "Yes, mark it");
     check(
       "Yes tags them, and the run says it's ending",
-      await p.waitFor(`(document.querySelector('${runPanel}')?.innerText ?? "").includes("They have “UI check done”: it ends within a minute") && document.body.textContent.includes("tagged them “UI check done”")`, 10000),
+      await p.waitFor(`(document.querySelector('${runPanel}')?.innerText ?? "").includes("They have “UI check done”, so this test is ending for them.") && document.body.textContent.includes("tagged them “UI check done”")`, 10000),
     );
     await devTick();
     await open(`/leads/${builderLead}`);
@@ -1074,7 +1074,7 @@ try {
     await open("/settings/cutover");
     check(
       "the checklist shows how far along it is, in four stages",
-      await p.eval(`/\\d+ of \\d+ steps done/.test(document.querySelector("main").innerText) && ["Everything connected", "Side by side", "Switching over", "Before cancelling HighLevel"].every((t) => document.querySelector("main").innerText.includes(t))`),
+      await p.eval(`/\\d+ of \\d+ steps done/.test(document.querySelector("main").innerText) && ["Everything connected", "Side by side", "Turning Spiral OS on", "Before canceling HighLevel"].every((t) => document.querySelector("main").innerText.includes(t))`),
     );
     const box = `document.querySelector('input[aria-label="Zaps repointed to Spiral OS: done"]')`;
     const was = await p.eval(`${box}?.checked`);

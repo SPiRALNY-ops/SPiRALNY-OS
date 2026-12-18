@@ -36,6 +36,19 @@ function when(iso: string | null, timeZone: string, startedAt: number): string {
 }
 
 /**
+ * A wait with the moment it ends, saying "until" once: "Wait 15 minutes, until today, 4:52 PM"; a wait
+ * to a time of day takes the day in place of its clock ("Wait 3 days, until 10 AM" → "Wait 3 days, until
+ * Mon, Dec 21, 10:00 AM"); a meeting's wait keeps its words, the moment after them in brackets.
+ */
+function waitWords(text: string, at: string): string {
+  if (!at) return text;
+  const moment = at.replace(/^(Today|Tomorrow|Now)\b/, (w) => w.toLowerCase());
+  const clock = /^(.*\buntil) \d{1,2}(?::\d{2})? [AP]M$/.exec(text);
+  if (clock) return `${clock[1]} ${moment}`;
+  return /\buntil\b/.test(text) ? `${text} (${moment})` : `${text}, until ${moment}`;
+}
+
+/**
  * Try it on a lead: what the automation as it is on screen (saved or not) would do for one lead,
  * starting now, with their own details in the words. Sends nothing, changes nothing.
  */
@@ -175,7 +188,7 @@ export function TryIt({ automationKey, definition, timeZone }: { automationKey: 
               // column, where it would read as if the wait happened then.
               const at = when(s.at, timeZone, result.at);
               const stamp = s.kind === "wait" ? "" : at;
-              const text = s.kind === "wait" ? `${s.text}, until ${at.replace(/^(Today|Tomorrow|Now)\b/, (w) => w.toLowerCase())}` : s.text;
+              const text = s.kind === "wait" ? waitWords(s.text, at) : s.text;
               return (
                 <li key={i} className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3 pb-4 sm:grid-cols-[9rem_1.75rem_minmax(0,1fr)]">
                   <span className="hidden pt-1 text-right text-xs font-semibold text-muted-foreground sm:block">{stamp}</span>

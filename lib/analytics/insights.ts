@@ -39,11 +39,14 @@ export const THRESHOLDS = {
 
 const SEVERITY_ORDER: Severity[] = ["fix", "watch", "opportunity", "good"];
 
+/** "Nov 20" (a New York calendar day). */
+const dayWords = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
 /** "in the last 28 days", or "since Nov 20" when Google Analytics started recording inside the period. */
 export function websiteWhen(view: AnalyticsView): string {
   const since = view.coverage.ga4;
   if (since && since > view.range.start) {
-    return `since ${new Date(`${since}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`;
+    return `since ${dayWords(since)}`;
   }
   return `in the last ${view.range.label.replace(/^Last /, "").toLowerCase()}`;
 }
@@ -75,7 +78,9 @@ export function findings(view: AnalyticsView, long: LongView): Finding[] {
         area: "leads",
         severity: "good",
         title: `Sign-ups are up: ${formatFull(s.value)}, from ${formatFull(s.previous)}`,
-        detail: `The last ${period} against the ${period} before.`,
+        detail: s.through
+          ? `The last ${period} through ${dayWords(s.through)}, the last day on record, against the same days of the ${period} before.`
+          : `The last ${period} against the ${period} before.`,
         href: "/analytics/leads",
       });
     }
@@ -153,7 +158,9 @@ export function findings(view: AnalyticsView, long: LongView): Finding[] {
         area: "search",
         severity: change > 0 ? "good" : "watch",
         title: `Google clicks ${change > 0 ? "rose" : "fell"} ${pct(Math.abs(change))}`,
-        detail: `${formatFull(g.value)} in the last ${period}, against ${formatFull(g.previous)} the ${period} before.`,
+        detail: g.through
+          ? `${formatFull(g.value)} through ${dayWords(g.through)} (Search Console reports a few days late), against ${formatFull(g.previous)} on the same days of the ${period} before.`
+          : `${formatFull(g.value)} in the last ${period}, against ${formatFull(g.previous)} the ${period} before.`,
         href: "/analytics/search",
       });
     }

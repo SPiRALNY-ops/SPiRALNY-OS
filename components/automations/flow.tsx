@@ -43,7 +43,8 @@ export function Flow({
   // long line each); only an if/otherwise, whose two paths sit side by side, takes the wider room.
   const branches = d.steps.some((s) => s.type === "if");
   return (
-    <div className={cn("mx-auto flex w-full flex-col items-stretch", branches ? "max-w-3xl 2xl:max-w-4xl 3xl:max-w-5xl" : "max-w-[44rem]")}>
+    // The flow is the container its paths measure: they sit side by side only when each gets room to read.
+    <div className={cn("@container/flow mx-auto flex w-full flex-col items-stretch", branches ? "max-w-3xl 2xl:max-w-4xl 3xl:max-w-5xl" : "max-w-[44rem]")}>
       <button
         type="button"
         onClick={() => onSelect("trigger")}
@@ -103,7 +104,8 @@ function List({
             <StepCard step={s} selected={selected === s.id} problem={problems.get(s.id)} onSelect={onSelect} />
           )}
           {s.type === "if" && chainOf(s).length === 1 && (
-            <div className={cn("mt-2 grid items-start gap-3", depth < 1 ? "lg:grid-cols-2" : "")}>
+            // Yes and Otherwise side by side once each can be about 17rem wide; under that, one above the other.
+            <div className={cn("mt-2 grid items-start gap-3", depth < 1 && "@xl/flow:grid-cols-2")}>
               {(["then", "else"] as const).map((side) => (
                 <section key={side} aria-label={side === "then" ? "When yes" : "Otherwise"} className="rounded-2xl border border-dashed p-2.5">
                   <p className="px-1 text-xs font-semibold text-muted-foreground">{side === "then" ? "Yes" : "Otherwise"}</p>
@@ -144,9 +146,34 @@ function chainOf(s: IfStep): IfStep[] {
 }
 
 /**
- * Checks in a row ("if… otherwise if… otherwise"): each check's card above its "yes" path, side by
- * side, then the last otherwise. The first check that fits wins, as it reads left to right. The
- * steps are the same nested if/otherwise underneath; only the drawing is flatter.
+ * The name a check's card wears in a row of checks ("Check 2"), for the panel to call it the same; null
+ * for any other step, and for an if/otherwise on its own (its card says "If / otherwise").
+ */
+export function checkLabel(steps: Step[], id: string): string | null {
+  for (const s of steps) {
+    if (s.type !== "if") continue;
+    const chain = chainOf(s);
+    if (chain.length > 1) {
+      const n = chain.findIndex((c) => c.id === id);
+      if (n >= 0) return `Check ${n + 1}`;
+    }
+    for (const c of chain) {
+      const found = checkLabel(c.then ?? [], id);
+      if (found) return found;
+    }
+    // A lone if's otherwise, or the last otherwise of a row of checks.
+    const found = checkLabel(chain[chain.length - 1].else ?? [], id);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * Checks in a row ("if… otherwise if… otherwise"): each check's card above its "yes" path, then the last
+ * otherwise. The first check that fits wins, as it reads (left to right, or top to bottom). Side by side
+ * only where each path gets about 18rem (two checks and an otherwise, in a flow of 56rem: an ultrawide's;
+ * more checks always stack); narrower, a check's words would break letter by letter, so the checks stack,
+ * first to last. The steps are the same nested if/otherwise underneath; only the drawing is flatter.
  */
 function Branches({
   chain,
@@ -170,10 +197,7 @@ function Branches({
   return (
     <section aria-label={`${chain.length} checks, the first that fits`} className="flex flex-col gap-2">
       <p className="text-xs font-semibold text-muted-foreground">Checks in order: the first that fits takes its path</p>
-      <div
-        className={cn("grid items-start gap-3", depth < 1 && "lg:grid-cols-[repeat(var(--cols),minmax(0,1fr))]")}
-        style={{ "--cols": columns } as React.CSSProperties}
-      >
+      <div className={cn("grid items-start gap-3", depth < 1 && columns === 3 && "@4xl/flow:grid-cols-3")}>
         {chain.map((c, n) => (
           <section key={c.id} aria-label={`Check ${n + 1}`} className="flex flex-col gap-2 rounded-2xl border border-dashed p-2.5">
             <StepCard step={c} label={`Check ${n + 1}`} selected={selected === c.id} problem={problems.get(c.id)} onSelect={onSelect} />
@@ -230,17 +254,18 @@ const StepCard = memo(function StepCard({ step: s, label, selected, problem, onS
 
 function AddStep({ label, meeting, onPick }: { label: string; meeting: boolean; onPick: (t: Step["type"]) => void }) {
   return (
-    // The "+" shows when the pointer is over the gap between two steps (or it has focus); always on touch screens.
-    <div className="group/add relative flex flex-col items-center py-1 before:absolute before:inset-y-0 before:left-1/2 before:w-px before:bg-border before:content-['']">
+    // The "+" is quiet (a hairline ring, the muted ink: 5.7:1, never faded with opacity) and turns to ink
+    // when the pointer is over it, it has focus or its menu is open.
+    <div className="relative flex flex-col items-center py-1 before:absolute before:inset-y-0 before:left-1/2 before:w-px before:bg-border before:content-['']">
       <span aria-hidden className="h-3" />
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
             aria-label={label}
-            className="relative inline-flex size-7 items-center justify-center rounded-full border bg-card text-muted-foreground transition-[color,border-color,opacity] hover:border-foreground hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:border-foreground data-[state=open]:text-foreground data-[state=open]:opacity-100 [@media(hover:hover)]:opacity-60 [@media(hover:hover)]:group-hover/add:opacity-100"
+            className="relative inline-flex size-7 items-center justify-center rounded-full border bg-card text-muted-foreground transition-colors hover:border-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:border-foreground data-[state=open]:text-foreground"
           >
-            <Plus aria-hidden className="size-4" />
+            <Plus aria-hidden className="size-3.5" />
           </button>
         </DropdownMenuTrigger>
         {/* Two columns (Send and Wait; Decide and Change), so all ten fit above a laptop's fold. */}

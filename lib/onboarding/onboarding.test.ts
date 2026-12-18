@@ -451,6 +451,20 @@ describe("set-ups", () => {
     expect(r).toEqual({ ok: false, reason: "unknown_person" });
   });
 
+  it("finished lately: each shows when it ended (declined too), newest end first", async () => {
+    const early = await sendWelcome();
+    const late = await sendWelcome(); // sent after the first, but declined before it
+    await declineOnboarding(db, late.onboardingId, ME);
+    await db.query("update spiral.onboardings set declined_at = now() - interval '2 hours' where id = $1", [late.onboardingId]);
+    await declineOnboarding(db, early.onboardingId, ME);
+    const finished = (await listOnboardings(db)).filter((o) => o.status === "declined");
+    expect(finished.map((o) => o.id)).toEqual([early.onboardingId, late.onboardingId]);
+    const [declinedAt] = await db.query<{ declined_at: Date | string }>("select declined_at from spiral.onboardings where id = $1", [late.onboardingId]);
+    // The time shown is the decline, not the form's: it reads in the same order as the list.
+    expect(finished[1].finishedAt).toBe(new Date(declinedAt.declined_at).toISOString());
+    expect(finished[1].finishedAt! < finished[1].createdAt).toBe(true);
+  });
+
   it("declining deletes the hash; hashes waiting over 30 days are forgotten", async () => {
     const a = await sendWelcome();
     expect(await declineOnboarding(db, a.onboardingId, ME)).toEqual({ ok: true, made: [] });

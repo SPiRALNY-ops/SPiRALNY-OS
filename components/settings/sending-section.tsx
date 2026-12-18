@@ -13,6 +13,7 @@ import { formatE164 } from "@/lib/phone";
 import type { Ceiling, MessagingSettings } from "@/lib/messaging/settings";
 import { MODE_RANK, type Channel, type SendMode } from "@/lib/messaging/types";
 import { Segmented } from "@/components/ui/segmented";
+import { LeaveDialog, useUnsavedChanges } from "@/components/shell/unsaved-changes";
 import { cn } from "@/lib/utils";
 import { Panel, PANELS, ROW, SaveBar, Section, SettingRow } from "./section";
 
@@ -48,20 +49,37 @@ export function SendingSection({
   const [quietEnd, setQuietEnd] = useState(settings.quietHours.end);
   const [cap, setCap] = useState(String(settings.emailDailyCap));
   const [address, setAddress] = useState(settings.companyAddress);
-  const [tests, setTests] = useState(settings.testAddresses.map((a) => (a.startsWith("+") ? formatE164(a) : a)).join("\n"));
+  const savedTests = settings.testAddresses.map((a) => (a.startsWith("+") ? formatE164(a) : a)).join("\n");
+  const [tests, setTests] = useState(savedTests);
   const { pending, run } = useLeadAction();
   // The Off/Test/On switches and Pause save at once on their own; the rest waits for "Save changes".
-  const saved = JSON.stringify([
-    settings.quietHours.start,
-    settings.quietHours.end,
-    String(settings.emailDailyCap),
-    settings.companyAddress,
-    settings.testAddresses.map((a) => (a.startsWith("+") ? formatE164(a) : a)).join("\n"),
-  ]);
-  const dirty = JSON.stringify([quietStart, quietEnd, cap, address, tests]) !== saved;
+  const saved = JSON.stringify([settings.quietHours.start, settings.quietHours.end, String(settings.emailDailyCap), settings.companyAddress, savedTests]);
+  const now = JSON.stringify([quietStart, quietEnd, cap, address, tests]);
+  // What was just saved counts as saved until the page's fresh settings arrive (so nothing asks in between).
+  const [justSaved, setJustSaved] = useState<{ value: string; over: string } | null>(null);
+  const dirty = now !== saved && !(justSaved?.value === now && justSaved.over === saved);
   const paused = settings.paused;
+  const undo = () => {
+    setQuietStart(settings.quietHours.start);
+    setQuietEnd(settings.quietHours.end);
+    setCap(String(settings.emailDailyCap));
+    setAddress(settings.companyAddress);
+    setTests(savedTests);
+  };
+  // Once the page's fresh copy arrives after a save, the form takes it (the server may tidy what was typed: a
+  // number written out, spaces trimmed), so a tidied value never reads as a change.
+  const [seen, setSeen] = useState(saved);
+  if (seen !== saved) {
+    setSeen(saved);
+    if (justSaved?.value === now) {
+      undo();
+      setJustSaved(null);
+    }
+  }
+  // Leaving with changes not saved asks first (components/shell/unsaved-changes.tsx).
+  const { leaving, leaveNow, stay } = useUnsavedChanges(dirty);
 
-  const save = () =>
+  const save = (then?: () => void) =>
     run(
       () =>
         saveSending({
@@ -71,7 +89,13 @@ export function SendingSection({
           companyAddress: address,
           testAddresses: tests,
         }),
-      { onOk: () => toast.success("Saved") },
+      {
+        onOk: () => {
+          setJustSaved({ value: now, over: saved });
+          toast.success("Saved");
+          then?.();
+        },
+      },
     );
 
   return (
@@ -99,6 +123,18 @@ export function SendingSection({
         )
       }
     >
+      <LeaveDialog
+        leaving={leaving}
+        busy={pending}
+        description="Your changes to Sending aren't saved. Save them to keep them, or leave them behind."
+        saveLabel="Save and leave"
+        onSaveAndLeave={(go) => save(() => leaveNow(go))}
+        onDiscardAndLeave={(go) => {
+          undo(); // nothing unsaved now, so nothing asks again
+          leaveNow(go);
+        }}
+        onStay={stay}
+      />
       {paused && (
         <p role="status" className="flex items-center gap-2 rounded-xl border border-bad/40 bg-card px-4 py-3 text-sm font-semibold">
           <Pause aria-hidden className="size-4 text-bad" />
@@ -176,14 +212,10 @@ export function SendingSection({
                 <Textarea id="test-addresses" value={tests} onChange={(e) => setTests(e.target.value)} rows={3} placeholder="One email or phone number per line" className="max-w-xl" />
               </SettingRow>
             </fieldset>
-            {/* Save sits with the rules it saves (the switches above save on their own). */}
-            {canEdit && (
-              <div className="px-5 py-4">
-                <SaveBar dirty={dirty} pending={pending} />
-              </div>
-            )}
           </Panel>
         </div>
+        {/* Saves the rules (the switches save on their own); a direct child of the form, so it can float. */}
+        {canEdit && <SaveBar dirty={dirty} pending={pending} onUndo={undo} />}
       </form>
     </Section>
   );

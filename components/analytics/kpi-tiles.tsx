@@ -34,19 +34,45 @@ function shortDate(day: string): string {
 /** Change against the previous period, coloured by whether the move is good news. */
 export function Delta({ kpi, inverse = false, suffix }: { kpi: Kpi; inverse?: boolean; suffix?: string }) {
   const good = UP_IS_GOOD[kpi.key];
-  // The source only started recording inside this period: the figure counts from that day, with nothing before it.
-  if (kpi.previous === null && kpi.since) {
-    return <p className={cn("text-xs", inverse ? "text-sidebar-muted" : "text-muted-foreground")}>Counted since {shortDate(kpi.since)}</p>;
+  const muted = inverse ? "text-sidebar-muted" : "text-muted-foreground";
+  // Nothing reported for any day of the period yet: no figure, and nothing to compare.
+  if (kpi.noData) {
+    return <p className={cn("text-xs", muted)}>{kpi.lastReported ? `Nothing reported since ${shortDate(kpi.lastReported)}` : "Nothing reported yet"}</p>;
   }
+  // The source only started recording inside this period: the figure counts from that day, with nothing before it.
+  const change =
+    kpi.previous === null && kpi.since ? (
+      <p className={cn("text-xs", muted)}>Counted since {shortDate(kpi.since)}</p>
+    ) : (
+      <Change
+        value={kpi.value}
+        previous={kpi.previous}
+        goodWhen={good === null ? null : good ? "up" : "down"}
+        inverse={inverse}
+        previousText={kpi.previous === null ? undefined : `vs ${formatFull(kpi.previous)}${suffix ?? ""}`}
+      />
+    );
+  if (!kpi.through) return change;
+  // The source stops before the period's end (Search Console reports late): say through when.
   return (
-    <Change
-      value={kpi.value}
-      previous={kpi.previous}
-      goodWhen={good === null ? null : good ? "up" : "down"}
-      inverse={inverse}
-      previousText={kpi.previous === null ? undefined : `vs ${formatFull(kpi.previous)}${suffix ?? ""}`}
-    />
+    <div className="flex flex-col gap-0.5">
+      {change}
+      <p className={cn("text-xs", muted)}>Through {shortDate(kpi.through)}</p>
+    </div>
   );
+}
+
+/** The strip's one sentence on numbers that stop short of the period's end, and what they're compared with. */
+function throughNote(kpis: Kpi[], periodLabel: string): string | null {
+  const late = kpis.filter((k) => k.origin === "real" && k.through && !k.noData);
+  if (!late.length) return null;
+  const same = `against the same days of the ${periodLabel} before`;
+  if (late.length === 1) {
+    const [k] = late;
+    const why = k.source === "gsc" ? " (Search Console reports a few days late)" : ", the last day its source has reported";
+    return `${k.label} count through ${shortDate(k.through!)}${why}, ${same}.`;
+  }
+  return `Numbers marked "Through" stop at the last day their source has reported, and are compared ${same}.`;
 }
 
 /**
@@ -56,13 +82,15 @@ export function Delta({ kpi, inverse = false, suffix }: { kpi: Kpi; inverse?: bo
  */
 export function KpiStrip({ kpis, periodLabel }: { kpis: Kpi[]; periodLabel: string }) {
   const allSample = kpis.every((k) => k.origin === "sample");
+  const note = throughNote(kpis, periodLabel);
   return (
     <section aria-labelledby="kpi-caption" className="flex flex-col gap-2.5">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
         <h2 id="kpi-caption" className="text-sm text-muted-foreground">
-          Last {periodLabel}, compared with the {periodLabel} before
+          Last {periodLabel}, compared with the {periodLabel} before{note ? "." : ""}
         </h2>
         {allSample && <SampleBadge />}
+        {note && <p className="text-sm text-muted-foreground">{note}</p>}
       </div>
       <div className="overflow-hidden rounded-xl border bg-border shadow-xs">
         {/* Phones: one row per number (label and change, trend, figure), like a watch list.
@@ -78,9 +106,16 @@ export function KpiStrip({ kpis, periodLabel }: { kpis: Kpi[]; periodLabel: stri
               </dt>
               <dd
                 className="col-start-3 row-span-2 row-start-1 text-right text-2xl leading-tight font-semibold tracking-tight sm:mt-1 sm:text-left sm:text-[1.75rem]"
-                title={formatFull(kpi.value)}
+                title={kpi.noData ? "Nothing reported for this period yet" : formatFull(kpi.value)}
               >
-                {formatCount(kpi.value)}
+                {kpi.noData ? (
+                  <>
+                    <span aria-hidden>—</span>
+                    <span className="sr-only">No data yet</span>
+                  </>
+                ) : (
+                  formatCount(kpi.value)
+                )}
               </dd>
               <dd className="col-start-1 row-start-2 sm:mt-1">
                 <Delta kpi={kpi} />

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { ChoiceSelect, type Choice } from "@/components/ui/choice-select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Segmented } from "@/components/ui/segmented";
+import { formatFull } from "@/lib/format";
 import type { Attention } from "@/lib/leads/attention";
 import { hasFilters, leadsHref, type LeadsView } from "@/lib/leads/params";
 import { LEAD_SOURCES, ORIGINS, PLAN_LABELS, PLANS, STATE_LABELS, STATES, type Filters, type Headline, type Person } from "@/lib/leads/types";
@@ -151,7 +152,7 @@ function AttentionChips({ view, head, onChange }: { view: LeadsView; head: Headl
     <ul ref={ref} aria-label="Waiting on the team" className={cn("no-scrollbar relative flex min-w-0 gap-1.5 overflow-x-auto py-0.5", fade)}>
       {shown.map((c) => {
         const on = view.filters.show === c.key;
-        const full = `${c.n} ${c.words.filter(([, w]) => w !== "short").map(([t]) => t).join("")}`;
+        const full = `${formatFull(c.n)} ${c.words.filter(([, w]) => w !== "short").map(([t]) => t).join("")}`;
         return (
           // On a phone only two or three chips fit: a late task comes first there, where it's seen.
           <li key={c.key} className={cn("shrink-0", c.key === "due" && head.overdue > 0 && "max-sm:-order-1")}>
@@ -166,7 +167,7 @@ function AttentionChips({ view, head, onChange }: { view: LeadsView; head: Headl
               )}
             >
               {c.icon}
-              <span className="font-semibold tabular">{c.n}</span>
+              <span className="font-semibold tabular">{formatFull(c.n)}</span>
               <span className={on ? "" : "text-muted-foreground"}>
                 {c.words.map(([w, where], i) => (
                   <span key={i} className={where === "short" ? "3xl:hidden" : where === "wide" ? "hidden 3xl:inline" : undefined}>
@@ -221,6 +222,7 @@ function SearchBox({ value, onSearch, className }: { value: string; onSearch: (q
         aria-label="Search leads by name, email or phone"
         placeholder="Search leads"
         autoComplete="off"
+        spellCheck={false}
         onChange={(e) => {
           const q = e.target.value;
           setText(q);
@@ -344,8 +346,9 @@ function TagFilter({ tags, value, onChange }: { tags: string[]; value: string; o
                 onChange(matches[0]);
               }
             }}
-            placeholder={`Type to find one of ${tags.length}`}
+            placeholder={`Type to find one of ${formatFull(tags.length)}`}
             autoComplete="off"
+            spellCheck={false}
             aria-describedby={q ? "filter-tag-found" : undefined}
             className="h-9 w-full rounded-md border bg-card px-3 text-sm placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring dark:bg-input/30"
           />
@@ -404,14 +407,16 @@ function ActiveFilters({ view, team, tags, viewerId, onChange }: { view: LeadsVi
   return (
     <ul aria-label="Filters on" className="mt-2.5 flex flex-wrap items-center gap-1.5">
       {chips.map((c) => (
-        <li key={c.key}>
+        // A long search typed without spaces is cut short (it's in the box above, whole), never wider than a phone.
+        <li key={c.key} className="max-w-full min-w-0">
           <button
             type="button"
             onClick={() => clear(c.key)}
-            className="inline-flex min-h-6 items-center gap-1 rounded-full bg-muted py-0.5 pr-1.5 pl-2.5 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+            title={c.label}
+            className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-full bg-muted py-0.5 pr-1.5 pl-2.5 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
           >
-            {c.label}
-            <X aria-hidden className="size-3.5 text-muted-foreground" />
+            <span className="min-w-0 truncate">{c.label}</span>
+            <X aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="sr-only">(remove this filter)</span>
           </button>
         </li>

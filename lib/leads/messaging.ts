@@ -14,6 +14,7 @@ import { quietUntil } from "@/lib/messaging/gate";
 import { theirZones } from "@/lib/messaging/phone-zones";
 import { queueMessage, suppress } from "@/lib/messaging/outbox";
 import { unsuppress } from "@/lib/messaging/inbound";
+import { emailWords } from "@/lib/messaging/conversation-format";
 import { escapeHtml, htmlToText, merge, newPart, personalEmailHtml, personalEmailText, type MergeContext } from "@/lib/messaging/render";
 import { effectiveModes, readSettings, type Ceiling } from "@/lib/messaging/settings";
 import { SMS_MAX_CHARS } from "@/lib/messaging/sms";
@@ -158,7 +159,8 @@ export async function readConversation(db: Tx, personId: string, viewerId: strin
               : m.newsletter
                 ? "Newsletter"
                 : "Spiral OS";
-    const text = m.direction === "in" && m.channel === "email" ? newPart(m.body_text ?? "") || (m.body_text ?? "") : (m.body_text ?? "");
+    const words = m.direction === "in" && m.channel === "email" ? newPart(m.body_text ?? "") || (m.body_text ?? "") : (m.body_text ?? "");
+    const text = m.channel === "email" ? emailWords(words) : words;
     return {
       id: m.id,
       channel: m.channel,
@@ -454,7 +456,15 @@ export async function queueResend(db: Db, actorId: string, input: { messageId: s
       threadKey: (m.thread_key as string | null) ?? null,
       inReplyTo: (m.in_reply_to as string | null) ?? null,
       references: (m.references_header as string | null) ?? null,
+      // Where their reply goes, and the files it carries (the agreement and W-9): the copy is the same email.
+      replyTo: (m.reply_to as string[] | null) ?? null,
     });
+    await tx.query(
+      `insert into spiral.message_attachments (message_id, filename, content_type, size_bytes, storage_path)
+       select $1, filename, content_type, size_bytes, storage_path from spiral.message_attachments
+        where message_id = $2 and storage_path is not null order by created_at`,
+      [messageId, input.messageId],
+    );
     // The old one says what happened to it.
     await tx.query("update spiral.messages set error_code = 'resent', updated_at = now() where id = $1", [input.messageId]);
     return { ok: true, messageId, scheduled: false };

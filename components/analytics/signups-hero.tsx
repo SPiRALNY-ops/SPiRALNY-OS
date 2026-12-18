@@ -6,8 +6,13 @@ import { SOURCE_SERIES } from "./series";
 
 type Part = { key: string; label: string; color: string; n: number; share: number };
 
+/** "Nov 28" (a New York calendar day). */
+const dayWords = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
 /** One plain sentence answering "where did sign-ups come from?". */
-function insight(parts: Part[], total: number, periodLabel: string): string {
+function insight(parts: Part[], total: number, periodLabel: string, signups: Kpi): string {
+  // Nothing on record for any day of the period: the sources haven't synced since before it began.
+  if (signups.noData) return signups.lastReported ? `Nothing on record yet: the forms and the sheet last synced on ${dayWords(signups.lastReported)}.` : "Nothing on record yet.";
   if (total === 0) return `No completed sign-ups in the last ${periodLabel} yet.`;
   const ranked = [...parts].sort((a, b) => b.n - a.n);
   const [top, next] = ranked;
@@ -60,19 +65,28 @@ export function SignupsHero({
             {sample && <SampleBadge />}
           </div>
           <p className="mt-2 text-[3.5rem] leading-none font-semibold tracking-tight sm:text-[4.25rem]">
-            {formatFull(signups.value)}
+            {signups.noData ? (
+              <>
+                <span aria-hidden>—</span>
+                <span className="sr-only">No data yet</span>
+              </>
+            ) : (
+              formatFull(signups.value)
+            )}
           </p>
           <div className="mt-3 flex flex-col gap-1">
-            <Delta kpi={signups} inverse suffix={` the ${periodLabel} before`} />
-            <p className="text-sm text-sidebar-muted">
-              out of {formatFull(leads.value)} new {leads.value === 1 ? "lead" : "leads"}
-            </p>
+            <Delta kpi={signups} inverse suffix={` in the ${periodLabel} before`} />
+            {!leads.noData && (
+              <p className="text-sm text-sidebar-muted">
+                out of {formatFull(leads.value)} new {leads.value === 1 ? "lead" : "leads"}
+              </p>
+            )}
           </div>
         </div>
 
         <div className="min-w-0">
           <p className="text-sm font-medium text-sidebar-muted">Where they came from</p>
-          <p className="mt-1 text-lg leading-snug font-semibold text-balance">{insight(parts, total, periodLabel)}</p>
+          <p className="mt-1 text-lg leading-snug font-semibold text-balance">{insight(parts, total, periodLabel, signups)}</p>
 
           {total > 0 ? (
             <div
@@ -80,8 +94,10 @@ export function SignupsHero({
               aria-label="Sign-ups by source"
               className="mt-4 flex h-7 w-full gap-[2px]"
             >
-              {shown.map((p) => {
+              {shown.map((p, i) => {
                 const pct = pcts.get(p.key) ?? 0;
+                // A segment that starts past the middle opens its tip leftwards, so it never runs off the band.
+                const late = shown.slice(0, i).reduce((sum, q) => sum + q.share, 0) > 0.5;
                 return (
                   <div
                     key={p.key}
@@ -93,9 +109,10 @@ export function SignupsHero({
                   >
                     {/* Share printed inside only when it fits (≥12% of the bar); otherwise hover, focus and the table carry it. */}
                     {p.share >= 0.12 && <span className="px-2 text-xs font-semibold text-[#141414]">{pct}%</span>}
+                    {/* Below the bar, over the legend that repeats it, so the sentence above stays readable. */}
                     <span
                       role="tooltip"
-                      className="pointer-events-none absolute bottom-full left-0 z-10 mb-2 hidden rounded-lg border bg-popover px-3 py-2 text-sm whitespace-nowrap text-popover-foreground shadow-md group-hover:block group-focus-visible:block"
+                      className={`pointer-events-none absolute top-full ${late ? "right-0" : "left-0"} z-10 mt-2 hidden rounded-lg border bg-popover px-3 py-2 text-sm whitespace-nowrap text-popover-foreground shadow-md group-hover:block group-focus-visible:block`}
                     >
                       <span className="font-semibold">{formatFull(p.n)}</span>{" "}
                       <span className="text-muted-foreground">

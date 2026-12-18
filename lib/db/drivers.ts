@@ -17,9 +17,10 @@ export function postgresConfig(connectionString: string): pg.PoolConfig {
   return {
     connectionString: url.toString(),
     ssl: supabase ? { ca: SUPABASE_ROOT_CA, rejectUnauthorized: true } : undefined,
-    // The Analytics page runs its reads in parallel. Kept small: Supabase's pooler caps
-    // connections per project, and scripts and the Supabase dashboard need some too.
-    max: 8,
+    // The Analytics page runs its reads in parallel. Kept small: Supabase's session pooler caps
+    // the project at 15 connections, a deploy runs the old and new servers side by side for a
+    // while (2 × 6), and scripts and the Supabase dashboard need some too.
+    max: 6,
     // Keep connections open between visits: a new one costs a TLS handshake.
     idleTimeoutMillis: 300_000,
     connectionTimeoutMillis: 10_000,

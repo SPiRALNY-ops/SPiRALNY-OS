@@ -277,8 +277,14 @@ export async function personRuns(db: Tx, personId: string): Promise<{ active: Pe
   };
 }
 
-/** The automations a tag starts (their published version: "tag.added" with that tag), by tag name in lower case. */
-export type TagStarts = { get: (tag: string) => { key: string; name: string; mode: Mode }[] };
+/**
+ * The automations a tag starts (their published version: "tag.added" with that tag), and those it
+ * ends (their goal is that tag), matched however the tag is spelled.
+ */
+export type TagStarts = {
+  get: (tag: string) => { key: string; name: string; mode: Mode }[];
+  ends: (tag: string) => { key: string; name: string; mode: Mode }[];
+};
 
 /**
  * The automations adding a tag starts: those that name it (any case), and those that start on any
@@ -291,14 +297,20 @@ export async function automationsByTag(db: Tx): Promise<TagStarts> {
        join lateral (select definition from spiral.automation_versions where automation_id = a.id order by number desc limit 1) v on true
       where a.archived_at is null
         and (v.definition->'trigger'->>'event' = 'tag.added'
+             or v.definition->'goal'->>'tag' is not null
              or exists (select 1 from jsonb_array_elements(case when jsonb_typeof(v.definition->'also') = 'array' then v.definition->'also' else '[]'::jsonb end) s
                          where s->>'event' = 'tag.added'))
       order by lower(a.name)`,
   );
   const named = new Map<string, { key: string; name: string; mode: Mode }[]>();
   const anyTag: { key: string; name: string; mode: Mode }[] = [];
+  const goals = new Map<string, { key: string; name: string; mode: Mode }[]>();
   for (const r of rows) {
     const one = { key: r.key, name: r.name, mode: r.mode };
+    if (r.definition.goal?.tag) {
+      const k = tagKey(r.definition.goal.tag);
+      goals.set(k, [...(goals.get(k) ?? []), one]);
+    }
     // Its trigger and its other ways in (the documents start on a sign-up or on any of five tags).
     for (const start of startsOf(r.definition).filter((s) => s.event === "tag.added")) {
       const want = start.match?.tag;
@@ -318,5 +330,6 @@ export async function automationsByTag(db: Tx): Promise<TagStarts> {
       const mine = named.get(tagKey(tag)) ?? [];
       return [...mine, ...anyTag.filter((a) => !mine.some((m) => m.key === a.key))].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
     },
+    ends: (tag) => goals.get(tagKey(tag)) ?? [],
   };
 }

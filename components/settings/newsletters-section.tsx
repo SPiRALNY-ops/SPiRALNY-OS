@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronRight, Info, Mail, Plus } from "lucide-react";
@@ -38,6 +38,12 @@ const GROUPS: { key: string; title: string; has: NewsletterStatus[] }[] = [
  */
 export function NewslettersSection({ items, waiting, canSend }: { items: NewsletterListItem[]; waiting: string | null; canSend: boolean }) {
   const [creating, setCreating] = useState(false);
+  const newButton = useRef<HTMLButtonElement>(null);
+  /** Cancel or Escape: the focus goes back to "New newsletter". */
+  const stopCreating = () => {
+    setCreating(false);
+    requestAnimationFrame(() => newButton.current?.focus());
+  };
   return (
     <Section
       id="newsletters"
@@ -53,7 +59,7 @@ export function NewslettersSection({ items, waiting, canSend }: { items: Newslet
       actions={
         !creating &&
         items.length > 0 && (
-          <Button onClick={() => setCreating(true)}>
+          <Button ref={newButton} variant="outline" onClick={() => setCreating(true)}>
             <Plus aria-hidden className="size-4" />
             New newsletter
           </Button>
@@ -69,7 +75,7 @@ export function NewslettersSection({ items, waiting, canSend }: { items: Newslet
           </span>
         </p>
       )}
-      {creating && <NewNewsletter onCancel={() => setCreating(false)} />}
+      {creating && <NewNewsletter onCancel={stopCreating} />}
       {items.length === 0 && !creating ? (
         <Panel>
           <div className="flex flex-col items-start gap-3 px-5 py-8">
@@ -81,7 +87,7 @@ export function NewslettersSection({ items, waiting, canSend }: { items: Newslet
                 test first.
               </p>
             </div>
-            <Button variant="outline" onClick={() => setCreating(true)}>
+            <Button ref={newButton} variant="outline" onClick={() => setCreating(true)}>
               <Plus aria-hidden className="size-4" />
               New newsletter
             </Button>
@@ -158,7 +164,9 @@ function NewNewsletter({ onCancel }: { onCancel: () => void }) {
         run(() => createNewsletterAction({ name }), { onOk: (r) => router.push(`/settings/newsletters/${r.id}`) });
       }}
       onKeyDown={(e) => {
-        if (e.key === "Escape") onCancel();
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        e.preventDefault();
+        onCancel();
       }}
       className="flex flex-col gap-4 rounded-2xl border bg-card p-4 sm:p-5"
     >

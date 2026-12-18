@@ -1,4 +1,4 @@
-import { shortDate } from "@/lib/analytics/range";
+import { addDays, shortDate } from "@/lib/analytics/range";
 import { websiteWhen, type Finding } from "@/lib/analytics/insights";
 import type { AnalyticsView, KpiKey, LongView } from "@/lib/analytics/types";
 import { formatFull, formatPercent } from "@/lib/format";
@@ -51,7 +51,7 @@ export function OverviewPage({ view, findings }: PageProps) {
   const period = periodOf(view);
   return (
     <RangeFrame current={view.range.key}>
-      <SourcesBanner sources={view.sources} />
+      <SourcesBanner sources={view.sources} today={addDays(view.range.end, 1)} timeZone={view.timezone} />
       <SignupsHero
         signups={kpiOf(view, "signups")}
         leads={kpiOf(view, "leads")}
@@ -67,6 +67,11 @@ export function OverviewPage({ view, findings }: PageProps) {
 
 export function LeadsPage({ view, long, findings }: PageProps) {
   const period = periodOf(view);
+  // The last day the forms and the sheet have on record, when that's before the period ends.
+  const lastDay = (key: "leads" | "signups") => {
+    const k = view.kpis.find((x) => x.key === key);
+    return k?.noData ? k.lastReported : k?.through;
+  };
   return (
     <RangeFrame current={view.range.key}>
       <Findings items={findings} range={view.range.key} />
@@ -76,15 +81,19 @@ export function LeadsPage({ view, long, findings }: PageProps) {
             title="New leads by source"
             description="Everyone who started a sign-up form or was added to the lead sheet."
             buckets={view.leadsBySource.buckets}
+            bucketSize={view.range.bucketSize}
             sample={view.leadsBySource.origin === "sample"}
             noun="leads"
+            through={lastDay("leads")}
           />
           <SourceChart
             title="Sign-ups by source"
             description="Agents who completed a sign-up or were added to the SIGNED! tab."
             buckets={view.signupsBySource.buckets}
+            bucketSize={view.range.bucketSize}
             sample={view.signupsBySource.origin === "sample"}
             noun="sign-ups"
+            through={lastDay("signups")}
           />
         </div>
         <PlansCard plans={view.plans} periodLabel={period} />
@@ -122,7 +131,10 @@ const GROUP_SERIES = [
 export function SearchPage({ view, long, findings }: PageProps) {
   const period = periodOf(view);
   const s = view.searches;
-  const deep = s.origin === "real" ? s.deep : null;
+  // Nothing reported for any day of the period yet (Search Console runs 2 to 3 days late): the
+  // period's sections wait for it rather than show zeros; the summary above says so.
+  const unreported = s.origin === "real" && s.none;
+  const deep = s.origin === "real" && !unreported ? s.deep : null;
   return (
     <RangeFrame current={view.range.key}>
       <Findings items={findings} range={view.range.key} />
@@ -130,12 +142,19 @@ export function SearchPage({ view, long, findings }: PageProps) {
       {deep ? (
         <>
           <Opportunities deep={deep} periodLabel={period} />
-          <Movers deep={deep} periodLabel={period} />
+          <Movers deep={deep} periodLabel={period} through={s.through} />
         </>
       ) : (
-        <NotConnectedYet what="Search Console" />
+        !unreported && <NotConnectedYet what="Search Console" />
       )}
-      <SearchTrend daily={s.daily} sample={s.origin === "sample"} rangeEnd={view.range.end} buckets={view.range.buckets} bucketSize={view.range.bucketSize} />
+      <SearchTrend
+        daily={s.daily}
+        sample={s.origin === "sample"}
+        rangeEnd={view.range.end}
+        buckets={view.range.buckets}
+        bucketSize={view.range.bucketSize}
+        lastReported={s.lastReported}
+      />
 
       <Chapter id="long-term" title="Over 16 months" intro="Everything Search Console keeps. The period picker doesn't change this part.">
         {long.search ? (
@@ -144,7 +163,7 @@ export function SearchPage({ view, long, findings }: PageProps) {
               id="by-month"
               title="Google, month by month"
               description="Clicks and times shown for every month Search Console keeps."
-              footer={'Months marked "so far" aren\'t over (Search Console runs 2 to 3 days behind).'}
+              footer="Search Console runs 2 to 3 days behind, so the newest days can still rise."
               months={long.search.months}
               measures={[
                 { key: "clicks", label: "Clicks", values: long.search.clicks },
@@ -168,20 +187,28 @@ export function SearchPage({ view, long, findings }: PageProps) {
       </Chapter>
 
       <Chapter id="detail" title={`Searches and pages, last ${period}`} intro="What people searched for, which pages Google sent them to, and where your own pages compete. Tap any search or page for its detail.">
-        <SearchMix search={s} />
-        <PageMix pages={view.pages} siteClicks={s.totals.clicks} />
-        {deep && <CompetingPages deep={deep} periodLabel={period} />}
-        <Section
-          title="Pages"
-          description={pagesDescription(view)}
-          sample={view.pages.origin === "sample"}
-          footer="Google doesn't share what each visitor searched, so searches are shown per page, not per person."
-        >
-          <PagesTable rows={view.pages.rows} />
-        </Section>
-        <Section title="Searches" description="The top 40 searches in each group: how often each showed spiralny.com, was clicked, and where the site ranked." sample={s.origin === "sample"}>
-          <SearchesTable rows={s.rows} />
-        </Section>
+        {unreported ? (
+          <p className="rounded-xl border border-dashed bg-card/70 p-4 text-sm text-muted-foreground">
+            Shows once Search Console reports a day of this period; a longer period shows the days it has.
+          </p>
+        ) : (
+          <>
+            <SearchMix search={s} />
+            <PageMix pages={view.pages} siteClicks={s.totals.clicks} />
+            {deep && <CompetingPages deep={deep} periodLabel={period} />}
+            <Section
+              title="Pages"
+              description={pagesDescription(view)}
+              sample={view.pages.origin === "sample"}
+              footer="Google doesn't share what each visitor searched, so searches are shown per page, not per person."
+            >
+              <PagesTable rows={view.pages.rows} />
+            </Section>
+            <Section title="Searches" description="The top 40 searches in each group: how often each showed spiralny.com, was clicked, and where the site ranked." sample={s.origin === "sample"}>
+              <SearchesTable rows={s.rows} />
+            </Section>
+          </>
+        )}
       </Chapter>
     </RangeFrame>
   );
@@ -248,7 +275,7 @@ export function ColdEmailPage({ view, long, findings }: PageProps) {
           id="trend"
           title="Reply rate over time"
           description={replyFinding(long.cold)}
-          footer={'Each day\'s replies as Instantly counts them (people who replied that day), divided by emails sent. Periods marked "so far" aren\'t over.'}
+          footer="Each day's replies as Instantly counts them (people who replied that day), divided by emails sent."
           months={long.cold.months}
           weeks={long.cold.weeks.map((w) => ({ ...w, label: shortDate(w.key) }))}
         />
